@@ -1,18 +1,23 @@
-use crate::client::{ClassificationFacts, ClassifierClient};
-use crate::error::ClassifierError;
+use async_trait::async_trait;
 use tracing::debug;
 
-/// Always returns fixed baseline facts.
+use crate::client::{ClassificationFacts, ClassifyRequest, ClassifierClient};
+use crate::error::ClassifierError;
+
+/// Always returns fixed baseline facts (deterministic stub).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StubClassifier;
 
+#[async_trait]
 impl ClassifierClient for StubClassifier {
-    fn classify(&self, prompt: &str) -> Result<ClassificationFacts, ClassifierError> {
-        debug!(prompt_len = prompt.len(), "stub classifier invoked");
-        Ok(ClassificationFacts {
-            cluster: Some("baseline".to_string()),
-            complexity: Some("default".to_string()),
-        })
+    async fn classify(&self, request: &ClassifyRequest) -> Result<ClassificationFacts, ClassifierError> {
+        debug!(
+            prompt_len = request.prompt.len(),
+            messages = request.message_count,
+            tools = request.tool_count,
+            "stub classifier invoked"
+        );
+        Ok(ClassificationFacts::baseline())
     }
 }
 
@@ -20,12 +25,14 @@ impl ClassifierClient for StubClassifier {
 mod tests {
     use super::*;
 
-    #[test]
-    fn stub_returns_baseline_facts() {
+    #[tokio::test]
+    async fn stub_returns_baseline_facts() {
         let facts = StubClassifier
-            .classify("hello")
+            .classify(&ClassifyRequest::from_prompt("hello"))
+            .await
             .expect("stub should succeed");
-        assert_eq!(facts.cluster.as_deref(), Some("baseline"));
-        assert_eq!(facts.complexity.as_deref(), Some("default"));
+        assert_eq!(facts.task_domain, "baseline");
+        assert_eq!(facts.complexity, crate::ComplexityTier::Low);
+        assert!((facts.confidence - 1.0).abs() < f64::EPSILON);
     }
 }
