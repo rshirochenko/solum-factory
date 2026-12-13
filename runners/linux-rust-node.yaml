@@ -1,0 +1,15 @@
+description: >
+  Linux sandbox with Rust and Node toolchains for Solum backend/frontend work.
+instanceShape:
+  vcpus: 4
+  memoryGb: 8
+setupCommands:
+  - rustup default stable
+  - rustc --version
+  - node --version
+  - npm --version
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: rust:1.85-bookworm
