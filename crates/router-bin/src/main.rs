@@ -1,12 +1,21 @@
 //! Weave Router binary — Axum serve + config / DB wiring.
 
+use std::env;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use router_api::{app_router, AppState};
+use router_auth::{
+    api_token_fingerprint, generate_routing_key, ADMIN_INSTALLATION_EXTERNAL_ID,
+    ADMIN_INSTALLATION_NAME,
+};
 use router_config::Config;
 use router_core::NoopInvalidationBus;
+use router_db::{
+    create_api_key, ensure_installation, soft_delete_api_keys_for_installation, CreateApiKey,
+    CreateInstallation, DbAuthStore,
+};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -16,23 +25,33 @@ async fn main() -> Result<()> {
     router_telemetry::init_tracing().context("telemetry init")?;
 
     let config = Config::from_env().context("load config")?;
-    run(config).await
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("seed") | Some("--seed") => seed(&config).await,
+        Some(other) if other.starts_with('-') && other != "--seed" => {
+            bail!("unknown flag {other}; supported: --seed / seed")
+        }
+        Some(other) => bail!("unknown command {other}; supported: seed"),
+        None => run(config).await,
+    }
 }
 
 async fn run(config: Config) -> Result<()> {
     // MVP: in-process no-op replaces GCP PubSub invalidation.
     let _invalidation = NoopInvalidationBus;
 
-    let mut state = AppState::default();
-    if let Some(database_url) = config.database_url.as_deref() {
+    let state = if let Some(database_url) = config.database_url.as_deref() {
         let pool = router_db::connect_and_migrate(database_url)
             .await
             .context("connect and migrate postgres")?;
-        state.db = Some(Arc::new(pool));
         info!("postgres connected; migrations applied");
+        AppState {
+            auth: Some(Arc::new(DbAuthStore::new(pool))),
+        }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
-    }
+        AppState::default()
+    };
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = TcpListener::bind(addr)
@@ -55,6 +74,76 @@ async fn run(config: Config) -> Result<()> {
         .context("server error")?;
 
     info!("router shut down cleanly");
+    Ok(())
+}
+
+/// Create (or reuse) the dashboard installation and print a fresh `rk_…` key.
+async fn seed(config: &Config) -> Result<()> {
+    let database_url = config
+        .database_url
+        .as_deref()
+        .context("DATABASE_URL (or POSTGRES_*) required for seed")?;
+
+    let pool = router_db::connect_and_migrate(database_url)
+        .await
+        .context("connect and migrate postgres")?;
+
+    let external_id = env::var("SEED_EXTERNAL_ID")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| ADMIN_INSTALLATION_EXTERNAL_ID.to_string());
+    let name = ADMIN_INSTALLATION_NAME;
+    let created_by = "router seed";
+
+    let installation = ensure_installation(
+        &pool,
+        CreateInstallation {
+            external_id: external_id.clone(),
+            name: name.to_string(),
+            created_by: Some(created_by.to_string()),
+        },
+    )
+    .await
+    .context("ensure installation")?;
+
+    soft_delete_api_keys_for_installation(&pool, installation.id)
+        .await
+        .context("soft-delete existing API keys")?;
+
+    let raw_token = generate_routing_key();
+    let (key_hash, key_prefix, key_suffix) = api_token_fingerprint(&raw_token);
+
+    let api_key = create_api_key(
+        &pool,
+        CreateApiKey {
+            installation_id: installation.id,
+            external_id: external_id.clone(),
+            name: Some(name.to_string()),
+            key_prefix,
+            key_hash,
+            key_suffix: key_suffix.clone(),
+            scope: "routing".to_string(),
+            created_by: Some(created_by.to_string()),
+        },
+    )
+    .await
+    .context("create API key")?;
+
+    let base_url = format!("http://localhost:{}", config.port);
+
+    println!(
+        "Created installation {} (external_id: {})",
+        installation.id, external_id
+    );
+    println!(
+        "Created API key      {} (suffix: ...{})\n",
+        api_key.id, key_suffix
+    );
+    println!("Router key (shown once — store it now):");
+    println!("  {raw_token}\n");
+    println!("Quick smoke test:");
+    println!("  curl -i -H 'Authorization: Bearer {raw_token}' {base_url}/validate\n");
+
     Ok(())
 }
 
@@ -156,6 +245,37 @@ mod tests {
             serde_json::from_slice(&body_bytes(response).await).expect("json");
         assert_eq!(body.status, "ok");
         assert_eq!(body.database, "not_configured");
+    }
+
+    #[tokio::test]
+    async fn validate_without_key_is_unauthorized() {
+        let response = app_router(AppState::default())
+            .oneshot(
+                Request::builder()
+                    .uri("/validate")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_inference_is_unauthorized() {
+        let response = app_router(AppState::default())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

@@ -1,0 +1,164 @@
+//! `rk_` / `ra_` API key generation, fingerprinting, and verification.
+
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+/// Routing data-plane key prefix (`rk_…`).
+pub const API_KEY_PREFIX: &str = "rk";
+
+/// Analytics read-only key prefix (`ra_…`).
+pub const ANALYTICS_API_KEY_PREFIX: &str = "ra";
+
+/// Random alphabet for key material (rejection-sampled for uniformity).
+const ALPHA_NUMERIC: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/// Random payload length after `{prefix}_`.
+pub const ID_LENGTH: usize = 24;
+
+/// Stored dashboard prefix length (`key_prefix` column, VARCHAR(16)).
+pub const API_TOKEN_PREFIX_LEN: usize = 8;
+
+/// Stored dashboard suffix length (`key_suffix` column, VARCHAR(4)).
+pub const API_TOKEN_SUFFIX_LEN: usize = 4;
+
+/// Generate a prefixed opaque id (`rk_…`, `kid_…`, …).
+///
+/// Matches upstream Weave `GenerateID`: `{prefix}_` + 24 alphanumeric chars
+/// drawn with rejection sampling so every alphabet character is equally likely.
+pub fn generate_id(prefix: &str) -> String {
+    assert!(
+        prefix.len() <= 10,
+        "prefix must be 10 characters or less"
+    );
+
+    let mut out = String::with_capacity(prefix.len() + 1 + ID_LENGTH);
+    out.push_str(prefix);
+    out.push('_');
+
+    let limit = 256 - (256 % ALPHA_NUMERIC.len());
+    let mut buf = [0u8; ID_LENGTH];
+    let mut written = 0usize;
+    let mut rng = rand::thread_rng();
+
+    while written < ID_LENGTH {
+        rng.fill_bytes(&mut buf);
+        for &byte in &buf {
+            if usize::from(byte) >= limit {
+                continue;
+            }
+            out.push(ALPHA_NUMERIC[usize::from(byte) % ALPHA_NUMERIC.len()] as char);
+            written += 1;
+            if written == ID_LENGTH {
+                break;
+            }
+        }
+    }
+
+    out
+}
+
+/// Issue a new routing API key (`rk_…`).
+pub fn generate_routing_key() -> String {
+    generate_id(API_KEY_PREFIX)
+}
+
+/// Whether `token` carries a known router key prefix (`rk_` / `ra_`).
+pub fn has_api_key_prefix(token: &str) -> bool {
+    token.starts_with(&format!("{API_KEY_PREFIX}_"))
+        || token.starts_with(&format!("{ANALYTICS_API_KEY_PREFIX}_"))
+}
+
+/// Whether `token` is a routing-scoped `rk_` bearer.
+pub fn is_routing_key(token: &str) -> bool {
+    token.starts_with(&format!("{API_KEY_PREFIX}_"))
+}
+
+/// SHA-256 hex digest of the full raw token (stored in `key_hash`).
+pub fn hash_api_key_sha256(key: &str) -> String {
+    let digest = Sha256::digest(key.as_bytes());
+    hex::encode(digest)
+}
+
+/// Hash + 8-char prefix + 4-char suffix for `model_router_api_keys`.
+pub fn api_token_fingerprint(token: &str) -> (String, String, String) {
+    let hash = hash_api_key_sha256(token);
+    if token.len() <= API_TOKEN_PREFIX_LEN + API_TOKEN_SUFFIX_LEN {
+        return (hash, token.to_string(), String::new());
+    }
+    let prefix = token[..API_TOKEN_PREFIX_LEN].to_string();
+    let suffix = token[token.len() - API_TOKEN_SUFFIX_LEN..].to_string();
+    (hash, prefix, suffix)
+}
+
+/// Constant-time compare of a raw token against a stored SHA-256 hex hash.
+pub fn verify_api_key_hash(raw_token: &str, expected_hash_hex: &str) -> bool {
+    let actual = hash_api_key_sha256(raw_token);
+    hashes_equal(&actual, expected_hash_hex)
+}
+
+/// Constant-time equality for two hex-encoded digests (or any equal-length byte strings).
+pub fn hashes_equal(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.as_bytes().ct_eq(b.as_bytes()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn generate_routing_key_format() {
+        let key = generate_routing_key();
+        assert!(key.starts_with("rk_"));
+        let rest = key.strip_prefix("rk_").unwrap();
+        assert_eq!(rest.len(), ID_LENGTH);
+        for ch in rest.chars() {
+            assert!(ALPHA_NUMERIC.contains(&(ch as u8)), "bad char {ch}");
+        }
+    }
+
+    #[test]
+    fn fingerprint_matches_schema_lengths() {
+        let key = generate_routing_key();
+        let (hash, prefix, suffix) = api_token_fingerprint(&key);
+        assert_eq!(hash.len(), 64);
+        assert_eq!(prefix.len(), API_TOKEN_PREFIX_LEN);
+        assert_eq!(suffix.len(), API_TOKEN_SUFFIX_LEN);
+        assert!(prefix.starts_with("rk_"));
+        assert_eq!(&key[..API_TOKEN_PREFIX_LEN], prefix);
+        assert_eq!(&key[key.len() - API_TOKEN_SUFFIX_LEN..], suffix);
+        assert!(verify_api_key_hash(&key, &hash));
+        assert!(!verify_api_key_hash("rk_not_the_same_token_xxxxx", &hash));
+    }
+
+    #[test]
+    fn generate_id_charset_is_unbiased() {
+        const SAMPLES: usize = 4000;
+        let mut counts: HashMap<u8, usize> = HashMap::new();
+        for _ in 0..SAMPLES {
+            let id = generate_id("t");
+            for ch in id.strip_prefix("t_").unwrap().bytes() {
+                *counts.entry(ch).or_default() += 1;
+            }
+        }
+        let total = SAMPLES * ID_LENGTH;
+        let expected = total as f64 / ALPHA_NUMERIC.len() as f64;
+        let mut biased = 0usize;
+        for &ch in &ALPHA_NUMERIC[..8] {
+            if counts.get(&ch).copied().unwrap_or(0) as f64 > expected * 1.15 {
+                biased += 1;
+            }
+        }
+        assert_eq!(biased, 0, "first 8 alphabet characters must not be over-represented");
+    }
+
+    #[test]
+    fn hashes_equal_rejects_length_mismatch() {
+        assert!(!hashes_equal("aa", "a"));
+        assert!(hashes_equal("abcd", "abcd"));
+    }
+}
