@@ -8,6 +8,7 @@ use crate::client::ProviderClient;
 use crate::error::ProviderError;
 use crate::openai::{OpenAiClient, DEFAULT_OPENAI_BASE_URL};
 use crate::response::ProviderResponse;
+use crate::stream::ProviderByteStream;
 
 /// Named provider registry resolving clients + API keys (config/env or BYOK).
 #[derive(Clone, Default)]
@@ -189,6 +190,62 @@ impl ProviderRegistry {
             }
         }
     }
+
+    /// Dispatch a streaming chat completions request to `provider` (`openai`).
+    pub async fn stream_chat(
+        &self,
+        provider: &str,
+        request: &OpenAiChatRequest,
+        byok_override: Option<&str>,
+    ) -> Result<ProviderByteStream, ProviderError> {
+        let api_key = self.resolve_api_key(provider, byok_override)?;
+        match normalize_provider(provider) {
+            "openai" => {
+                let client = self
+                    .openai
+                    .as_ref()
+                    .ok_or_else(|| ProviderError::NotConfigured("openai client".into()))?;
+                client.stream_chat(request, &api_key).await
+            }
+            "anthropic" => Err(ProviderError::Unsupported(
+                "use stream_messages for anthropic".into(),
+            )),
+            "google" | "gemini" => Err(ProviderError::Unsupported(
+                "google provider stub has no HTTP client yet".into(),
+            )),
+            other => Err(ProviderError::NotConfigured(format!(
+                "unknown provider '{other}'"
+            ))),
+        }
+    }
+
+    /// Dispatch a streaming Anthropic Messages request to `provider` (`anthropic`).
+    pub async fn stream_messages(
+        &self,
+        provider: &str,
+        request: &AnthropicMessagesRequest,
+        byok_override: Option<&str>,
+    ) -> Result<ProviderByteStream, ProviderError> {
+        let api_key = self.resolve_api_key(provider, byok_override)?;
+        match normalize_provider(provider) {
+            "anthropic" => {
+                let client = self
+                    .anthropic
+                    .as_ref()
+                    .ok_or_else(|| ProviderError::NotConfigured("anthropic client".into()))?;
+                client.stream_messages(request, &api_key).await
+            }
+            "openai" => Err(ProviderError::Unsupported(
+                "use stream_chat for openai".into(),
+            )),
+            "google" | "gemini" => Err(ProviderError::Unsupported(
+                "google provider stub has no HTTP client yet".into(),
+            )),
+            other => Err(ProviderError::NotConfigured(format!(
+                "unknown provider '{other}'"
+            ))),
+        }
+    }
 }
 
 /// Native request payload for [`ProviderRegistry::complete`].
@@ -237,10 +294,7 @@ mod tests {
             "http://anthropic.test"
         );
         assert_eq!(
-            registry
-                .resolve_api_key("openai", None)
-                .unwrap()
-                .as_str(),
+            registry.resolve_api_key("openai", None).unwrap().as_str(),
             "sk-o"
         );
         assert_eq!(

@@ -9,6 +9,7 @@ description = "Anthropic, OpenAI, and OpenAI-compatible HTTP clients"
 [dependencies]
 async-trait.workspace = true
 bytes.workspace = true
+futures-util.workspace = true
 http.workspace = true
 reqwest.workspace = true
 router-config = { path = "../router-config" }

@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::client::ProviderClient;
 use crate::error::ProviderError;
 use crate::response::{ProviderResponse, TokenUsage};
+use crate::stream::ProviderByteStream;
 
 /// Default Anthropic API root (override with `ANTHROPIC_BASE_URL`).
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
@@ -97,6 +98,50 @@ impl AnthropicClient {
             usage,
         })
     }
+
+    async fn post_messages_stream(
+        &self,
+        request: &AnthropicMessagesRequest,
+        api_key: &str,
+    ) -> Result<ProviderByteStream, ProviderError> {
+        let mut body = request.clone();
+        if body.max_tokens.is_none() {
+            body.max_tokens = Some(4096);
+        }
+        body.stream = Some(true);
+
+        let url = format!("{}/v1/messages", self.base_url);
+        let response = self
+            .http
+            .post(&url)
+            .header("x-api-key", api_key)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("content-type", "application/json")
+            .header("accept", "text/event-stream")
+            .json(&body)
+            .send()
+            .await
+            .map_err(map_reqwest_error)?;
+
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if !status.is_success() {
+            let headers = copy_headers(response.headers());
+            let retry_after = parse_retry_after(&headers);
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|err| ProviderError::Network(err.to_string()))?;
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+            return Err(ProviderError::from_status(
+                status.as_u16(),
+                body,
+                retry_after,
+            ));
+        }
+
+        Ok(ProviderByteStream::from_response(response))
+    }
 }
 
 #[async_trait]
@@ -122,6 +167,25 @@ impl ProviderClient for AnthropicClient {
         api_key: &str,
     ) -> Result<ProviderResponse, ProviderError> {
         self.post_messages(request, api_key).await
+    }
+
+    async fn stream_chat(
+        &self,
+        _request: &OpenAiChatRequest,
+        _api_key: &str,
+    ) -> Result<ProviderByteStream, ProviderError> {
+        Err(ProviderError::Unsupported(
+            "anthropic client does not accept OpenAI chat payloads directly; translate first"
+                .into(),
+        ))
+    }
+
+    async fn stream_messages(
+        &self,
+        request: &AnthropicMessagesRequest,
+        api_key: &str,
+    ) -> Result<ProviderByteStream, ProviderError> {
+        self.post_messages_stream(request, api_key).await
     }
 }
 
@@ -216,6 +280,51 @@ mod tests {
                 total_tokens: 5
             })
         );
+    }
+
+    #[tokio::test]
+    async fn stream_messages_yields_sse_bytes() {
+        use futures_util::StreamExt;
+
+        let server = MockServer::start().await;
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-4-5\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&server)
+            .await;
+
+        let client = AnthropicClient::new(server.uri()).unwrap();
+        let req = AnthropicMessagesRequest {
+            model: Some("claude-haiku-4-5".into()),
+            messages: vec![AnthropicMessage {
+                role: "user".into(),
+                content: AnthropicMessageContent::Text("hi".into()),
+            }],
+            max_tokens: Some(16),
+            stream: Some(true),
+            ..Default::default()
+        };
+        let mut stream = client
+            .stream_messages(&req, "sk-ant-test")
+            .await
+            .expect("ok");
+        let mut buf = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            buf.extend_from_slice(&chunk.expect("bytes"));
+        }
+        let body = String::from_utf8(buf).unwrap();
+        assert!(body.contains("message_start"));
+        assert!(body.contains("message_stop"));
     }
 
     #[tokio::test]

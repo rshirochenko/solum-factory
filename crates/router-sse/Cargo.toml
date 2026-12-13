@@ -7,7 +7,16 @@ publish.workspace = true
 description = "SSE parse, relay, and keepalive"
 
 [dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+router-translate = { path = "../router-translate" }
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
