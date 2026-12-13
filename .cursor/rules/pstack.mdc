@@ -1,0 +1,15 @@
+---
+description: Require pstack workflows for non-trivial work in solum-factory
+alwaysApply: true
+---
+# pstack in solum-factory
+
+This repository is wired for [pstack](https://github.com/cursor/plugins/tree/main/pstack).
+
+## Agent expectations
+
+- Install the plugin once per Cursor workspace with `/add-plugin pstack` if skills like `/poteto-mode` are missing.
+- For non-trivial implementation, bugfix, refactor, review, or verification work, follow `/poteto-mode` playbooks rather than improvising.
+- Prefer project verification via `.cursor/skills/verify-solum/` after behavior-changing edits to the ping-pong app.
+- Keep factory worker prompts, Open Factory Spec stages, and pstack playbooks aligned: triage → implement → verify → handoff, with evidence before claims.
+- Do not weaken tests, typechecks, or verification recipes to make a change look green.
