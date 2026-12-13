@@ -7,8 +7,9 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use router_api::{build_app, AppState, RouteServices};
 use router_auth::{
-    api_token_fingerprint, generate_routing_key, AdminAuth, Aes256GcmEncryptor, Encryptor,
-    NoOpEncryptor, ADMIN_INSTALLATION_EXTERNAL_ID, ADMIN_INSTALLATION_NAME,
+    api_token_fingerprint, generate_routing_key, hash_api_key_sha256, AdminAuth,
+    Aes256GcmEncryptor, Encryptor, MemoryAuthStore, NoOpEncryptor, ResolvedApiKey,
+    ADMIN_INSTALLATION_EXTERNAL_ID, ADMIN_INSTALLATION_NAME,
 };
 use router_config::{Config, DeploymentMode};
 use router_core::{NoopInvalidationBus, StaticCatalog};
@@ -21,6 +22,7 @@ use router_ui::{AdminUiState, CatalogSummary, MemoryAdminStore};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing::info;
+use uuid::Uuid;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -65,8 +67,44 @@ async fn run(config: Config) -> Result<()> {
         }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
+        let staging_mode = env::var("ROUTER_STAGING_MODE")
+            .ok()
+            .map(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            })
+            .unwrap_or(false);
+        let auth = if staging_mode {
+            let store = MemoryAuthStore::new();
+            match env::var("ROUTER_API_KEY").ok().filter(|v| !v.is_empty()) {
+                Some(raw) => {
+                    store.insert(ResolvedApiKey {
+                        installation_id: Uuid::nil(),
+                        installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.into(),
+                        installation_name: format!("{ADMIN_INSTALLATION_NAME} (staging)"),
+                        api_key_id: Uuid::from_u128(1),
+                        api_key_scope: "routing".into(),
+                        key_hash: hash_api_key_sha256(&raw),
+                    });
+                    info!("staging memory auth registered ROUTER_API_KEY");
+                }
+                None => {
+                    let issued = store.issue_routing_key(
+                        Uuid::nil(),
+                        ADMIN_INSTALLATION_EXTERNAL_ID,
+                        ADMIN_INSTALLATION_NAME,
+                    );
+                    info!(%issued, "staging issued ephemeral rk_ key (set ROUTER_API_KEY to pin)");
+                }
+            }
+            Some(Arc::new(store) as Arc<dyn router_auth::AuthStore>)
+        } else {
+            None
+        };
         AppState {
-            auth: None,
+            auth,
             db: None,
             routing,
             providers: providers.clone(),

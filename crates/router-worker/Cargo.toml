@@ -1,0 +1,35 @@
+[package]
+name = "router-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cloudflare Workers Free (wasm) surface for the Weave Router"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+router-core = { path = "../router-core" }
+router-classifier = { path = "../router-classifier" }
+router-hmm = { path = "../router-hmm" }
+router-translate = { path = "../router-translate" }
+router-sse = { path = "../router-sse" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = { version = "0.9.0", features = ["http", "d1"] }
+console_error_panic_hook = "0.1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+/**
+ * Root Wrangler entry — delegates to `deploy/cloudflare/wrangler.jsonc`
+ * and builds `crates/router-worker` for Cloudflare Workers Free ($0/month).
+ *
+ *   npx wrangler@4 deploy
+ *   npx wrangler@4 secret put OPENAI_API_KEY
+ *   npx wrangler@4 secret put ANTHROPIC_API_KEY
+ *   npx wrangler@4 secret put ROUTER_API_KEY
+ *   npx wrangler@4 secret put ADMIN_PASSWORD
+ */
+{
+  "name": "solum-router",
+  "main": "crates/router-worker/build/worker/shim.mjs",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": true,
+  "build": {
+    "command": "cargo install -q worker-build && worker-build --release",
+    "cwd": "crates/router-worker"
+  }
+  // Optional free D1 — see deploy/cloudflare/wrangler.jsonc and docs/DEPLOYMENT.md
+}
