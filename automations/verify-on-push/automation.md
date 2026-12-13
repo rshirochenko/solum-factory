@@ -3,16 +3,18 @@ displayName: Verify labeled PR head
 enabled: true
 stage: verify
 triggers:
-  - provider: origin
+  - provider: github
     event: pull_request_labeled
     filter:
-      repos: [roman-mkbxt/solum-factory]
+      repos: [rshirochenko/solum-factory]
       labels: ["factory:verify"]
 ---
 A pull request received `factory:verify`.
 
 Enter the blueprint at `verify`. Drive the canonical factory recipe
-`skills/ping-pong-verify` (and `.cursor/skills/verify-solum/` when present)
-against the PR head. Retain evidence. On failure, report the failing command
-and the smallest fix; on success, continue toward `learn` then `handoff` when
-the runtime follows outgoing edges.
+`skills/router-verify` (and `.cursor/skills/verify-solum/` when present for
+transitional ping-pong paths) against the PR head. Always include
+`python3 scripts/validate_factory.py` when factory files changed. Retain
+evidence. On failure, report the failing command and the smallest fix; on
+success, continue toward `learn` then `handoff` when the runtime follows
+outgoing edges.

@@ -3,17 +3,17 @@ displayName: PR adversarial review
 enabled: true
 stage: review
 triggers:
-  - provider: origin
+  - provider: github
     event: pull_request_opened
     filter:
-      repos: [roman-mkbxt/solum-factory]
-  - provider: origin
+      repos: [rshirochenko/solum-factory]
+  - provider: github
     event: pull_request_synchronize
     filter:
-      repos: [roman-mkbxt/solum-factory]
-      labels: ["factory:solum"]
+      repos: [rshirochenko/solum-factory]
+      labels: ["factory:solum", "factory:router"]
 ---
-A pull request in `solum-factory` needs adversarial review.
+A pull request in `rshirochenko/solum-factory` needs adversarial review.
 
 Enter the blueprint at `review`. Apply `interrogate`, `blast-radius`, and
 `no-comments`. Keep only proven blockers. If clean, say what `verify` must prove
