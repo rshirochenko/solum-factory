@@ -28,8 +28,9 @@ Port the **Go serving + router core** of Weave Router into a **Rust Cargo worksp
 | Non-test Go files | ~1,317 |
 | Test Go files | ~1,494 |
 | Largest packages (non-test `.go`) | `internal/proxy` (~186), `internal/translate` (~147), `internal/credentials` / `internal/auth` (~49 each), `internal/postgres` (~48), `internal/dispatch` (~38), `internal/api/admin` (~41) |
-| DB migrations | 180 up/down pairs under `db/migrations/` (~4.3k lines of SQL in ups) |
-| Docs | 29 operator/contributor docs under `docs/` |
+| DB migrations | **178** `.up.sql` files (numeric prefixes **0001–0180**, gaps at 0085 and 0146); ~4.3k lines of SQL in ups |
+| sqlc | `db/sqlc.yml` → **45** query files → `internal/sqlc/` (pgx/v5, sqlc v1.30) |
+| Docs | 29+ operator/contributor docs under `docs/` (33 `.md` files total) |
 | License | Apache-2.0 (`LICENSE`) |
 
 ### 1.2 Entrypoints (`cmd/`)
@@ -63,6 +64,16 @@ type Router interface {
 ```
 
 Serving invokes `Route` only with **already-filtered** `Candidates`, then runs every `Decision` through membership enforcement (`internal/router/candidates`). Strategies must not import serving adapters (auth, billing, postgres, dispatch).
+
+**Important package split (do not conflate in Rust crates):**
+
+| Package | Role |
+|---|---|
+| `internal/router/policy` | HTTP policy **harness** (`SidecarRouter`, `Decider`, v1/v4/v5 contracts) |
+| `internal/routingpolicy` | **Serving-side turn orchestration** (pin reuse, force-model, settle, overrides) that calls `router.Router` as a scorer |
+| `internal/policyclient` | HTTP client to HMM/policy sidecars (`/route`, `/v5/classify`; default client timeout **4500ms**, attempt floor **~1800ms**) |
+
+Docs mention `internal/router/sessionstrategy`; **that package does not exist** on current `main` — session/turn strategy wiring lives in `routingpolicy` (`pin_strategy.go`, `session_route.go`).
 
 ### 1.4 HTTP endpoints (product surface)
 
@@ -164,10 +175,10 @@ Primary docs: `docs/PROXY_TURN_LOOP.md`, `docs/FAILOVER.md`, `docs/INFERENCE_BOU
 
 | Piece | Path |
 |---|---|
-| Migrations | `db/migrations/0001_init.up.sql` … `0180_*.up.sql` |
-| sqlc config | `db/sqlc.yml` → generated `internal/sqlc` |
-| Query sources | `db/queries/*.sql` |
-| Runtime | `internal/postgres` (+ `postgres/serving`, `dbbudget`) |
+| Migrations | `db/migrations/0001_init.up.sql` … `0180_*.up.sql` (178 ups; golang-migrate; `0001` is a squashed baseline of former 0001–0011) |
+| sqlc config | `db/sqlc.yml` → generated `internal/sqlc` (47 Go files) |
+| Query sources | `db/queries/*.sql` (45 domains: session pins, telemetry, keys, task-domain, serving, billing, …) |
+| Runtime | `internal/postgres` adapters (+ `postgres/serving`, `dbbudget`); thin row→domain ports only |
 
 **Core tables from `0001_init` (schema `router`)** — non-exhaustive:
 
@@ -196,9 +207,10 @@ Router timeout for generic policy: `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` default **
 
 | Item | Detail |
 |---|---|
-| Stack | Next.js 15 + React 19 + Tailwind + Radix (`frontend/package.json`) |
+| Stack | Next.js 15.5 + React 19 + Tailwind + Radix (`frontend/package.json`, package name `router-ui`) |
 | Routes | `(auth)/login`, `(app)/dashboard`, `settings/models`, `settings/providers`, `individuals` |
-| Serve path | Built into router static `/ui` in self-hosted mode |
+| `basePath` | `/ui` (`next.config.ts`); production `output: "export"` → static `assets/ui` served by Go |
+| API | Browser calls same-origin `/admin/v1/*` with cookies (`frontend/src/lib/api.ts`); dev rewrite → `ROUTER_DEV_TARGET` |
 | Tests | Vitest + oxlint/oxfmt |
 
 ### 1.10 Config & ops
@@ -236,11 +248,23 @@ Router timeout for generic policy: `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` default **
 
 ### 1.13 Latency note (`<50ms` routing)
 
-Upstream does **not** hard-code a public “50ms SLA” in docs; telemetry records `route_latency_ms` separately from `upstream_latency_ms` / `ttft_ms`. Design intent for Solum:
+Upstream does **not** hard-code a public “50ms SLA” in docs; telemetry records `route_latency_ms` separately from `upstream_latency_ms` / `ttft_ms`. Observed budgets in source/docs:
+
+| Budget | Value | Source |
+|---|---|---|
+| Route-only HTTP middleware | **5s** | `internal/server/server.go` |
+| Policy sidecar total | **3000ms** default | `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` |
+| `policyclient` default timeout | **4500ms** | `internal/policyclient` |
+| Messages/chat handler | **600s** | server constants |
+| SSE idle (failover) | **45s** | `ROUTER_SSE_IDLE_TIMEOUT_SECONDS` / `httputil` |
+| Output stall | **240s** | `ROUTER_OUTPUT_STALL_TIMEOUT_SECONDS` |
+
+Design intent for Solum:
 
 - **In-process routing pipeline** after classifier facts (candidate filter → pin/continuity → deterministic HMM selection → decision headers) targets **p99 < 50ms** on warm process without remote ML.
-- Classifier sidecar RTT is budgeted separately (default policy timeout 3s; Solum should set a tighter budget for MVP, e.g. 50–200ms local stub / configurable for real HMM).
+- Classifier sidecar RTT is budgeted separately (upstream defaults are seconds; Solum CI should use local stub with a tight budget, e.g. 50–200ms; real HMM configurable).
 - Upstream model TTFT is **out of scope** for the routing budget.
+- Hot sticky-pin reuse path (no scorer call) should stay well under 50ms including a cached pin lookup.
 
 ---
 
@@ -271,7 +295,8 @@ Replace / grow `solum-factory/backend/` into a Rust implementation of:
 | `smoke/hmmstub/` | Port stub to Rust **or** keep Go stub container for compose — prefer small Rust stub for one-language CI |
 | `db/migrations` | **Reuse SQL** under `db/migrations/` with sqlx migrate; keep `router` schema |
 | `install/` (npx harness wiring) | Out of MVP; document as follow-up |
-| Managed Weave serving / GCS registry / PubSub invalidation | **Out of MVP** — trait stubs returning “unavailable” |
+| Managed Weave serving / GCS registry | **Out of MVP** — trait stubs returning “unavailable” |
+| GCP PubSub installation invalidation | Upstream **requires** PubSub (or emulator) at boot; Solum MVP should **stub a no-op invalidation bus** so self-hosted boots without GCP |
 | Credit billing / subscription pools / Entra/WIF | **Out of MVP** unless Gate expands scope |
 
 ### 2.3 Parity tiers
@@ -579,9 +604,9 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 
 ### Issue 03 — Config + Docker Compose + Postgres migrations
 
-- **Scope:** `router-config`; vendor `db/migrations`; sqlx migrate; compose Postgres + migrate + router; Solum `.env.example`.
+- **Scope:** `router-config`; vendor `db/migrations` (178 ups); sqlx migrate; compose Postgres + migrate + router (+ optional hmm-stub); **no-op installation invalidation bus** (replace GCP PubSub for MVP); Solum `.env.example`.
 - **Deps:** 02.
-- **AC:** `docker compose up` migrates to head; `/startupz` pings DB.
+- **AC:** `docker compose up` migrates to head without PubSub emulator; `/startupz` pings DB.
 - **Verify:** `sqlx migrate run` / compose healthchecks.
 
 ### Issue 04 — Auth: installations, `rk_` keys, admin password
@@ -705,7 +730,9 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 |---|---|---|
 | **Streaming semantics** | Post-commit failover impossible; prelude buffering bugs break clients | Port SSE invariants early (Issue 08); smoke before admin UI |
 | **Provider / translation parity** | Tool schema edge cases only show vs live APIs | Golden fixtures from upstream; optional cassette replay |
-| **DB migration volume** | 180 migrations, managed-only tables | Run full chain; feature-gate unused tables; don’t rewrite SQL |
+| **DB migration volume** | 178 ups (0001–0180 with gaps), managed-only tables | Run full chain; feature-gate unused tables; don’t rewrite SQL |
+| **PubSub boot coupling** | Upstream compose always runs emulator | Provide in-process no-op `InvalidationBus` for Solum MVP (Issue 03) |
+| **`routingpolicy` vs `policy` confusion** | Easy to merge crates wrongly | Keep separate crates: harness client vs turn orchestration |
 | **Latency budget vs classifier** | Sidecar RTT dominates | Separate budgets; local stub in CI; cache embeddings if applicable |
 | **Scope explosion** | Full Go surface is huge | Enforce P0–P2 tiers; defer managed/billing |
 | **Frontend coupling** | Admin API drift breaks UI | Vendor UI + contract tests for `/admin/v1/*` used by pages |
