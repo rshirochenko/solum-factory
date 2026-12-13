@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod pins;
 
 pub use auth::{
     create_api_key, create_api_key_tx, create_installation, ensure_installation,
@@ -11,6 +12,7 @@ pub use auth::{
     CreateInstallation, DbAuthStore, Installation,
 };
 pub use error::DbError;
+pub use pins::{CachedSessionPinStore, PostgresSessionPinStore};
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;

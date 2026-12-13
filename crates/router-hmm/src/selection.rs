@@ -23,6 +23,7 @@ mod tests {
     fn selects_first_candidate() {
         let candidates = Candidates {
             models: vec!["model-a".into(), "model-b".into()],
+            ..Candidates::default()
         };
         assert_eq!(select_arm(&candidates).unwrap(), "model-a");
     }
