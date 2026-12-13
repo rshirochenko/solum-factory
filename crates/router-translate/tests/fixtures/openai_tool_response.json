@@ -1,0 +1,31 @@
+{
+  "id": "chatcmpl-def456",
+  "object": "chat.completion",
+  "created": 1234567890,
+  "model": "gpt-4",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_r1",
+            "type": "function",
+            "function": {
+              "name": "Read",
+              "arguments": "{\"path\":\"main.go\"}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 40,
+    "completion_tokens": 20,
+    "total_tokens": 60
+  }
+}

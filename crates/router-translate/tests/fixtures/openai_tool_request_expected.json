@@ -1,0 +1,60 @@
+{
+  "model": "claude-sonnet-4-20250514",
+  "messages": [
+    { "role": "system", "content": "You are a coding assistant." },
+    { "role": "user", "content": "Read the file main.go" },
+    {
+      "role": "assistant",
+      "content": "I will read the file.",
+      "tool_calls": [
+        {
+          "id": "toolu_abc",
+          "type": "function",
+          "function": {
+            "name": "Read",
+            "arguments": "{\"path\":\"main.go\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "toolu_abc",
+      "content": "package main\n\nfunc main() {}"
+    },
+    { "role": "user", "content": "Summarize it" }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "Read",
+        "description": "Read a file",
+        "parameters": {
+          "type": "object",
+          "properties": { "path": { "type": "string" } },
+          "required": ["path"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "Edit",
+        "description": "Edit a file",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string" },
+            "old_string": { "type": "string" },
+            "new_string": { "type": "string" }
+          },
+          "required": ["path", "old_string", "new_string"]
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "max_tokens": 4096,
+  "temperature": 0.7
+}
