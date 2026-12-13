@@ -30,7 +30,6 @@ x-pstack:
   budget: large
   budgetEffort: xhigh
   skillsRoot: skills/pstack
-  verifySkill: .cursor/skills/verify-solum
   roleModels:
     feature, refactoring: claude-opus-5-5-xhigh-fast
     bug-fix: claude-opus-5-5-xhigh-fast
@@ -56,8 +55,18 @@ x-pstack:
     swarm-worker: swarm workers
     arena-runner: arena runners
     reviewer: interrogate reviewers
+    # Verification uses the swarm-workers model tier (poteto-mode default for prove-it-works).
     verifier: swarm workers
     learner: judgment and prose
+  # Playbook roles that share the implementer worker but may select a different roleModels line.
+  implementerAlternateRoles:
+    bug-fix: bug-fix
+    perf-issue: perf-issue
+    hillclimb: hillclimb
+  # Canonical proof recipe for factory runners. Cursor-local verify-solum remains the richer
+  # interactive path when `.cursor/skills/` is present; ping-pong-verify is always in-tree.
+  verifySkill: skills/ping-pong-verify
+  verifySkillCursor: .cursor/skills/verify-solum
   flow:
     - frame
     - recall
@@ -233,14 +242,18 @@ blueprint:
       prompt:
         file: stages/review.md
       to:
-        - stage: implement
+        - stage: implement-tdd
           when: >
-            Review found blocking defects on a direct or TDD path that must be
-            fixed before verification.
+            Review found blocking defects on a TDD-path change; continue
+            failing-test-first on implement-tdd.
         - stage: implement-swarm
           when: Blocking defects belong to a swarm-produced multi-arm change.
         - stage: implement-arena
           when: Blocking defects belong to an arena-produced change.
+        - stage: implement
+          when: >
+            Review found blocking defects on a direct implement path that must
+            be fixed before verification.
         - stage: verify
           when: No blocking defects remain and the change is ready for end-to-end proof.
 

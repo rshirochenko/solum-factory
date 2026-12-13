@@ -68,11 +68,11 @@ Decision gates are natural-language `to` edges in `factory.yaml` (same mechanism
 |---|---|---|
 | foreman | judgment and prose | `claude-opus-5-5-xhigh-fast` |
 | architect | feature, refactoring | `claude-opus-5-5-xhigh-fast` |
-| implementer | feature/bug-fix/… | `claude-opus-5-5-xhigh-fast` |
+| implementer | feature, refactoring (also bug-fix / perf-issue / hillclimb via `implementerAlternateRoles`) | `claude-opus-5-5-xhigh-fast` |
 | swarm-worker | swarm workers | `claude-opus-5-5-high-fast` |
 | arena-runner | arena runners (panel in `x-pstack`) | `claude-opus-5-5-high-fast` |
 | reviewer | interrogate reviewers (panel) | `claude-opus-5-5-high-fast` |
-| verifier | swarm workers | `claude-opus-5-5-high-fast` |
+| verifier | swarm workers (prove-it-works model tier) | `claude-opus-5-5-high-fast` |
 | learner | judgment and prose | `claude-opus-5-5-xhigh-fast` |
 
 Panel roles keep the multi-model list under `x-pstack` because a worker file binds one runtime `model`.
@@ -81,7 +81,8 @@ Panel roles keep the multi-model list under `x-pstack` because a worker file bin
 
 - **Embedded pack:** `skills/pstack/` (principles + utilities/playbooks from upstream pstack)
 - **Catalog:** `skills/pstack-index/catalog.yaml` lists every skill and maps them to stages
-- **Project verify:** `.cursor/skills/verify-solum/` remains the Solum-specific proof recipe
+- **Canonical factory verify:** `skills/ping-pong-verify` (`x-pstack.verifySkill`)
+- **Cursor-local verify:** `.cursor/skills/verify-solum/` when present (`x-pstack.verifySkillCursor`)
 
 ### Scorers (quality gates)
 

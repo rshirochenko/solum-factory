@@ -1,8 +1,12 @@
 # Verify
 
 Prove the change against the running system. Follow
-`skills/pstack/principle-prove-it-works`, factory skill `skills/ping-pong-verify`,
-and project skill `.cursor/skills/verify-solum/` when available.
+`skills/pstack/principle-prove-it-works`.
+
+Canonical factory recipe (always in-tree): `skills/ping-pong-verify`
+(`factory.yaml` → `x-pstack.verifySkill`). When this checkout includes Cursor
+project skills, prefer the richer `.cursor/skills/verify-solum/` path
+(`x-pstack.verifySkillCursor`) and still keep ping-pong HTTP evidence.
 
 ## Minimum proof for ping-pong work
 
