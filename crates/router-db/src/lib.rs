@@ -1,8 +1,10 @@
 //! Database pool helpers and sqlx migrations for Solum.
 
 pub mod error;
+pub mod pins;
 
 pub use error::DbError;
+pub use pins::{CachedSessionPinStore, PostgresSessionPinStore};
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
