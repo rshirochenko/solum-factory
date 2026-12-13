@@ -229,7 +229,10 @@ fn golden_stream_anthropic_to_openai_tool_flow() {
 
     assert!(!chunks.is_empty());
     assert_eq!(chunks[0].object, "chat.completion.chunk");
-    assert_eq!(chunks[0].choices[0].delta.role.as_deref(), Some("assistant"));
+    assert_eq!(
+        chunks[0].choices[0].delta.role.as_deref(),
+        Some("assistant")
+    );
 
     let text = chunks
         .iter()

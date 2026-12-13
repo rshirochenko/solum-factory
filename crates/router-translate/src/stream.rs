@@ -451,7 +451,10 @@ fn emit_tool_call_delta(
     }
 }
 
-fn flush_open_tools(state: &mut OpenAiToAnthropicStreamState, events: &mut Vec<AnthropicStreamEvent>) {
+fn flush_open_tools(
+    state: &mut OpenAiToAnthropicStreamState,
+    events: &mut Vec<AnthropicStreamEvent>,
+) {
     for block in &state.tool_blocks {
         if block.started {
             events.push(AnthropicStreamEvent::ContentBlockStop { index: block.index });
@@ -460,7 +463,10 @@ fn flush_open_tools(state: &mut OpenAiToAnthropicStreamState, events: &mut Vec<A
     state.tool_blocks.clear();
 }
 
-fn close_text_if_open(state: &mut OpenAiToAnthropicStreamState, events: &mut Vec<AnthropicStreamEvent>) {
+fn close_text_if_open(
+    state: &mut OpenAiToAnthropicStreamState,
+    events: &mut Vec<AnthropicStreamEvent>,
+) {
     if state.text_open {
         events.push(AnthropicStreamEvent::ContentBlockStop {
             index: state.block_idx - 1,

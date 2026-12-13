@@ -13,9 +13,7 @@ pub mod ui;
 
 pub use error::UiError;
 pub use state::{AdminUiState, CatalogSummary, StatusResponse};
-pub use store::{
-    AdminStore, ApiKeyView, ByokRecord, ByokView, CreatedApiKey, MemoryAdminStore,
-};
+pub use store::{AdminStore, ApiKeyView, ByokRecord, ByokView, CreatedApiKey, MemoryAdminStore};
 
 use axum::Router;
 

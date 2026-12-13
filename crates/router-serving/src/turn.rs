@@ -80,10 +80,8 @@ impl<S: Strategy> TurnRouter<S> {
         }
 
         // 2. sticky pin lookup
-        let pin_lookup = async {
-            self.lookup_sticky_pin(&turn, &mut pin_dropped).await
-        }
-        .instrument(info_span!("route.pin_lookup"));
+        let pin_lookup = async { self.lookup_sticky_pin(&turn, &mut pin_dropped).await }
+            .instrument(info_span!("route.pin_lookup"));
         if let Some(decision) = pin_lookup.await? {
             return Ok(finish(
                 decision,
@@ -182,9 +180,7 @@ impl<S: Strategy> TurnRouter<S> {
                 provider = %pin.provider,
                 "session pin ineligible; invalidating"
             );
-            self.pin_store
-                .delete(session_key, &turn.pin_role)
-                .await?;
+            self.pin_store.delete(session_key, &turn.pin_role).await?;
             *pin_dropped = true;
             return Ok(None);
         }

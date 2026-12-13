@@ -5,9 +5,7 @@
 use async_trait::async_trait;
 use tracing::debug;
 
-use crate::client::{
-    ClassificationFacts, ClassifyRequest, ClassifierClient, ComplexityTier,
-};
+use crate::client::{ClassificationFacts, ClassifierClient, ClassifyRequest, ComplexityTier};
 use crate::error::ClassifierError;
 
 /// Heuristic feature classifier: token length, tools, depth, and keyword domain.
@@ -16,7 +14,10 @@ pub struct HeuristicFeatureClassifier;
 
 #[async_trait]
 impl ClassifierClient for HeuristicFeatureClassifier {
-    async fn classify(&self, request: &ClassifyRequest) -> Result<ClassificationFacts, ClassifierError> {
+    async fn classify(
+        &self,
+        request: &ClassifyRequest,
+    ) -> Result<ClassificationFacts, ClassifierError> {
         Ok(classify_features(request))
     }
 }
@@ -160,11 +161,7 @@ fn complexity_tier(request: &ClassifyRequest, tokens: u32, domain: &str) -> Comp
     }
 }
 
-fn sensitivities(
-    complexity: ComplexityTier,
-    tokens: u32,
-    request: &ClassifyRequest,
-) -> (f64, f64) {
+fn sensitivities(complexity: ComplexityTier, tokens: u32, request: &ClassifyRequest) -> (f64, f64) {
     let cost = match complexity {
         ComplexityTier::Low => 0.75,
         ComplexityTier::Mid => 0.45,

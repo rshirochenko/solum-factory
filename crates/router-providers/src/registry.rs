@@ -92,6 +92,21 @@ impl ProviderRegistry {
         }
     }
 
+    /// Provider names that have a client and/or API key configured (for admin status).
+    pub fn configured_provider_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        if self.anthropic.is_some() || self.anthropic_api_key.is_some() {
+            names.push("anthropic".to_string());
+        }
+        if self.openai.is_some() || self.openai_api_key.is_some() {
+            names.push("openai".to_string());
+        }
+        if self.google_configured || self.google_api_key.is_some() {
+            names.push("google".to_string());
+        }
+        names
+    }
+
     /// Resolve the configured API key, preferring a BYOK override when present.
     pub fn resolve_api_key(
         &self,

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use tracing::debug;
 
-use crate::client::{ClassificationFacts, ClassifyRequest, ClassifierClient};
+use crate::client::{ClassificationFacts, ClassifierClient, ClassifyRequest};
 use crate::error::ClassifierError;
 
 /// Always returns fixed baseline facts (deterministic stub).
@@ -10,7 +10,10 @@ pub struct StubClassifier;
 
 #[async_trait]
 impl ClassifierClient for StubClassifier {
-    async fn classify(&self, request: &ClassifyRequest) -> Result<ClassificationFacts, ClassifierError> {
+    async fn classify(
+        &self,
+        request: &ClassifyRequest,
+    ) -> Result<ClassificationFacts, ClassifierError> {
         debug!(
             prompt_len = request.prompt.len(),
             messages = request.message_count,

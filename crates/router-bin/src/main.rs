@@ -1,22 +1,23 @@
-//! Weave Router binary — Axum serve + config / DB wiring.
+//! Weave Router binary — Axum serve + config / DB / admin UI wiring.
 
 use std::env;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
-use router_api::{app_router, AppState, RouteServices};
+use router_api::{build_app, AppState, RouteServices};
 use router_auth::{
-    api_token_fingerprint, generate_routing_key, ADMIN_INSTALLATION_EXTERNAL_ID,
-    ADMIN_INSTALLATION_NAME,
+    api_token_fingerprint, generate_routing_key, AdminAuth, Aes256GcmEncryptor, Encryptor,
+    NoOpEncryptor, ADMIN_INSTALLATION_EXTERNAL_ID, ADMIN_INSTALLATION_NAME,
 };
-use router_config::Config;
-use router_core::NoopInvalidationBus;
+use router_config::{Config, DeploymentMode};
+use router_core::{NoopInvalidationBus, StaticCatalog};
 use router_db::{
     create_api_key_tx, ensure_installation, soft_delete_api_keys_for_installation_tx, CreateApiKey,
     CreateInstallation, DbAuthStore,
 };
 use router_providers::ProviderRegistry;
+use router_ui::{AdminUiState, CatalogSummary, MemoryAdminStore};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -59,7 +60,8 @@ async fn run(config: Config) -> Result<()> {
             auth: Some(Arc::new(DbAuthStore::new(pool.clone()))),
             db: Some(pool),
             routing,
-            providers,
+            providers: providers.clone(),
+            telemetry: None,
         }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
@@ -67,9 +69,17 @@ async fn run(config: Config) -> Result<()> {
             auth: None,
             db: None,
             routing,
-            providers,
+            providers: providers.clone(),
+            telemetry: None,
         }
     };
+
+    let admin = build_admin_ui_state(&config, providers.as_ref())?;
+    if admin.is_some() {
+        info!("admin UI mounted at /ui (self-hosted)");
+    } else if config.deployment_mode == DeploymentMode::SelfHosted {
+        info!("admin UI skipped — set ROUTER_ADMIN_PASSWORD to enable /ui");
+    }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = TcpListener::bind(addr)
@@ -85,7 +95,7 @@ async fn run(config: Config) -> Result<()> {
         "router listening"
     );
 
-    let app = app_router(state).layer(TraceLayer::new_for_http());
+    let app = build_app(state, admin).layer(TraceLayer::new_for_http());
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -94,6 +104,42 @@ async fn run(config: Config) -> Result<()> {
 
     info!("router shut down cleanly");
     Ok(())
+}
+
+fn build_admin_ui_state(
+    config: &Config,
+    providers: &ProviderRegistry,
+) -> Result<Option<AdminUiState>> {
+    if config.deployment_mode != DeploymentMode::SelfHosted {
+        return Ok(None);
+    }
+    let Some(password) = config.admin_password.as_deref() else {
+        return Ok(None);
+    };
+
+    let admin_auth = AdminAuth::new(password).context("ROUTER_ADMIN_PASSWORD for admin session")?;
+
+    let encryptor: Arc<dyn Encryptor> = match config.encryption_key.as_deref() {
+        Some(raw) => {
+            Arc::new(Aes256GcmEncryptor::from_key_material(raw).context("ROUTER_ENCRYPTION_KEY")?)
+        }
+        None => {
+            info!("ROUTER_ENCRYPTION_KEY unset; admin BYOK uses no-op encryptor");
+            Arc::new(NoOpEncryptor)
+        }
+    };
+
+    let catalog = StaticCatalog;
+    Ok(Some(AdminUiState {
+        admin_auth,
+        encryptor,
+        store: Arc::new(MemoryAdminStore::new()),
+        cookie_secure: !config.cookie_insecure,
+        active_strategy: config.default_strategy.clone(),
+        configured_providers: providers.configured_provider_names(),
+        catalog_summary: CatalogSummary::from_catalog(&catalog),
+        installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.to_string(),
+    }))
 }
 
 /// Create (or reuse) the dashboard installation and print a fresh `rk_…` key.
