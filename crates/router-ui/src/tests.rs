@@ -1,0 +1,371 @@
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use http_body_util::BodyExt;
+use router_auth::{
+    byok_fingerprint, Aes256GcmEncryptor, Encryptor, ADMIN_INSTALLATION_EXTERNAL_ID,
+    ADMIN_SESSION_COOKIE_NAME,
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use crate::{admin_ui_router, AdminUiState};
+
+fn test_state() -> AdminUiState {
+    let key = [9u8; 32];
+    let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&key));
+    AdminUiState::for_tests("test-admin-password", encryptor)
+}
+
+fn app() -> axum::Router {
+    admin_ui_router(test_state())
+}
+
+async fn body_json(response: axum::response::Response) -> Value {
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).expect("json body")
+}
+
+async fn body_text(response: axum::response::Response) -> String {
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(bytes.to_vec()).expect("utf8")
+}
+
+fn cookie_from(response: &axum::response::Response) -> String {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(ADMIN_SESSION_COOKIE_NAME))
+        .expect("session cookie")
+        .to_string()
+}
+
+fn session_header(set_cookie: &str) -> String {
+    let value = set_cookie
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .trim()
+        .to_string();
+    value
+}
+
+async fn login(app: axum::Router, password: &str) -> (axum::Router, Option<String>, StatusCode) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "password": password }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let cookie = if status.is_success() {
+        Some(session_header(&cookie_from(&response)))
+    } else {
+        None
+    };
+    (app, cookie, status)
+}
+
+#[tokio::test]
+async fn ui_redirects_unauthenticated_to_login() {
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .uri("/ui")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()),
+        Some("/ui/login")
+    );
+}
+
+#[tokio::test]
+async fn ui_login_page_renders() {
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .uri("/ui/login")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = body_text(response).await;
+    assert!(html.contains("Solum Router"));
+    assert!(html.contains("Admin password"));
+}
+
+#[tokio::test]
+async fn ui_dashboard_renders_when_authenticated() {
+    let (app, cookie, status) = login(app(), "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/ui")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = body_text(response).await;
+    assert!(html.contains("Router status"));
+    assert!(html.contains("API keys"));
+    assert!(html.contains("BYOK provider keys"));
+}
+
+#[tokio::test]
+async fn login_rejects_wrong_password() {
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"password":"nope"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn login_sets_session_cookie_on_valid_password() {
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"password":"test-admin-password"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = cookie_from(&response);
+    assert!(cookie.contains("HttpOnly"));
+    assert!(cookie.contains("SameSite=Lax"));
+    assert!(cookie.starts_with(&format!("{ADMIN_SESSION_COOKIE_NAME}=")));
+    let body = body_json(response).await;
+    assert_eq!(body["ok"], true);
+}
+
+#[tokio::test]
+async fn keys_require_auth_and_create_rk_then_revoke() {
+    let state = test_state();
+    let app = admin_ui_router(state);
+
+    let unauth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/keys")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let (app, cookie, status) = login(app, "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let created = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/keys")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie)
+                .body(Body::from(r#"{"name":"ci"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created_body = body_json(created).await;
+    let key = created_body["key"].as_str().expect("key");
+    assert!(key.starts_with("rk_"));
+    let id = created_body["id"].as_str().expect("id").to_string();
+
+    let listed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/keys")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    let list_body = body_json(listed).await;
+    assert_eq!(list_body.as_array().unwrap().len(), 1);
+    assert!(list_body[0].get("key").is_none());
+
+    let revoked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/admin/v1/keys/{id}"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+
+    let listed_after = app
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/keys")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let after = body_json(listed_after).await;
+    assert!(after.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn auth_me_and_logout_clear_cookie() {
+    let (app, cookie, status) = login(app(), "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let me = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/auth/me")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+    let me_body = body_json(me).await;
+    assert_eq!(me_body["subject"], "admin");
+
+    let logout = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/auth/logout")
+                .header(header::COOKIE, cookie)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::OK);
+    let clear = cookie_from(&logout);
+    assert!(clear.contains("Max-Age=0"));
+}
+
+#[tokio::test]
+async fn byok_stores_encrypted_and_masks_plaintext() {
+    use crate::store::MemoryAdminStore;
+    use router_auth::ADMIN_INSTALLATION_EXTERNAL_ID as EXT;
+
+    let key = [9u8; 32];
+    let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&key));
+    let memory = Arc::new(MemoryAdminStore::new());
+    let catalog = router_core::StaticCatalog;
+    let state = AdminUiState {
+        admin_auth: router_auth::AdminAuth::new("test-admin-password").unwrap(),
+        encryptor: encryptor.clone(),
+        store: memory.clone(),
+        cookie_secure: false,
+        active_strategy: "stub".into(),
+        configured_providers: vec!["openai".into()],
+        catalog_summary: crate::CatalogSummary::from_catalog(&catalog),
+        installation_external_id: EXT.into(),
+    };
+    let app = admin_ui_router(state);
+
+    let (app, cookie, status) = login(app, "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let plaintext = "sk-openai-super-secret-key-value";
+    let put = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/admin/v1/byok/openai")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie)
+                .body(Body::from(json!({ "api_key": plaintext }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(put.status(), StatusCode::OK);
+    let put_body = body_json(put).await;
+    assert_eq!(put_body["provider"], "openai");
+    assert!(put_body.get("api_key").is_none());
+    assert!(put_body.get("key_ciphertext").is_none());
+    let (_, want_prefix, want_suffix) = byok_fingerprint(plaintext);
+    assert_eq!(put_body["key_prefix"], want_prefix);
+    assert_eq!(put_body["key_suffix"], want_suffix);
+
+    let get = app
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/byok")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get.status(), StatusCode::OK);
+    let get_body = body_json(get).await;
+    assert_eq!(get_body.as_array().unwrap().len(), 1);
+    let row = &get_body[0];
+    let serialized = row.to_string();
+    assert!(!serialized.contains(plaintext));
+    assert_eq!(row["key_prefix"], want_prefix);
+    assert_eq!(row["key_suffix"], want_suffix);
+
+    let ct = memory.byok_ciphertext("openai").expect("stored ciphertext");
+    assert_ne!(ct, plaintext.as_bytes());
+    let pt = encryptor
+        .decrypt(&ct, ADMIN_INSTALLATION_EXTERNAL_ID, "openai")
+        .unwrap();
+    assert_eq!(pt, plaintext.as_bytes());
+}

@@ -1,13 +1,16 @@
 //! Axum HTTP route modules for the Weave Router.
 
 pub mod health;
-pub mod inference;
+pub mod proxy;
 pub mod route;
 pub mod router;
 pub mod sessions;
 pub mod validate;
 
 pub use health::{AppState, HealthResponse, LiveResponse, StartupResponse};
+pub use proxy::{
+    chat_completions, messages, X_ROUTER_BYOK_KEY, X_ROUTER_LATENCY_MS, X_ROUTER_PROVIDER,
+};
 pub use route::{
     RouteHttpRequest, RouteHttpResponse, RouteServices, StrategiesResponse, X_ROUTER_MODEL,
     X_ROUTER_STRATEGY,

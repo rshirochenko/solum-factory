@@ -1,0 +1,226 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use http::StatusCode;
+use reqwest::Client;
+use router_translate::{AnthropicMessagesRequest, OpenAiChatRequest, OpenAiUsage};
+use serde_json::Value;
+
+use crate::anthropic::{copy_headers, map_reqwest_error, parse_retry_after, trim_trailing_slash};
+use crate::client::ProviderClient;
+use crate::error::ProviderError;
+use crate::response::{ProviderResponse, TokenUsage};
+
+/// Default OpenAI API root (override with `OPENAI_BASE_URL`).
+pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com";
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `reqwest` client for OpenAI Chat Completions (`POST /v1/chat/completions`).
+#[derive(Debug, Clone)]
+pub struct OpenAiClient {
+    http: Client,
+    base_url: String,
+}
+
+impl OpenAiClient {
+    /// Build a client with the given base URL (no trailing slash).
+    pub fn new(base_url: impl Into<String>) -> Result<Self, ProviderError> {
+        let http = Client::builder()
+            .timeout(DEFAULT_TIMEOUT)
+            .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+            .build()
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+        Ok(Self {
+            http,
+            base_url: trim_trailing_slash(base_url.into()),
+        })
+    }
+
+    /// Base URL used for upstream calls (useful in tests).
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    async fn post_chat(
+        &self,
+        request: &OpenAiChatRequest,
+        api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let mut body = request.clone();
+        if body.stream == Some(true) {
+            body.stream = Some(false);
+        }
+
+        let url = format!("{}/v1/chat/completions", self.base_url);
+        let response = self
+            .http
+            .post(&url)
+            .header("authorization", format!("Bearer {api_key}"))
+            .header("content-type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(map_reqwest_error)?;
+
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let headers = copy_headers(response.headers());
+        let retry_after = parse_retry_after(&headers);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+
+        if !status.is_success() {
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+            return Err(ProviderError::from_status(
+                status.as_u16(),
+                body,
+                retry_after,
+            ));
+        }
+
+        let usage = extract_openai_usage(&bytes);
+        Ok(ProviderResponse {
+            status,
+            headers,
+            body: bytes,
+            usage,
+        })
+    }
+}
+
+#[async_trait]
+impl ProviderClient for OpenAiClient {
+    fn name(&self) -> &str {
+        "openai"
+    }
+
+    async fn complete_chat(
+        &self,
+        request: &OpenAiChatRequest,
+        api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        self.post_chat(request, api_key).await
+    }
+
+    async fn complete_messages(
+        &self,
+        _request: &AnthropicMessagesRequest,
+        _api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        Err(ProviderError::Unsupported(
+            "openai client does not accept Anthropic messages payloads directly; translate first"
+                .into(),
+        ))
+    }
+}
+
+fn extract_openai_usage(body: &Bytes) -> Option<TokenUsage> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let usage: OpenAiUsage = serde_json::from_value(value.get("usage")?.clone()).ok()?;
+    Some(TokenUsage {
+        input_tokens: usage.prompt_tokens,
+        output_tokens: usage.completion_tokens,
+        total_tokens: if usage.total_tokens > 0 {
+            usage.total_tokens
+        } else {
+            usage
+                .prompt_tokens
+                .saturating_add(usage.completion_tokens)
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use router_translate::{OpenAiChatMessage, OpenAiMessageContent};
+    use serde_json::json;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn chat_success_extracts_usage() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", "Bearer sk-test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl_1",
+                "object": "chat.completion",
+                "model": "gpt-4.1-mini",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "hi"},
+                    "finish_reason": "stop"
+                }],
+                "usage": {
+                    "prompt_tokens": 4,
+                    "completion_tokens": 1,
+                    "total_tokens": 5
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let client = OpenAiClient::new(server.uri()).unwrap();
+        let req = OpenAiChatRequest {
+            model: Some("gpt-4.1-mini".into()),
+            messages: vec![OpenAiChatMessage {
+                role: "user".into(),
+                content: Some(OpenAiMessageContent::Text("hi".into())),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                reasoning_content: None,
+            }],
+            ..Default::default()
+        };
+        let resp = client.complete_chat(&req, "sk-test").await.expect("ok");
+        assert_eq!(resp.status, StatusCode::OK);
+        assert_eq!(
+            resp.usage,
+            Some(TokenUsage {
+                input_tokens: 4,
+                output_tokens: 1,
+                total_tokens: 5
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_401_maps_to_auth() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("bad key"))
+            .mount(&server)
+            .await;
+
+        let client = OpenAiClient::new(server.uri()).unwrap();
+        let req = OpenAiChatRequest {
+            model: Some("gpt-4.1-mini".into()),
+            messages: vec![OpenAiChatMessage {
+                role: "user".into(),
+                content: Some(OpenAiMessageContent::Text("hi".into())),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                reasoning_content: None,
+            }],
+            ..Default::default()
+        };
+        let err = client.complete_chat(&req, "sk-bad").await.expect_err("401");
+        match err {
+            ProviderError::Auth { status, body } => {
+                assert_eq!(status, 401);
+                assert_eq!(body, "bad key");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}

@@ -7,7 +7,20 @@ publish.workspace = true
 description = "Anthropic, OpenAI, and OpenAI-compatible HTTP clients"
 
 [dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+http.workspace = true
+reqwest.workspace = true
+router-config = { path = "../router-config" }
+router-translate = { path = "../router-translate" }
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wiremock.workspace = true
 
 [lints]
 workspace = true
