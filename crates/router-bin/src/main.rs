@@ -13,7 +13,7 @@ use router_auth::{
 use router_config::Config;
 use router_core::NoopInvalidationBus;
 use router_db::{
-    create_api_key, ensure_installation, soft_delete_api_keys_for_installation, CreateApiKey,
+    create_api_key_tx, ensure_installation, soft_delete_api_keys_for_installation_tx, CreateApiKey,
     CreateInstallation, DbAuthStore,
 };
 use tokio::net::TcpListener;
@@ -106,15 +106,17 @@ async fn seed(config: &Config) -> Result<()> {
     .await
     .context("ensure installation")?;
 
-    soft_delete_api_keys_for_installation(&pool, installation.id)
-        .await
-        .context("soft-delete existing API keys")?;
-
     let raw_token = generate_routing_key();
     let (key_hash, key_prefix, key_suffix) = api_token_fingerprint(&raw_token);
 
-    let api_key = create_api_key(
-        &pool,
+    let mut tx = pool.begin().await.context("begin seed transaction")?;
+
+    soft_delete_api_keys_for_installation_tx(&mut tx, installation.id)
+        .await
+        .context("soft-delete existing API keys")?;
+
+    let api_key = create_api_key_tx(
+        &mut tx,
         CreateApiKey {
             installation_id: installation.id,
             external_id: external_id.clone(),
@@ -128,6 +130,8 @@ async fn seed(config: &Config) -> Result<()> {
     )
     .await
     .context("create API key")?;
+
+    tx.commit().await.context("commit seed transaction")?;
 
     let base_url = format!("http://localhost:{}", config.port);
 

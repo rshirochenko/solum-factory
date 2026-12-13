@@ -44,36 +44,26 @@ pub struct AdminPrincipal {
 /// HMAC-signed admin session helper derived from `ROUTER_ADMIN_PASSWORD`.
 #[derive(Debug, Clone)]
 pub struct AdminAuth {
-    password: String,
+    /// Fixed-length HMAC key; plaintext password is not retained.
     session_key: [u8; 32],
 }
 
 impl AdminAuth {
     /// Build from a configured admin password. Empty passwords are rejected.
-    pub fn new(password: impl Into<String>) -> Result<Self, AuthError> {
-        let password = password.into();
+    pub fn new(password: impl AsRef<str>) -> Result<Self, AuthError> {
+        let password = password.as_ref();
         if password.is_empty() {
             return Err(AuthError::AdminPasswordNotConfigured);
         }
-        let mut mac =
-            HmacSha256::new_from_slice(password.as_bytes()).expect("HMAC accepts any key length");
-        mac.update(ADMIN_SESSION_LABEL);
-        let digest = mac.finalize().into_bytes();
-        let mut session_key = [0u8; 32];
-        session_key.copy_from_slice(&digest);
         Ok(Self {
-            password,
-            session_key,
+            session_key: derive_session_key(password),
         })
     }
 
-    /// Constant-time password check against the configured admin password.
+    /// Constant-time password check via fixed-length session-key derivation.
     pub fn verify_password(&self, password: &str) -> Result<(), AuthError> {
-        let ok: bool = self
-            .password
-            .as_bytes()
-            .ct_eq(password.as_bytes())
-            .into();
+        let candidate = derive_session_key(password);
+        let ok: bool = self.session_key.ct_eq(&candidate).into();
         if ok {
             Ok(())
         } else {
@@ -151,6 +141,16 @@ impl AdminAuth {
             expires_at_unix: claims.exp,
         })
     }
+}
+
+fn derive_session_key(password: &str) -> [u8; 32] {
+    let mut mac =
+        HmacSha256::new_from_slice(password.as_bytes()).expect("HMAC accepts any key length");
+    mac.update(ADMIN_SESSION_LABEL);
+    let digest = mac.finalize().into_bytes();
+    let mut session_key = [0u8; 32];
+    session_key.copy_from_slice(&digest);
+    session_key
 }
 
 fn now_unix() -> i64 {
