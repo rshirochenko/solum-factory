@@ -259,6 +259,43 @@ async fn keys_require_auth_and_create_rk_then_revoke() {
 }
 
 #[tokio::test]
+async fn auth_me_and_logout_clear_cookie() {
+    let (app, cookie, status) = login(app(), "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let me = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/auth/me")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+    let me_body = body_json(me).await;
+    assert_eq!(me_body["subject"], "admin");
+
+    let logout = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/auth/logout")
+                .header(header::COOKIE, cookie)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::OK);
+    let clear = cookie_from(&logout);
+    assert!(clear.contains("Max-Age=0"));
+}
+
+#[tokio::test]
 async fn byok_stores_encrypted_and_masks_plaintext() {
     use crate::store::MemoryAdminStore;
     use router_auth::ADMIN_INSTALLATION_EXTERNAL_ID as EXT;
