@@ -13,9 +13,20 @@
 
 ## 0. Executive verdict (for Gate)
 
-Port the **Go serving + router core** of Weave Router into a **Rust Cargo workspace** inside `solum-factory`, replacing the ping-pong starter as the product surface. **Reuse** the upstream Next.js `frontend/` and Python `sidecars/` (HMM + task-domain) over HTTP rather than rewriting them in Rust. **Do not vendor** the 178 upstream golang-migrate files; instead **squash** the upstream head schema into a clean Solum baseline (`db/migrations/0001_solum_init.up.sql` [+ `.down.sql`]) scoped to self-hosted P0–P3 tables, applied with **sqlx migrate**. Ship in **dependency-ordered GitHub issues** that the factory can pick up after Gate.
+Port the **Go serving + router core** of Weave Router into a **pure Rust Cargo workspace** inside `solum-factory`, replacing the ping-pong starter as the product surface. **Gate (approved) constraints:**
 
-**Recommended default strategy for Solum MVP:** self-hosted `hmm_embedding` (or stub classifier) + OpenAI/Anthropic-compatible proxy + session pins + admin basics. Defer managed Weave cloud admission, subscription pools, credit billing, and GCP pubsub/GCS until after MVP smoke is green.
+| Constraint | Decision |
+|---|---|
+| **Router / app stack** | **Pure Rust** — **no Node.js / npm / pnpm / Next.js** anywhere in the product or factory app surface; **no Python in the router runtime** (no Python HMM/classifier sidecars) |
+| **HTTP** | **Axum** |
+| **Admin UI** | Lightweight Rust-served `/ui` (Askama SSR and/or `rust-embed` / `include_str!` static HTML/CSS/vanilla JS) + `/admin/v1/*` — **do not** vendor upstream Next.js |
+| **Classifier / HMM** | In-process Rust (`router-classifier` + `router-hmm`) — stub + scoring/selection; **do not** vendor Python `sidecars/hmm` or `task-domain` |
+| **DB** | **Squash** upstream head into `db/migrations/0001_solum_init.{up,down}.sql` (P0–P3 only) via **sqlx migrate** — **do not** vendor the 178-file chain |
+| **Factory validator** | **Keep** `scripts/validate_factory.py` (Python OK for this CI/schema check only); runner drops Node → `linux-rust` (Rust + Python3 for validate; **no Node**) |
+
+Ship via **dependency-ordered GitHub issues** after remaining Gate items close.
+
+**Recommended default strategy for Solum MVP:** self-hosted in-process stub or Rust feature/scoring classifier + OpenAI/Anthropic-compatible proxy + session pins + Rust admin UI. Defer managed Weave cloud admission, subscription pools, credit billing, and GCP pubsub/GCS until after MVP smoke is green.
 
 ---
 
@@ -114,7 +125,7 @@ Authoritative list: `docs/ENDPOINTS.md`. Registration: `internal/server/server.g
 
 **Self-hosted admin + UI** (`DeploymentModeSelfHosted`)
 
-- UI static: `/ui` (built Next.js assets)
+- UI static: `/ui` (upstream: Next.js assets; **Solum: Rust Askama / rust-embed** — inventory only)
 - Auth: `POST /admin/v1/auth/login|logout`, `GET /admin/v1/auth/me`
 - Metrics: `/admin/v1/metrics/*`
 - Keys / BYOK: `/admin/v1/keys`, `/admin/v1/provider-keys`, routing prefs, excluded/allowed models
@@ -162,7 +173,7 @@ Primary docs: `docs/PROXY_TURN_LOOP.md`, `docs/FAILOVER.md`, `docs/INFERENCE_BOU
 
 | Concern | Owner |
 |---|---|
-| Complexity classification (ML) | Python sidecar `policy_router_v5` `/v5/classify` — returns labels/probabilities only |
+| Complexity classification (ML) | Upstream: Python sidecar `policy_router_v5` `/v5/classify` — **Solum: in-process Rust `router-classifier`** (facts only; never picks model) |
 | Roster validation + within-cluster arm pick | **Go** `internal/router/hmm/selection` (`alpha*WII - (1-alpha)*WPI`) |
 | Continuity / planner / cost gate | `internal/router/continuity`, `internal/router/planner`, HMM cost gate |
 | Escalation floor | `internal/router/escalation`, `.../floor`, `llmescalation` |
@@ -210,11 +221,11 @@ Router timeout for generic policy: `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` default **
 
 | Item | Detail |
 |---|---|
-| Stack | Next.js 15.5 + React 19 + Tailwind + Radix (`frontend/package.json`, package name `router-ui`) |
-| Routes | `(auth)/login`, `(app)/dashboard`, `settings/models`, `settings/providers`, `individuals` |
-| `basePath` | `/ui` (`next.config.ts`); production `output: "export"` → static `assets/ui` served by Go |
-| API | Browser calls same-origin `/admin/v1/*` with cookies (`frontend/src/lib/api.ts`); dev rewrite → `ROUTER_DEV_TARGET` |
-| Tests | Vitest + oxlint/oxfmt |
+| Stack (upstream) | Next.js 15.5 + React 19 + Tailwind + Radix — **Solum does not vendor this** |
+| Routes (upstream) | `(auth)/login`, `(app)/dashboard`, `settings/models`, `settings/providers`, `individuals` — **Solum rebuilds equivalent pages in Rust `/ui`** |
+| `basePath` (upstream) | `/ui`; Solum keeps path `/ui` via Axum |
+| API | Browser calls same-origin `/admin/v1/*` with cookies (Solum: same contract from Rust handlers) |
+| Tests (upstream) | Vitest — **Solum: `cargo test -p router-ui`** |
 
 ### 1.10 Config & ops
 
@@ -245,7 +256,7 @@ Router timeout for generic policy: `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` default **
 | OTEL libs | Traces/metrics | `opentelemetry` / `tracing-opentelemetry` |
 | go-jose / jwt | Auth tokens | `jsonwebtoken` / `jose` |
 | tink-go | BYOK encryption | `aes-gcm` + envelope keys (or Tink-rs if needed) |
-| leaves (XGBoost) | In-process ML (limited) | Keep ML in Python sidecar; avoid porting |
+| leaves (XGBoost) | In-process ML (limited) | Port selection/scoring logic in Rust; optional later `linfa`/`smartcore`/ONNX — **no Python sidecar** |
 | Google pubsub/GCS | Managed only | Defer; trait-stub |
 | backoff, lru | Resilience/cache | `backon`, `moka` / `lru` |
 
@@ -256,59 +267,61 @@ Upstream does **not** hard-code a public “50ms SLA” in docs; telemetry recor
 | Budget | Value | Source |
 |---|---|---|
 | Route-only HTTP middleware | **5s** | `internal/server/server.go` |
-| Policy sidecar total | **3000ms** default | `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` |
-| `policyclient` default timeout | **4500ms** | `internal/policyclient` |
+| Policy sidecar total (upstream) | **3000ms** default | `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` — **Solum: N/A** (classifier is in-process Rust) |
+| `policyclient` default timeout (upstream) | **4500ms** | `internal/policyclient` — **Solum: optional** only if an external HTTP `ClassifierClient` is plugged in later |
 | Messages/chat handler | **600s** | server constants |
 | SSE idle (failover) | **45s** | `ROUTER_SSE_IDLE_TIMEOUT_SECONDS` / `httputil` |
 | Output stall | **240s** | `ROUTER_OUTPUT_STALL_TIMEOUT_SECONDS` |
 
-Design intent for Solum:
+Design intent for Solum (**Gate: pure Rust, in-process routing**):
 
-- **In-process routing pipeline** after classifier facts (candidate filter → pin/continuity → deterministic HMM selection → decision headers) targets **p99 < 50ms** on warm process without remote ML.
-- Classifier sidecar RTT is budgeted separately (upstream defaults are seconds; Solum CI should use local stub with a tight budget, e.g. 50–200ms; real HMM configurable).
+- **Entire routing hot path** (classify stub/features → candidate filter → pin/continuity → deterministic HMM selection → decision headers) targets **p99 < 50ms** on a warm process — classifier is **not** a remote Python hop.
+- `ClassifierClient` remains a trait so an external HTTP scorer *could* be plugged later without requiring Python; default implementations are in-process.
 - Upstream model TTFT is **out of scope** for the routing budget.
-- Hot sticky-pin reuse path (no scorer call) should stay well under 50ms including a cached pin lookup.
+- Hot sticky-pin reuse path should stay well under 50ms including a cached pin lookup.
 
 ---
 
 ## 2. Scope & parity strategy
 
-### 2.1 What is ported to Rust (in-repo)
+### 2.1 What is built in Rust (in-repo)
 
-Replace / grow `solum-factory/backend/` into a Rust implementation of:
+Replace / grow `solum-factory/backend/` into a **pure Rust** implementation of:
 
-1. HTTP server + middleware (auth, timeouts, strategy default, CORS for UI)
+1. HTTP server + middleware (auth, timeouts, strategy default) — **Axum**
 2. Ingress parsers for Anthropic / OpenAI Chat / OpenAI Responses (Gemini optional phase-2)
 3. Credential resolution + `rk_` API keys + encrypted BYOK storage
 4. Candidate filtering + catalog
-5. Router strategies: at minimum **stub** + **HMM client** calling sidecar; port Go deterministic selection (`hmm/selection`)
+5. Router strategies: **in-process stub classifier** + **Rust HMM/scoring selection** (port of `hmm/selection`); optional later feature/scoring classifier — **no Python sidecar**
 6. Session pins + telemetry persistence
 7. Dispatch to Anthropic / OpenAI / OpenAI-compatible providers with **SSE streaming**
 8. Translation layer sufficient for tool calls + streaming deltas (parity with smoke fixtures)
-9. Self-hosted admin API subset needed by reused UI
+9. Self-hosted **admin API** + **Rust-served `/ui` dashboard** (Askama and/or embedded static assets — **no Next.js / Node**)
 10. Config from env (subset of `.env.example` for MVP)
 
-### 2.2 What is reused / adapted (not rewritten in Rust)
+### 2.2 What is *not* vendored (Gate: no Node; no Python router runtime)
 
-| Asset | Strategy |
+| Upstream / current asset | Solum strategy |
 |---|---|
-| `frontend/` (Next.js dashboard) | **Vendor/adapt**: copy into `solum-factory/frontend-router/` (or replace Vite ping UI). Point API base at Rust server. Adjust auth cookies/paths only if needed. |
-| `sidecars/hmm/` | **Run as-is** via Docker Compose; Rust `policyclient` HTTP client |
-| `sidecars/task-domain/` | Optional later; feature-flag off for MVP |
-| `smoke/hmmstub/` | Port stub to Rust **or** keep Go stub container for compose — prefer small Rust stub for one-language CI |
-| `db/migrations` (upstream chain) | **Do not vendor** the 178-file golang-migrate history. **Gate (approved):** dump/derive the upstream **head** schema, then emit a single squashed Solum baseline `db/migrations/0001_solum_init.up.sql` (+ matching `0001_solum_init.down.sql`) managed by **sqlx migrate**, keeping schema name `router` and only tables/columns needed for self-hosted P0–P3 (installations, keys, BYOK, session pins, telemetry, users, routing prefs / excluded models, and other admin/UI surfaces in P2–P3). Exclude managed-only tables (serving admission, subscription pools, credit ledgers, agreement-shadow, Weave-internal experiments, etc.) until a later Gate expands scope. |
-| `install/` (npx harness wiring) | Out of MVP; document as follow-up |
-| Managed Weave serving / GCS registry | **Out of MVP** — trait stubs returning “unavailable” |
-| GCP PubSub installation invalidation | Upstream **requires** PubSub (or emulator) at boot; Solum MVP should **stub a no-op invalidation bus** so self-hosted boots without GCP |
+| `frontend/` (Next.js / Vite) | **Do not vendor; delete Node UI.** Rebuild a lightweight admin dashboard in Rust (`router-ui` / Askama and/or `rust-embed` static HTML/CSS/vanilla JS) served at `/ui`, calling `/admin/v1/*`. |
+| `sidecars/hmm/` (Python) | **Do not vendor / do not run.** Implement classifier stub + deterministic selection (and optional in-process feature/scoring classifier) in `router-classifier` + `router-hmm`. Keep `ClassifierClient` trait pluggable for a future external HTTP scorer **without** requiring Python in the router. |
+| `sidecars/task-domain/` (Python) | **Out of MVP**; if ever added, implement in Rust or omit — never a Python router sidecar. |
+| `smoke/hmmstub/` (Go) | Replace with **in-process Rust stub** in the workspace (no Go binary in Solum compose). |
+| `db/migrations` (178-file chain) | **Do not vendor.** **Gate (approved):** squashed `db/migrations/0001_solum_init.{up,down}.sql` via **sqlx migrate**, schema `router`, P0–P3 tables only. |
+| `scripts/validate_factory.py` | **Keep in Python** — factory YAML/schema validation only (`python3 scripts/validate_factory.py`). Not part of the router runtime. |
+| `install/` (npx harness wiring) | Out of MVP; must not introduce Node into Solum product/CI. |
+| Managed Weave serving / GCS registry | **Out of MVP** — trait stubs |
+| GCP PubSub installation invalidation | **No-op** in-process `InvalidationBus` for Solum MVP |
 | Credit billing / subscription pools / Entra/WIF | **Out of MVP** unless Gate expands scope |
+| Runner toolchain | Replace `linux-rust-node` with **`linux-rust`**: Rust + Python3 (for `validate_factory.py`) + Docker/Postgres for integration; **no Node/npm** |
 
 ### 2.3 Parity tiers
 
 | Tier | Name | Includes | Exit criteria |
 |---|---|---|---|
-| **P0** | MVP proxy | Health, auth keys, `/v1/messages` + `/v1/chat/completions` stream+nonstream, stub classifier, session pin, one provider path, docker-compose | Local smoke: Claude-shaped fixture + OpenAI fixture replay |
-| **P1** | Router fidelity | HMM sidecar client, Go-parity selection scoring, `/v1/route*`, continuity/cost gate basics, telemetry rows | Route decision headers + distribution endpoint stable |
-| **P2** | Product UI | Admin APIs + Next.js UI served at `/ui`, BYOK upsert, excluded models | Dashboard login + key issue works |
+| **P0** | MVP proxy | Health, auth keys, `/v1/messages` + `/v1/chat/completions` stream+nonstream, **in-process stub classifier**, session pin, one provider path, docker-compose (router+Postgres only) | Local smoke: Claude-shaped fixture + OpenAI fixture replay |
+| **P1** | Router fidelity | **Rust** HMM/scoring selection (Go-parity), `/v1/route*`, continuity/cost gate basics, telemetry rows; p99 route &lt;50ms | Route decision headers + distribution endpoint stable |
+| **P2** | Product UI | Admin APIs + **Rust-served `/ui`**, BYOK upsert, excluded models | Dashboard login + key issue works (no `npm`) |
 | **P3** | Hardening | Failover/rescue, Responses API, Gemini, rate limits, OTEL | Smoke suite green in CI |
 | **P4** | Cloud/managed extras | Serving admission, subscriptions, billing, pubsub | Explicit Gate expansion |
 
@@ -318,8 +331,8 @@ Replace / grow `solum-factory/backend/` into a Rust implementation of:
 
 | Option | Recommendation |
 |---|---|
-| **A. Replace in place** | `backend/` becomes the router workspace; Vite `frontend/` replaced by Next router UI. Update verify skills from ping-pong → router smoke. **Preferred.** |
-| B. Keep ping-pong under `examples/ping-pong/` | Only if Gate wants a forever-minimal factory demo. |
+| **A. Replace in place** | `backend/` becomes the router workspace; Vite/React ping UI **deleted** (replaced by Rust `/ui`). Update verify skills from ping-pong → router smoke. **Preferred.** |
+| B. Keep ping-pong under `examples/ping-pong/` | Only if Gate wants a forever-minimal factory demo (still must not keep Node in default CI). |
 | C. Dual-serve both apps | Rejected — splits verify skills and runner resources. |
 
 Until P0 lands, leave ping-pong on `main`; implementation issues delete/replace it deliberately (Issue 01 / 02 below).
@@ -328,7 +341,7 @@ Until P0 lands, leave ping-pong on `main`; implementation issues delete/replace 
 
 Upstream is Apache-2.0. Solum must:
 
-- Preserve copyright/NOTICE for copied SQL, fixtures, frontend, sidecars
+- Preserve copyright/NOTICE for copied SQL, fixtures, and any ported algorithm/docs text (not for unused Next/Python trees)
 - Not claim Weave managed trademarks as Solum product identity without Gate guidance
 - Keep customer/prompt data out of fixtures (same rule as upstream `docs/SMOKE.md`)
 
@@ -345,24 +358,28 @@ solum-factory/
 │   ├── router-bin/            # binary (was backend/); axum serve + DI wiring
 │   ├── router-core/           # domain: Request, Decision, Candidates, Strategy trait
 │   ├── router-serving/        # turn loop, credentials ports, dispatch orchestration
-│   ├── router-hmm/            # deterministic selection + HMM HTTP client
+│   ├── router-classifier/     # in-process stub + feature/scoring classifier (no Python)
+│   ├── router-hmm/            # deterministic selection / scoring (port of hmm/selection)
 │   ├── router-translate/      # Anthropic ↔ OpenAI shapes, tool schema
 │   ├── router-sse/            # SSE parse/relay/keepalive
 │   ├── router-providers/      # anthropic, openai, openai-compat HTTP clients (reqwest)
 │   ├── router-db/             # sqlx models, migrations runner
 │   ├── router-auth/           # rk_ keys, admin session, encryptor
 │   ├── router-api/            # axum route modules (messages, chat, admin, health)
+│   ├── router-ui/             # Askama templates and/or rust-embed static /ui assets
 │   ├── router-config/         # env → typed Config
 │   └── router-telemetry/      # tracing + optional OTLP
 ├── db/migrations/             # sqlx: 0001_solum_init.{up,down}.sql (squashed; not upstream 178)
-├── sidecars/hmm/              # vendored Python sidecar (optional submodule/copy)
-├── frontend/                  # Next.js UI (replaces Vite ping-pong)
-├── smoke/                     # Rust or Go smoke harness + cassettes
-├── docker-compose.yml
+├── smoke/                     # Rust smoke harness + cassettes (no Go/Python sidecars)
+├── scripts/validate_factory.py  # KEEP — factory YAML/schema validator (Python)
+├── docker-compose.yml         # router + Postgres only (no hmm Python container)
+├── runners/linux-rust.yaml    # Rust + Python3 for validate; NO Node
 ├── factory.yaml               # updated in a dedicated factory issue (post-Gate)
 ├── docs/specs/                # this document
 └── ... existing factory stages/workers/skills ...
 ```
+
+**Explicit absences:** no `frontend/` Node package, no `sidecars/` Python trees, no `package.json` / `node_modules`.
 
 Workspace inherits edition 2021/2024, shared `anyhow`/`thiserror` policy, clippy `-D warnings` in CI once green.
 
@@ -372,9 +389,11 @@ Workspace inherits edition 2021/2024, shared `anyhow`/`thiserror` policy, clippy
 |---|---|
 | `axum` `0.8` | HTTP (already in ping-pong) |
 | `tokio` | Runtime, IO, intervals |
-| `tower` / `tower-http` | Timeouts, CORS, trace, compression |
-| `reqwest` | Upstream + sidecar HTTP (rustls) |
+| `tower` / `tower-http` | Timeouts, CORS, trace, compression, static files |
+| `reqwest` | Upstream provider HTTP only (rustls); optional future external `ClassifierClient` |
 | `sqlx` (postgres, migrate, macros) | DB |
+| `askama` / `askama_axum` | Server-rendered admin `/ui` (preferred SSR path) |
+| `rust-embed` (optional) | Embed static HTML/CSS/JS if not using Askama for every page |
 | `serde` / `serde_json` | JSON protocols |
 | `tracing` / `tracing-subscriber` | Logs |
 | `opentelemetry` + OTLP exporter | Optional traces |
@@ -385,7 +404,7 @@ Workspace inherits edition 2021/2024, shared `anyhow`/`thiserror` policy, clippy
 | `rust_decimal` or micros `i64` | Cost accounting |
 | `tokio-util` | Cancellation / sync helpers |
 
-Avoid: embedding Python; calling out to Go via FFI for MVP.
+Hard ban in the **router runtime**: Node, Python interpreters/sidecars, Go FFI. Python remains allowed **only** for `scripts/validate_factory.py` in factory CI.
 
 ### 3.3 Core domain types (Rust)
 
@@ -426,15 +445,15 @@ Client ─► axum handler ─► auth ─► ingress parse ─► build router:
 
 ### 3.5 `<50ms` routing pipeline
 
-Instrument spans:
+Instrument spans (all in-process by default):
 
-1. `route.candidates` — filter catalog + exclusions
-2. `route.pin_lookup` — memory/DB (cache pins aggressively)
-3. `route.classifier` — optional; **excluded** from 50ms budget when remote
-4. `route.select` — deterministic HMM selection (pure Rust)
+1. `route.classify` — stub or Rust feature/scoring classifier (`router-classifier`)
+2. `route.candidates` — filter catalog + exclusions
+3. `route.pin_lookup` — memory/DB (cache pins aggressively)
+4. `route.select` — deterministic HMM selection (`router-hmm`)
 5. `route.continuity` — stickiness / planner / cost gate
 
-Emit `route_latency_ms` into telemetry identical in spirit to upstream. CI microbench: synthetic Request → Decision without IO < 1ms; with local pin cache < 5ms.
+Emit `route_latency_ms` into telemetry identical in spirit to upstream. CI microbench: synthetic Request → Decision without IO &lt; 1ms; with local pin cache &lt; 5ms; full in-process classify+select p99 &lt; 50ms.
 
 ### 3.6 Observability
 
@@ -568,22 +587,24 @@ Today YAML targets Origin `roman-mkbxt/solum-factory`. This agent works in GitHu
 Verification commands (canonical):
 
 ```bash
-python3 scripts/validate_factory.py
+python3 scripts/validate_factory.py   # KEEP — factory YAML/schema only
 cargo test --workspace
 cargo clippy --workspace -- -D warnings
-cd frontend && npm ci && npm run build   # Next UI
-docker compose up -d --build
-./smoke/run.sh                          # or cargo test -p smoke -- --ignored
+docker compose up -d --build          # router + Postgres (no Node, no Python sidecars)
+cargo test -p smoke -- --ignored      # or ./smoke/run.sh wrapping cargo
 ```
+
+No `npm` / `pnpm` / `node` steps.
 
 ### 4.7 Runner updates
 
-`runners/linux-rust-node.yaml` today: Rust + Node. For router CI add:
+Replace `runners/linux-rust-node.yaml` with **`runners/linux-rust.yaml`**:
 
-- Docker / compose capability (or document host Docker)
-- Postgres client
-- Optional Python/uv for HMM sidecar builds
-- Increase memory (propose 16 GB) when compose+HMM runs
+- Rust stable toolchain
+- Python3 **only** for `scripts/validate_factory.py`
+- Docker / compose + Postgres for integration
+- **No Node.js / npm / pnpm**
+- No Python HMM/uv sidecar builds
 
 ---
 
@@ -593,23 +614,23 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 
 ### Issue 01 — Factory rewire for Grok models + Spec/Gate/Breakdown
 
-- **Scope:** Update `factory.yaml`, workers, `pstack-models.mdc`, automations repo filters, README; add `stages/{spec,gate,breakdown}.md`; add `skills/router-verify` stub; do **not** delete ping-pong yet.
+- **Scope:** Update `factory.yaml`, workers, `pstack-models.mdc`, automations repo filters, README; add `stages/{spec,gate,breakdown}.md`; add `skills/router-verify` stub; switch runner to `linux-rust` (drop Node); keep `scripts/validate_factory.py`; do **not** delete ping-pong yet.
 - **Deps:** Gate approval of §4.
-- **AC:** `python3 scripts/validate_factory.py` passes; models are `gpt-6.3-astra` / `gpt-6.2-sol`; flow docs mention Spec→Gate→Issues→Implement→…→Auto-merge.
+- **AC:** `python3 scripts/validate_factory.py` passes; models are `gpt-6.3-astra` / `gpt-6.2-sol`; no Node references in factory runners; flow docs mention Spec→Gate→Issues→Implement→…→Auto-merge.
 - **Verify:** `python3 scripts/validate_factory.py`
 
-### Issue 02 — Cargo workspace scaffold; retire ping-pong binary surface
+### Issue 02 — Cargo workspace scaffold; retire ping-pong / Node UI
 
-- **Scope:** Introduce workspace crates (§3.1); move/replace `backend/` with `router-bin` health-only server; archive Vite ping UI or mark deprecated in README.
+- **Scope:** Introduce workspace crates (§3.1); move/replace `backend/` with `router-bin` health-only server; **remove** Vite/React `frontend/` (no Node left in tree); README points at Rust `/ui` (landing later in Issue 13).
 - **Deps:** 01 (or parallel if factory not blocking).
-- **AC:** `cargo test --workspace` green; `/healthz` or `/livez` responds; old ping routes removed or redirected with note.
-- **Verify:** `cargo test --workspace`
+- **AC:** `cargo test --workspace` green; `/livez` responds; no `package.json` / `node_modules` in repo; old ping routes removed.
+- **Verify:** `cargo test --workspace`; `test ! -f frontend/package.json`
 
 ### Issue 03 — Config + Docker Compose + squashed Postgres baseline
 
-- **Scope:** `router-config`; generate **squashed** `db/migrations/0001_solum_init.up.sql` and `0001_solum_init.down.sql` from the upstream head schema, **scoped to self-hosted P0–P3 tables/columns only** (omit managed-only objects); wire **sqlx migrate**; compose Postgres + migrate + router (+ optional hmm-stub); **no-op installation invalidation bus** (replace GCP PubSub for MVP); Solum `.env.example`. Document how the squash was produced (e.g. apply upstream chain once in a throwaway DB → `pg_dump --schema-only` → edit down → sqlx versioning) and keep a short allowlist of included tables in the issue/PR.
+- **Scope:** `router-config`; generate **squashed** `db/migrations/0001_solum_init.up.sql` and `0001_solum_init.down.sql` from the upstream head schema, **scoped to self-hosted P0–P3 tables/columns only** (omit managed-only objects); wire **sqlx migrate**; compose **router + Postgres only** (no Python HMM container, no Node); **no-op installation invalidation bus**; Solum `.env.example`. Document squash provenance + table allowlist.
 - **Deps:** 02.
-- **AC:** Fresh `docker compose up` applies **exactly one** sqlx migration version; schema has installations/keys/pins/telemetry (and other P0–P3 tables) and **no** managed-only tables; boot works without PubSub emulator; `/startupz` pings DB; `down` migration drops the Solum schema cleanly in a throwaway volume.
+- **AC:** Fresh `docker compose up` applies **exactly one** sqlx migration version; schema has installations/keys/pins/telemetry (and other P0–P3 tables) and **no** managed-only tables; boot works without PubSub emulator or Python sidecars; `/startupz` pings DB; `down` migration drops the Solum schema cleanly in a throwaway volume.
 - **Verify:** `sqlx migrate run` / `sqlx migrate revert` / compose healthchecks; assert table allowlist via `\dt router.*` or equivalent.
 
 ### Issue 04 — Auth: installations, `rk_` keys, admin password
@@ -626,12 +647,12 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 - **AC:** Unit tests for pin eligibility / exclusions; pin round-trip.
 - **Verify:** `cargo test -p router-core -p router-db`
 
-### Issue 06 — Stub classifier strategy + `/v1/route`
+### Issue 06 — In-process stub classifier + `/v1/route`
 
-- **Scope:** Strategy trait; stub always picks configured baseline; `POST /v1/route` decision-only.
+- **Scope:** Strategy trait; `router-classifier` stub always yields fixed facts / baseline pick; `POST /v1/route` decision-only; wire `ClassifierClient` trait with in-process stub impl.
 - **Deps:** 05.
-- **AC:** Route returns model/provider/reason JSON; no upstream call.
-- **Verify:** curl `/v1/route` + unit tests.
+- **AC:** Route returns model/provider/reason JSON; no upstream call; no Python process.
+- **Verify:** curl `/v1/route` + `cargo test -p router-classifier`
 
 ### Issue 07 — Provider clients + non-stream `/v1/chat/completions` & `/v1/messages`
 
@@ -654,12 +675,12 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 - **AC:** Golden JSON fixtures match upstream shapes for selected cases.
 - **Verify:** `cargo test -p router-translate`
 
-### Issue 10 — HMM sidecar client + deterministic selection port
+### Issue 10 — In-process Rust HMM/scoring selection (+ optional feature classifier)
 
-- **Scope:** HTTP client for `/v5/classify` (and stub); port `hmm/selection` scoring to Rust; compose `hmm-stub`.
+- **Scope:** Port `hmm/selection` into `router-hmm`; extend `router-classifier` with an in-process feature/scoring classifier (not Python); keep optional HTTP `ClassifierClient` impl for future external scorers **without** shipping a Python sidecar.
 - **Deps:** 06, 03.
-- **AC:** With stub, selection deterministic; with timeout, fail-closed or pin fallback per config.
-- **Verify:** selection unit tests; compose stub classify.
+- **AC:** Deterministic selection golden tests pass; full classify+select path p99 &lt; 50ms in microbench; compose stack has **no** hmm Python/Go containers.
+- **Verify:** `cargo test -p router-hmm -p router-classifier`; microbench target.
 
 ### Issue 11 — Continuity / cost gate / force-model (turn-loop subset)
 
@@ -675,12 +696,12 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 - **AC:** After a turn, telemetry row has route_latency_ms; cost endpoint scoped to key.
 - **Verify:** integration test.
 
-### Issue 13 — Admin API subset + Next.js UI vendor
+### Issue 13 — Admin API subset + Rust `/ui` (Askama / rust-embed)
 
-- **Scope:** Login/keys/provider-keys/metrics summary; copy upstream frontend; serve `/ui`.
+- **Scope:** Login/keys/provider-keys/metrics summary APIs; implement `router-ui` with Askama SSR and/or embedded static HTML/CSS/vanilla JS; serve at `/ui` from Axum — **no Node/Next**.
 - **Deps:** 04, 12.
-- **AC:** Browser login → issue key → see dashboard metrics stub/real.
-- **Verify:** `npm run build` in frontend; smoke admin curl.
+- **AC:** Browser login → issue key → see dashboard metrics; `cargo build -p router-bin` produces UI assets with zero `npm`.
+- **Verify:** `cargo test -p router-ui`; curl `/ui` + `/admin/v1/auth/me` smoke.
 
 ### Issue 14 — Failover / rescue MVP + Responses API (optional P3)
 
@@ -691,9 +712,9 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 
 ### Issue 15 — Smoke suite + CI + router-verify skill complete
 
-- **Scope:** Record/replay or wiremock smoke; GitHub Actions; replace ping-pong verify fully; update scorers paths.
+- **Scope:** Wiremock/record-replay smoke in Rust; GitHub Actions on `linux-rust`; replace ping-pong verify; ensure CI runs `python3 scripts/validate_factory.py` + `cargo` only (no Node, no Python sidecars).
 - **Deps:** 08–13 (14 optional).
-- **AC:** CI green without live provider keys; `skills/router-verify` documents commands.
+- **AC:** CI green without live provider keys; no `npm`/`node` in workflows; `skills/router-verify` documents commands.
 - **Verify:** CI workflow + local smoke.
 
 ### Issue 16 — Docs: SELF_HOSTED Solum guide + NOTICE/attribution
@@ -717,13 +738,14 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 
 | Level | What | Command / artifact |
 |---|---|---|
-| Factory schema | YAML/workers valid | `python3 scripts/validate_factory.py` |
-| Unit | Domain, selection, translate, sse | `cargo test --workspace` |
-| Integration | DB + auth + route | compose + sqlx tests |
+| Factory schema | YAML/workers valid | `python3 scripts/validate_factory.py` (kept) |
+| Unit | Domain, classifier, selection, translate, sse, ui | `cargo test --workspace` |
+| Integration | DB + auth + route | compose (router+Postgres) + sqlx tests |
 | Proxy contract | Headers, stream framing | smoke / wiremock |
-| UI | Build + login path | `npm run build`; manual or Playwright later |
-| Latency | Route span p99 | microbench + telemetry assert in smoke |
+| UI | Rust `/ui` login path | `cargo test -p router-ui`; curl `/ui` |
+| Latency | Route span p99 &lt; 50ms in-process | microbench + telemetry assert in smoke |
 | Regression | Pin golden scenarios | Port critical cases from `internal/proxy` goldens selectively |
+| Toolchain hygiene | No Node; no Python router sidecars | CI grep / path checks; compose service list |
 
 **Definition of Done for MVP (P0+P1):** compose stack up; `rk_` auth; stub or HMM-stub routing; streaming Anthropic + OpenAI chat; session pin sticky; `/v1/route`; CI without live keys.
 
@@ -738,7 +760,8 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 | **`routingpolicy` vs `policy` confusion** | Easy to merge crates wrongly | Keep separate crates: harness client vs turn orchestration |
 | **Latency budget vs classifier** | Sidecar RTT dominates | Separate budgets; local stub in CI; cache embeddings if applicable |
 | **Scope explosion** | Full Go surface is huge | Enforce P0–P2 tiers; defer managed/billing |
-| **Frontend coupling** | Admin API drift breaks UI | Vendor UI + contract tests for `/admin/v1/*` used by pages |
+| **UI drift** | Rust templates lag admin APIs | Contract tests for `/admin/v1/*` used by Askama/`router-ui` pages; no Node fallback |
+| **Classifier parity** | In-process Rust stub ≠ upstream Python HMM quality | Start with stub + Go-parity selection goldens; evolve feature classifier behind trait; never reintroduce Python sidecars |
 | **Forge mismatch** | Origin vs GitHub automations miss issues | Gate decides single source of truth (§4.5) |
 | **Model ID availability** | `gpt-6.3-astra` / `gpt-6.2-sol` must resolve on Grok Build Cloud | Confirm IDs before Issue 01 lands |
 | **License / trademark** | Apache OK; branding not | NOTICE + Solum naming |
@@ -750,19 +773,22 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 | Decision | Outcome |
 |---|---|
 | **DB migrations** | **Squash** upstream head into `db/migrations/0001_solum_init.{up,down}.sql` for self-hosted P0–P3; manage with sqlx migrate; do **not** vendor the 178-file upstream chain |
+| **No Node.js** | Do **not** vendor Next.js / Vite; serve admin `/ui` from Rust (Askama / `rust-embed`); remove Node from runners and CI |
+| **No Python router runtime** | Do **not** vendor/run Python HMM or task-domain sidecars; in-process Rust `router-classifier` + `router-hmm` (+ pluggable `ClassifierClient`) |
+| **Factory validator** | **Keep** `scripts/validate_factory.py` (Python allowed for this factory/schema check only) |
+| **HTTP framework** | **Axum** |
 
 Please confirm or amend the remainder:
 
 1. **MVP tier:** Approve P0+P1+P2 as first release bar? Defer P3/P4 as specified?
 2. **Ping-pong:** Approve **Option A — replace** with router as product surface?
-3. **Frontend/sidecars:** Approve **reuse** (vendor) vs rewrite?
-4. **Forge:** GitHub `rshirochenko/solum-factory` as automation target (vs Origin `roman-mkbxt/…`)?
-5. **Models:** Confirm `gpt-6.3-astra` = planning, `gpt-6.2-sol` = implementation on Grok Build Cloud (and review panel policy).
-6. **Classifier for MVP:** HMM stub only, frozen HMM sidecar, or both in compose?
-7. **Gemini + Responses + failover:** In MVP or Issue 14+ only?
-8. **Managed Weave features** (serving admission, subscriptions, credits): permanently out of Solum, or later P4?
-9. **Spec→Gate stages in factory.yaml:** Add durable `spec`/`gate`/`breakdown` stages, or keep Gate as a human process outside the blueprint for now?
-10. **Issue labeling:** Use `factory:router` alone, or keep `factory:solum` as the pickup trigger?
+3. **Forge:** GitHub `rshirochenko/solum-factory` as automation target (vs Origin `roman-mkbxt/…`)?
+4. **Models:** Confirm `gpt-6.3-astra` = planning, `gpt-6.2-sol` = implementation on Grok Build Cloud (and review panel policy).
+5. **Classifier MVP depth:** In-process stub only for P0, or also ship a Rust feature/scoring classifier in P1?
+6. **Gemini + Responses + failover:** In MVP or Issue 14+ only?
+7. **Managed Weave features** (serving admission, subscriptions, credits): permanently out of Solum, or later P4?
+8. **Spec→Gate stages in factory.yaml:** Add durable `spec`/`gate`/`breakdown` stages, or keep Gate as a human process outside the blueprint for now?
+9. **Issue labeling:** Use `factory:router` alone, or keep `factory:solum` as the pickup trigger?
 
 ### 6.4 Explicit non-goals (this Stage 1)
 
@@ -792,7 +818,7 @@ Please confirm or amend the remainder:
 
 ## Appendix B — solum-factory inspection summary
 
-Inspected tree: `backend/` (Axum ping-pong), `frontend/` (Vite React ping UI), `factory.yaml` (full pstack blueprint + auto-merge), `workers/`, `stages/`, `automations/`, `scorers/`, `skills/pstack/**`, `.cursor/rules/pstack*.mdc`, `runners/linux-rust-node.yaml`, `scripts/validate_factory.py`.
+Inspected tree: `backend/` (Axum ping-pong), `frontend/` (Vite React ping UI — to be removed under Gate no-Node), `factory.yaml` (full pstack blueprint + auto-merge), `workers/`, `stages/`, `automations/`, `scorers/`, `skills/pstack/**`, `.cursor/rules/pstack*.mdc`, `runners/linux-rust-node.yaml` (to become `linux-rust`), `scripts/validate_factory.py` (**kept**).
 
 This Spec PR adds only `docs/specs/weave-router-rust-port.md`.
 
