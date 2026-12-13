@@ -10,6 +10,7 @@ description = "sqlx models and migrations runner"
 async-trait.workspace = true
 chrono.workspace = true
 moka.workspace = true
+router-auth = { path = "../router-auth" }
 router-core = { path = "../router-core" }
 sqlx.workspace = true
 thiserror.workspace = true

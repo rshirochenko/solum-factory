@@ -14,6 +14,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum.workspace = true
 router-api = { path = "../router-api" }
+router-auth = { path = "../router-auth" }
 router-config = { path = "../router-config" }
 router-core = { path = "../router-core" }
 router-db = { path = "../router-db" }

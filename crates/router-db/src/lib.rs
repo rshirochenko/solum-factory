@@ -1,8 +1,16 @@
 //! Database pool helpers and sqlx migrations for Solum.
 
+pub mod auth;
 pub mod error;
 pub mod pins;
 
+pub use auth::{
+    create_api_key, create_api_key_tx, create_installation, ensure_installation,
+    find_installation_by_external_id_name, get_active_api_key_with_installation_by_hash,
+    mark_api_key_used, soft_delete_api_keys_for_installation,
+    soft_delete_api_keys_for_installation_tx, ApiKey, ApiKeyWithInstallation, CreateApiKey,
+    CreateInstallation, DbAuthStore, Installation,
+};
 pub use error::DbError;
 pub use pins::{CachedSessionPinStore, PostgresSessionPinStore};
 
