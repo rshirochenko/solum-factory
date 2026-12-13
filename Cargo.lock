@@ -1255,8 +1255,10 @@ dependencies = [
 name = "router-classifier"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "serde",
  "thiserror",
+ "tokio",
  "tracing",
 ]
 
@@ -1298,9 +1300,14 @@ dependencies = [
 name = "router-hmm"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "chrono",
+ "router-classifier",
  "router-core",
  "thiserror",
+ "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
