@@ -11,7 +11,7 @@ async-trait.workspace = true
 router-classifier = { path = "../router-classifier" }
 router-core = { path = "../router-core" }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]

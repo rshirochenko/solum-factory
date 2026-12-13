@@ -21,9 +21,10 @@ router-db = { path = "../router-db" }
 router-providers = { path = "../router-providers" }
 router-telemetry = { path = "../router-telemetry" }
 router-ui = { path = "../router-ui" }
-tokio.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 tower-http.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true

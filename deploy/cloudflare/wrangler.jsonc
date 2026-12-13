@@ -1,0 +1,31 @@
+/**
+ * Cloudflare Workers Free deploy config for `crates/router-worker`.
+ *
+ * Cost: $0/month on Workers Free (100k req/day, free *.workers.dev, free D1 5GB).
+ * Does NOT use Cloudflare Containers (Paid) or any paid Workers features.
+ *
+ * From repo root:
+ *   npx wrangler@4 deploy -c deploy/cloudflare/wrangler.jsonc
+ * Or:
+ *   cd deploy/cloudflare && npx wrangler@4 deploy
+ */
+{
+  "name": "solum-router",
+  "main": "../../crates/router-worker/build/worker/shim.mjs",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": true,
+  // account_id: set via CLOUDFLARE_ACCOUNT_ID or `wrangler login`
+  "build": {
+    "command": "cargo install -q worker-build && worker-build --release",
+    "cwd": "../../crates/router-worker"
+  }
+  // Optional free-tier D1 (uncomment after `wrangler d1 create solum-router`):
+  // "d1_databases": [
+  //   {
+  //     "binding": "ROUTER_DB",
+  //     "database_name": "solum-router",
+  //     "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+  //     "migrations_dir": "../../db/d1"
+  //   }
+  // ]
+}

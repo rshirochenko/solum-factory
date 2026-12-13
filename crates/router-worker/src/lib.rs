@@ -1,0 +1,15 @@
+//! Cloudflare Workers Free entrypoint for Solum Weave Router.
+//!
+//! Pure routing logic is shared with the Axum binary via `router-core`,
+//! `router-classifier`, `router-hmm`, `router-translate`, and `router-sse`.
+//! The Worker HTTP surface lives behind `cfg(target_arch = "wasm32")` so
+//! native `cargo test --workspace` / `cargo clippy --workspace` stay green.
+
+pub mod d1_store;
+pub mod route;
+pub mod sse_util;
+pub mod translate_util;
+pub mod ui;
+
+#[cfg(target_arch = "wasm32")]
+mod worker_main;

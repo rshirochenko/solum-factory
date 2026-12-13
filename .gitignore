@@ -2,6 +2,10 @@
 /target/
 **/target/
 
+# Cloudflare workers-rs build output
+crates/router-worker/build/
+crates/router-worker/pkg/
+
 # Python (factory scripts)
 **/__pycache__/
 *.py[cod]
