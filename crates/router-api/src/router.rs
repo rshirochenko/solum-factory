@@ -1,6 +1,11 @@
-use axum::{routing::get, Router};
+use axum::{
+    routing::{get, post},
+    Router,
+};
 
 use crate::health::{healthz, livez, startupz, AppState};
+use crate::inference::messages_stub;
+use crate::validate::validate;
 
 /// Build the top-level Axum router with shared [`AppState`].
 pub fn app_router(state: AppState) -> Router {
@@ -8,6 +13,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/livez", get(livez))
         .route("/startupz", get(startupz))
+        .route("/validate", get(validate))
+        .route("/v1/messages", post(messages_stub))
         .with_state(state)
 }
 
