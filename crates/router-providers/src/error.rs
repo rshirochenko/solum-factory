@@ -16,17 +16,11 @@ pub enum ProviderError {
 
     /// Upstream responded with HTTP 5xx.
     #[error("provider upstream error status={status}")]
-    Upstream {
-        status: u16,
-        body: String,
-    },
+    Upstream { status: u16, body: String },
 
     /// Upstream rejected credentials (HTTP 401/403).
     #[error("provider auth error status={status}")]
-    Auth {
-        status: u16,
-        body: String,
-    },
+    Auth { status: u16, body: String },
 
     /// Transport / DNS / connection failure.
     #[error("provider network error: {0}")]
@@ -46,10 +40,7 @@ pub enum ProviderError {
 
     /// Non-success upstream status that is not auth/rate-limit/5xx.
     #[error("provider request failed status={status}")]
-    RequestFailed {
-        status: u16,
-        body: String,
-    },
+    RequestFailed { status: u16, body: String },
 }
 
 impl ProviderError {

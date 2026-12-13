@@ -167,11 +167,7 @@ pub async fn create_response(
         .map_err(ResponsesError::from)?;
 
     let response = build_responses_body(built, &trace.decision.model, metadata);
-    Ok(responses_success(
-        response,
-        &trace,
-        &strategy_name,
-    ))
+    Ok(responses_success(response, &trace, &strategy_name))
 }
 
 struct UpstreamCompletion {
@@ -422,9 +418,7 @@ fn usage_from_openai(usage: OpenAiUsage) -> ResponsesUsage {
     let total = if usage.total_tokens > 0 {
         usage.total_tokens
     } else {
-        usage
-            .prompt_tokens
-            .saturating_add(usage.completion_tokens)
+        usage.prompt_tokens.saturating_add(usage.completion_tokens)
     };
     ResponsesUsage {
         input_tokens: usage.prompt_tokens,
