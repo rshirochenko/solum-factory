@@ -2,13 +2,38 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{extract::State, http::StatusCode, Json};
+use router_auth::HasAuthStore;
+use router_db::DbAuthStore;
 use serde::{Deserialize, Serialize};
 
-/// Shared process state for health / startup probes.
+/// Shared process state for health / auth / startup probes.
 #[derive(Clone, Default)]
 pub struct AppState {
-    /// Optional Postgres pool; when set, `/startupz` pings the database.
-    pub db: Option<Arc<router_db::DbPool>>,
+    /// Optional Postgres-backed auth store; when set, `/startupz` pings the DB
+    /// and bearer auth can resolve `rk_` keys.
+    pub auth: Option<Arc<DbAuthStore>>,
+}
+
+impl AppState {
+    /// Build state from an optional pool (wraps [`DbAuthStore`]).
+    pub fn with_db(pool: Option<router_db::DbPool>) -> Self {
+        Self {
+            auth: pool.map(|p| Arc::new(DbAuthStore::new(p))),
+        }
+    }
+
+    /// Borrow the underlying pool when configured.
+    pub fn db(&self) -> Option<&router_db::DbPool> {
+        self.auth.as_ref().map(|store| store.pool())
+    }
+}
+
+impl HasAuthStore for AppState {
+    type Store = DbAuthStore;
+
+    fn auth_store(&self) -> Option<&Self::Store> {
+        self.auth.as_deref()
+    }
 }
 
 /// JSON body for `/healthz`.
@@ -44,7 +69,7 @@ pub async fn healthz() -> (StatusCode, Json<HealthResponse>) {
 
 /// Startup probe — confirms init and optionally pings Postgres (2s budget).
 pub async fn startupz(State(state): State<AppState>) -> (StatusCode, Json<StartupResponse>) {
-    match &state.db {
+    match state.db() {
         None => (
             StatusCode::OK,
             Json(StartupResponse {
