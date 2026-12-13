@@ -191,7 +191,10 @@ mod tests {
         assert_eq!(decision.provider, "openai");
         assert_eq!(decision.reason, "stub:baseline");
         assert_eq!(
-            decision.metadata.as_ref().and_then(|m| m.strategy.as_deref()),
+            decision
+                .metadata
+                .as_ref()
+                .and_then(|m| m.strategy.as_deref()),
             Some("stub")
         );
     }
@@ -220,7 +223,9 @@ mod tests {
         let strategy = StubStrategy::new(DEFAULT_BASELINE_MODEL);
         let mut req = all_candidates();
         req.candidates.excluded_models = HashSet::from([DEFAULT_BASELINE_MODEL.to_string()]);
-        req.candidates.models.retain(|m| m != DEFAULT_BASELINE_MODEL);
+        req.candidates
+            .models
+            .retain(|m| m != DEFAULT_BASELINE_MODEL);
         let decision = strategy.route(&ctx(), req).await.unwrap();
         assert_ne!(decision.model, DEFAULT_BASELINE_MODEL);
         assert!(decision.reason.contains("baseline"));

@@ -1,7 +1,8 @@
 # AGENTS
 
-`solum-factory` is an Open Factory Spec + pstack repository targeting the Weave
-Router Rust port (transitional Rust/React ping-pong starter still present).
+`solum-factory` is an Open Factory Spec + pstack repository for the Weave
+Router Rust port (pure Rust Axum workspace + Postgres; **zero Node**, **zero
+Python** in the router runtime).
 
 ## Required tooling
 
@@ -12,8 +13,10 @@ Router Rust port (transitional Rust/React ping-pong starter still present).
 
 ## App layout
 
-- `backend/` — Axum + Tokio HTTP API (`/healthz`, `/api/ping`) — transitional until router workspace replaces it
-- `frontend/` — Vite + React + TypeScript + Tailwind UI with `/api` proxy to `:8080` — transitional (Gate: no Node in product)
+- `crates/router-bin` — Axum HTTP binary (`/healthz`, `/validate`, `/v1/*`, `/ui`, `/admin/v1/*`)
+- `crates/router-*` — workspace libraries (api, auth, serving, providers, sse, ui, …)
+- `db/migrations/` — squashed sqlx baseline (self-hosted P0–P3)
+- `scripts/validate_factory.py` — factory YAML/schema only (Python OK here)
 
 ## Factory / pstack coherence
 
@@ -35,8 +38,14 @@ Blueprint stages encode Spec/Gate plus poteto-mode end-to-end:
 
 ## Verification
 
-- Factory YAML: `python3 scripts/validate_factory.py` (kept; Python OK for this check only)
-- Canonical recipe: `skills/router-verify`
-- Backend (transitional): `cd backend && cargo test`
-- Frontend (transitional): `cd frontend && npm run build`
-- Ping-pong smoke while starter remains: `.cursor/skills/verify-solum/`
+Canonical recipe: `skills/router-verify`
+
+```bash
+cargo fmt --check
+cargo clippy --workspace -- -D warnings
+cargo test --workspace
+./scripts/smoke.sh
+python3 scripts/validate_factory.py
+```
+
+No `npm` / Node. No Python HMM sidecars. Smoke uses wiremock (no live provider keys).

@@ -36,7 +36,9 @@ impl Default for CostGatePolicy {
 impl CostGatePolicy {
     /// True when cost preference or a budget should reshape the eligible pool.
     pub fn applies(&self) -> bool {
-        self.cost_sensitivity > 0.0 || self.budget_micros.is_some() || self.escalation_floor_active()
+        self.cost_sensitivity > 0.0
+            || self.budget_micros.is_some()
+            || self.escalation_floor_active()
     }
 
     pub fn escalation_floor_active(&self) -> bool {

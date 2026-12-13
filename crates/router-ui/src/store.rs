@@ -134,7 +134,10 @@ impl MemoryAdminStore {
 #[async_trait]
 impl AdminStore for MemoryAdminStore {
     async fn list_keys(&self) -> Result<Vec<ApiKeyView>, UiError> {
-        let guard = self.keys.read().map_err(|_| UiError::Store("lock".into()))?;
+        let guard = self
+            .keys
+            .read()
+            .map_err(|_| UiError::Store("lock".into()))?;
         Ok(guard
             .iter()
             .filter(|k| !k.revoked)
@@ -186,7 +189,10 @@ impl AdminStore for MemoryAdminStore {
     }
 
     async fn list_byok(&self) -> Result<Vec<ByokView>, UiError> {
-        let guard = self.byok.read().map_err(|_| UiError::Store("lock".into()))?;
+        let guard = self
+            .byok
+            .read()
+            .map_err(|_| UiError::Store("lock".into()))?;
         let mut rows: Vec<_> = guard.values().map(ByokRecord::view).collect();
         rows.sort_by(|a, b| a.provider.cmp(&b.provider));
         Ok(rows)

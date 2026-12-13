@@ -41,9 +41,8 @@ pub fn set_session_cookie(token: &str, expires_at_unix: i64, secure: bool) -> St
 
 /// Build a clearing `Set-Cookie` for logout.
 pub fn clear_session_cookie(secure: bool) -> String {
-    let mut cookie = format!(
-        "{ADMIN_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
-    );
+    let mut cookie =
+        format!("{ADMIN_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
     if secure {
         cookie.push_str("; Secure");
     }

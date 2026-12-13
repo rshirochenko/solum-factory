@@ -1,8 +1,6 @@
 //! Basic cost gate: prefer/cap cheaper eligible arms with an escalation floor.
 
-use router_core::{
-    Candidates, Catalog, Decision, Model, Pricing, RoutingMetadata, Tier,
-};
+use router_core::{Candidates, Catalog, Decision, Model, Pricing, RoutingMetadata, Tier};
 
 use crate::types::{CostGatePolicy, TurnRequest};
 
@@ -101,8 +99,8 @@ pub fn apply_cost_gate(
             .then_with(|| a.model.id.cmp(&b.model.id))
     });
 
-    let prefer_cheap = policy.cost_sensitivity >= HIGH_COST_SENSITIVITY
-        || policy.budget_micros.is_some();
+    let prefer_cheap =
+        policy.cost_sensitivity >= HIGH_COST_SENSITIVITY || policy.budget_micros.is_some();
 
     let kept: Vec<PricedArm<'_>> = if prefer_cheap {
         // Cap to the cheapest cost band (exact micros match of the cheapest arm).
