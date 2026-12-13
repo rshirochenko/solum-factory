@@ -7,8 +7,17 @@ publish.workspace = true
 description = "Turn loop, credentials ports, dispatch orchestration"
 
 [dependencies]
+async-trait.workspace = true
+chrono.workspace = true
 router-core = { path = "../router-core" }
+serde.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

@@ -1,6 +1,20 @@
-//! Serving-layer turn loop and dispatch orchestration (scaffold).
+//! Serving-layer turn loop and dispatch orchestration.
+//!
+//! Turn precedence (subset of `docs/PROXY_TURN_LOOP.md`):
+//! 1. `force_model` override
+//! 2. Sticky session pin reuse / invalidate
+//! 3. Basic cost gate (prefer/cap cheaper arms + escalation floor)
+//! 4. [`router_core::Strategy::route`] and optional pin persist
 
+pub mod cost_gate;
 pub mod error;
+pub mod force;
+pub mod turn;
+pub mod types;
 
+pub use cost_gate::{apply_cost_gate, CostGateOutcome};
 pub use error::ServingError;
+pub use force::resolve_force_model;
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
+pub use turn::TurnRouter;
+pub use types::{CostGatePolicy, TurnDecision, TurnRequest, TurnSource};
