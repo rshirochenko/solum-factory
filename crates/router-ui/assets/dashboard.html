@@ -108,20 +108,37 @@
       body.innerHTML = "";
       for (const key of keys) {
         const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${key.name || "<span class='muted'>—</span>"}</td>
-          <td class="mono">${key.key_prefix}</td>
-          <td class="mono">${key.key_suffix}</td>
-          <td class="muted">${key.created_at || ""}</td>
-          <td><button class="danger" data-id="${key.id}" type="button">Revoke</button></td>`;
-        body.appendChild(tr);
-      }
-      body.querySelectorAll("button[data-id]").forEach((btn) => {
+        const nameTd = document.createElement("td");
+        if (key.name) {
+          nameTd.textContent = key.name;
+        } else {
+          const span = document.createElement("span");
+          span.className = "muted";
+          span.textContent = "—";
+          nameTd.appendChild(span);
+        }
+        const prefixTd = document.createElement("td");
+        prefixTd.className = "mono";
+        prefixTd.textContent = key.key_prefix || "";
+        const suffixTd = document.createElement("td");
+        suffixTd.className = "mono";
+        suffixTd.textContent = key.key_suffix || "";
+        const createdTd = document.createElement("td");
+        createdTd.className = "muted";
+        createdTd.textContent = key.created_at || "";
+        const actionTd = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.className = "danger";
+        btn.type = "button";
+        btn.textContent = "Revoke";
         btn.addEventListener("click", async () => {
-          await api("/admin/v1/keys/" + btn.dataset.id, { method: "DELETE" });
+          await api("/admin/v1/keys/" + encodeURIComponent(key.id), { method: "DELETE" });
           await refreshKeys();
         });
-      });
+        actionTd.appendChild(btn);
+        tr.append(nameTd, prefixTd, suffixTd, createdTd, actionTd);
+        body.appendChild(tr);
+      }
     }
 
     async function refreshByok() {
@@ -131,20 +148,31 @@
       body.innerHTML = "";
       for (const row of rows) {
         const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${row.provider}</td>
-          <td class="mono">${row.key_prefix}</td>
-          <td class="mono">${row.key_suffix}</td>
-          <td class="mono">${row.key_fingerprint.slice(0, 12)}…</td>
-          <td><button class="danger" data-provider="${row.provider}" type="button">Delete</button></td>`;
-        body.appendChild(tr);
-      }
-      body.querySelectorAll("button[data-provider]").forEach((btn) => {
+        const providerTd = document.createElement("td");
+        providerTd.textContent = row.provider || "";
+        const prefixTd = document.createElement("td");
+        prefixTd.className = "mono";
+        prefixTd.textContent = row.key_prefix || "";
+        const suffixTd = document.createElement("td");
+        suffixTd.className = "mono";
+        suffixTd.textContent = row.key_suffix || "";
+        const fpTd = document.createElement("td");
+        fpTd.className = "mono";
+        const fp = row.key_fingerprint || "";
+        fpTd.textContent = fp ? fp.slice(0, 12) + "…" : "";
+        const actionTd = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.className = "danger";
+        btn.type = "button";
+        btn.textContent = "Delete";
         btn.addEventListener("click", async () => {
-          await api("/admin/v1/byok/" + btn.dataset.provider, { method: "DELETE" });
+          await api("/admin/v1/byok/" + encodeURIComponent(row.provider), { method: "DELETE" });
           await refreshByok();
         });
-      });
+        actionTd.appendChild(btn);
+        tr.append(providerTd, prefixTd, suffixTd, fpTd, actionTd);
+        body.appendChild(tr);
+      }
     }
 
     document.getElementById("create-key").addEventListener("submit", async (event) => {
