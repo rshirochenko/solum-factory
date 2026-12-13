@@ -1,0 +1,711 @@
+//! Failover / rescue orchestration (pre-first-byte only).
+//!
+//! # Pre-first-byte boundary
+//!
+//! Failover is only safe **before** any response byte (or SSE chunk) has been
+//! committed to the downstream client. Once the first byte is committed, the
+//! executor refuses further candidate switches and surfaces
+//! [`FailoverError::Committed`] (or returns the terminal dispatch error).
+//!
+//! Dispatch closures must set [`AttemptFailure::first_byte_committed`] when the
+//! upstream stream/body has already been forwarded.
+
+use std::future::Future;
+
+use router_core::{Catalog, Decision, RoutingMetadata};
+use thiserror::Error;
+
+/// Default maximum dispatch attempts (primary + fallbacks + rescue).
+pub const DEFAULT_MAX_FAILOVER_ATTEMPTS: usize = 3;
+
+/// Classification of a dispatch failure for failover eligibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailoverClass {
+    /// May try the next eligible candidate / provider.
+    Retryable,
+    /// Stop immediately (client/auth/validation errors).
+    NonRetryable,
+}
+
+/// Policy knobs for failover classification and attempt budget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailoverPolicy {
+    /// Hard cap on dispatch attempts (including primary).
+    pub max_attempts: usize,
+}
+
+impl Default for FailoverPolicy {
+    fn default() -> Self {
+        Self {
+            max_attempts: DEFAULT_MAX_FAILOVER_ATTEMPTS,
+        }
+    }
+}
+
+impl FailoverPolicy {
+    pub fn new(max_attempts: usize) -> Self {
+        Self {
+            max_attempts: max_attempts.max(1),
+        }
+    }
+
+    /// Classify an HTTP status for failover.
+    ///
+    /// Retryable: 429, 5xx, and gateway-ish timeouts represented as 408/504.
+    /// Non-retryable: 400, 401, 403, and other 4xx.
+    pub fn classify_status(&self, status: u16) -> FailoverClass {
+        match status {
+            429 | 408 | 500..=599 => FailoverClass::Retryable,
+            400 | 401 | 403 => FailoverClass::NonRetryable,
+            402 | 404..=407 | 409..=499 => FailoverClass::NonRetryable,
+            _ => FailoverClass::NonRetryable,
+        }
+    }
+
+    /// Classify a typed [`AttemptError`].
+    pub fn classify_error(&self, error: &AttemptError) -> FailoverClass {
+        match error {
+            AttemptError::Status { status, .. } => self.classify_status(*status),
+            AttemptError::Timeout | AttemptError::Network(_) => FailoverClass::Retryable,
+            AttemptError::Committed | AttemptError::Other(_) => FailoverClass::NonRetryable,
+        }
+    }
+
+    pub fn is_retryable_status(&self, status: u16) -> bool {
+        matches!(self.classify_status(status), FailoverClass::Retryable)
+    }
+
+    pub fn is_retryable_error(&self, error: &AttemptError) -> bool {
+        matches!(self.classify_error(error), FailoverClass::Retryable)
+    }
+}
+
+/// Typed dispatch failure used by [`FailoverExecutor`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum AttemptError {
+    #[error("upstream status {status}: {message}")]
+    Status { status: u16, message: String },
+
+    #[error("upstream timeout")]
+    Timeout,
+
+    #[error("upstream network error: {0}")]
+    Network(String),
+
+    /// First byte already committed — failover is forbidden.
+    #[error("response already committed; failover forbidden")]
+    Committed,
+
+    #[error("{0}")]
+    Other(String),
+}
+
+impl AttemptError {
+    pub fn from_status(status: u16, message: impl Into<String>) -> Self {
+        Self::Status {
+            status,
+            message: message.into(),
+        }
+    }
+
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Status { status, .. } => Some(*status),
+            Self::Timeout => Some(504),
+            Self::Committed => None,
+            Self::Network(_) | Self::Other(_) => None,
+        }
+    }
+}
+
+/// Failure returned by a dispatch attempt, including commit state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptFailure {
+    pub error: AttemptError,
+    /// When true, the executor must not switch candidates.
+    pub first_byte_committed: bool,
+}
+
+impl AttemptFailure {
+    pub fn new(error: AttemptError) -> Self {
+        Self {
+            error,
+            first_byte_committed: false,
+        }
+    }
+
+    pub fn committed(error: AttemptError) -> Self {
+        Self {
+            error,
+            first_byte_committed: true,
+        }
+    }
+}
+
+impl From<AttemptError> for AttemptFailure {
+    fn from(error: AttemptError) -> Self {
+        Self::new(error)
+    }
+}
+
+/// One recorded dispatch attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailoverAttempt {
+    pub model: String,
+    pub provider: String,
+    pub ok: bool,
+    pub status: Option<u16>,
+    pub error: Option<String>,
+    pub rescued: bool,
+}
+
+/// Trace produced by a successful or exhausted failover run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailoverTrace {
+    pub attempts: Vec<FailoverAttempt>,
+    pub failed_models: Vec<String>,
+    /// True when the winning decision was the dedicated rescue candidate.
+    pub rescued: bool,
+    pub decision: Decision,
+}
+
+impl FailoverTrace {
+    pub fn attempt_count(&self) -> usize {
+        self.attempts.len()
+    }
+}
+
+/// Ordered failover plan: primary → fallbacks → optional rescue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailoverPlan {
+    pub primary: Decision,
+    pub fallbacks: Vec<Decision>,
+    pub rescue: Option<Decision>,
+}
+
+impl FailoverPlan {
+    pub fn new(primary: Decision) -> Self {
+        Self {
+            primary,
+            fallbacks: Vec::new(),
+            rescue: None,
+        }
+    }
+
+    pub fn with_fallbacks(mut self, fallbacks: Vec<Decision>) -> Self {
+        self.fallbacks = fallbacks;
+        self
+    }
+
+    pub fn with_rescue(mut self, rescue: Option<Decision>) -> Self {
+        self.rescue = rescue;
+        self
+    }
+
+    /// Flatten into attempt order (primary, fallbacks, rescue), de-duplicating
+    /// identical provider+model pairs.
+    pub fn ordered_candidates(&self) -> Vec<(Decision, bool)> {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        let push = |out: &mut Vec<(Decision, bool)>,
+                    seen: &mut Vec<(String, String)>,
+                    decision: Decision,
+                    rescued: bool| {
+            let key = (decision.provider.clone(), decision.model.clone());
+            if seen.iter().any(|s| s == &key) {
+                return;
+            }
+            seen.push(key);
+            out.push((decision, rescued));
+        };
+
+        push(&mut out, &mut seen, self.primary.clone(), false);
+        for fb in &self.fallbacks {
+            push(&mut out, &mut seen, fb.clone(), false);
+        }
+        if let Some(rescue) = &self.rescue {
+            push(&mut out, &mut seen, rescue.clone(), true);
+        }
+        out
+    }
+}
+
+/// Build a [`FailoverPlan`] from a primary decision and remaining candidates.
+///
+/// Fallbacks prefer **different providers** first (sibling rescue style), then
+/// same-provider alternatives. An optional `rescue_model` is appended last and
+/// marked as the rescue arm.
+pub fn build_failover_plan(
+    catalog: &dyn Catalog,
+    primary: Decision,
+    candidate_models: &[String],
+    preferred_provider: Option<&str>,
+    rescue_model: Option<&str>,
+) -> FailoverPlan {
+    let mut other_provider = Vec::new();
+    let mut same_provider = Vec::new();
+
+    for model_id in candidate_models {
+        if model_id == &primary.model {
+            continue;
+        }
+        let Some(model) = catalog.by_id(model_id) else {
+            continue;
+        };
+        let Some(binding) = model.binding_preferring(preferred_provider) else {
+            continue;
+        };
+        let decision = Decision {
+            provider: binding.provider.clone(),
+            model: model.id.clone(),
+            effort: primary.effort.clone(),
+            reason: format!("failover:{}", primary.reason),
+            metadata: Some(RoutingMetadata {
+                strategy: primary
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.strategy.clone()),
+                policy_group: Some("failover".into()),
+                paired_model: None,
+                paired_provider: None,
+                candidate_models: candidate_models.to_vec(),
+            }),
+        };
+        if binding.provider == primary.provider {
+            same_provider.push(decision);
+        } else {
+            other_provider.push(decision);
+        }
+    }
+
+    let mut fallbacks = other_provider;
+    fallbacks.append(&mut same_provider);
+
+    let rescue = rescue_model.and_then(|model_id| {
+        let model = catalog.by_id(model_id)?;
+        let binding = model.binding_preferring(preferred_provider)?;
+        Some(Decision {
+            provider: binding.provider.clone(),
+            model: model.id.clone(),
+            effort: primary.effort.clone(),
+            reason: format!("rescue:{}", primary.reason),
+            metadata: Some(RoutingMetadata {
+                strategy: primary
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.strategy.clone()),
+                policy_group: Some("rescue".into()),
+                paired_model: None,
+                paired_provider: None,
+                candidate_models: candidate_models.to_vec(),
+            }),
+        })
+    });
+
+    FailoverPlan {
+        primary,
+        fallbacks,
+        rescue,
+    }
+}
+
+/// Errors returned when failover cannot produce a successful decision.
+#[derive(Debug, Error)]
+pub enum FailoverError {
+    #[error("failover exhausted after {attempts} attempt(s); last error: {last_error}")]
+    Exhausted {
+        attempts: usize,
+        failed_models: Vec<String>,
+        last_error: AttemptError,
+    },
+
+    #[error("non-retryable upstream error on {model}: {error}")]
+    NonRetryable {
+        model: String,
+        provider: String,
+        error: AttemptError,
+        attempts: usize,
+        failed_models: Vec<String>,
+    },
+
+    /// First byte was committed; candidate switching is forbidden.
+    #[error("failover forbidden after first byte committed on {model}: {error}")]
+    Committed {
+        model: String,
+        provider: String,
+        error: AttemptError,
+        attempts: usize,
+        failed_models: Vec<String>,
+    },
+
+    #[error("failover plan has no candidates")]
+    EmptyPlan,
+}
+
+impl FailoverError {
+    pub fn attempts(&self) -> usize {
+        match self {
+            Self::Exhausted { attempts, .. }
+            | Self::NonRetryable { attempts, .. }
+            | Self::Committed { attempts, .. } => *attempts,
+            Self::EmptyPlan => 0,
+        }
+    }
+
+    pub fn failed_models(&self) -> &[String] {
+        match self {
+            Self::Exhausted { failed_models, .. }
+            | Self::NonRetryable { failed_models, .. }
+            | Self::Committed { failed_models, .. } => failed_models,
+            Self::EmptyPlan => &[],
+        }
+    }
+
+    pub fn last_error(&self) -> Option<&AttemptError> {
+        match self {
+            Self::Exhausted { last_error, .. }
+            | Self::NonRetryable { error: last_error, .. }
+            | Self::Committed { error: last_error, .. } => Some(last_error),
+            Self::EmptyPlan => None,
+        }
+    }
+}
+
+/// Executes ordered failover / rescue attempts via an async dispatch closure.
+#[derive(Debug, Clone, Default)]
+pub struct FailoverExecutor {
+    pub policy: FailoverPolicy,
+}
+
+impl FailoverExecutor {
+    pub fn new(policy: FailoverPolicy) -> Self {
+        Self { policy }
+    }
+
+    /// Run `dispatch` across the plan until success or a terminal failure.
+    ///
+    /// `dispatch` receives the candidate [`Decision`] and whether this arm is
+    /// the dedicated rescue model. It must return `Err(AttemptFailure)` with
+    /// `first_byte_committed = true` once any client-visible byte was sent.
+    pub async fn execute<T, F, Fut>(
+        &self,
+        plan: &FailoverPlan,
+        mut dispatch: F,
+    ) -> Result<(T, FailoverTrace), FailoverError>
+    where
+        F: FnMut(Decision, bool) -> Fut,
+        Fut: Future<Output = Result<T, AttemptFailure>>,
+    {
+        let candidates = plan.ordered_candidates();
+        if candidates.is_empty() {
+            return Err(FailoverError::EmptyPlan);
+        }
+
+        let max = self.policy.max_attempts.min(candidates.len());
+        let mut attempts = Vec::new();
+        let mut failed_models = Vec::new();
+        let mut last_error: Option<AttemptError> = None;
+
+        for (decision, is_rescue) in candidates.into_iter().take(max) {
+            let model = decision.model.clone();
+            let provider = decision.provider.clone();
+
+            match dispatch(decision.clone(), is_rescue).await {
+                Ok(value) => {
+                    attempts.push(FailoverAttempt {
+                        model: model.clone(),
+                        provider: provider.clone(),
+                        ok: true,
+                        status: None,
+                        error: None,
+                        rescued: is_rescue,
+                    });
+                    let trace = FailoverTrace {
+                        attempts,
+                        failed_models,
+                        rescued: is_rescue,
+                        decision,
+                    };
+                    return Ok((value, trace));
+                }
+                Err(failure) => {
+                    let status = failure.error.status();
+                    attempts.push(FailoverAttempt {
+                        model: model.clone(),
+                        provider: provider.clone(),
+                        ok: false,
+                        status,
+                        error: Some(failure.error.to_string()),
+                        rescued: is_rescue,
+                    });
+                    failed_models.push(model.clone());
+                    last_error = Some(failure.error.clone());
+
+                    if failure.first_byte_committed
+                        || matches!(failure.error, AttemptError::Committed)
+                    {
+                        return Err(FailoverError::Committed {
+                            model,
+                            provider,
+                            error: failure.error,
+                            attempts: attempts.len(),
+                            failed_models,
+                        });
+                    }
+
+                    if !self.policy.is_retryable_error(&failure.error) {
+                        return Err(FailoverError::NonRetryable {
+                            model,
+                            provider,
+                            error: failure.error,
+                            attempts: attempts.len(),
+                            failed_models,
+                        });
+                    }
+                    // else: continue to next candidate
+                }
+            }
+        }
+
+        Err(FailoverError::Exhausted {
+            attempts: attempts.len(),
+            failed_models,
+            last_error: last_error.unwrap_or(AttemptError::Other("no attempts".into())),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use router_core::StaticCatalog;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn decision(provider: &str, model: &str) -> Decision {
+        Decision::new(provider, model, "test")
+    }
+
+    #[test]
+    fn classifies_retryable_and_non_retryable_statuses() {
+        let policy = FailoverPolicy::default();
+        assert!(policy.is_retryable_status(429));
+        assert!(policy.is_retryable_status(503));
+        assert!(policy.is_retryable_status(529));
+        assert!(policy.is_retryable_status(500));
+        assert!(!policy.is_retryable_status(400));
+        assert!(!policy.is_retryable_status(401));
+        assert!(!policy.is_retryable_status(403));
+        assert!(!policy.is_retryable_status(404));
+    }
+
+    #[test]
+    fn classifies_timeout_and_network_as_retryable() {
+        let policy = FailoverPolicy::default();
+        assert!(policy.is_retryable_error(&AttemptError::Timeout));
+        assert!(policy.is_retryable_error(&AttemptError::Network("reset".into())));
+        assert!(!policy.is_retryable_error(&AttemptError::from_status(400, "bad")));
+    }
+
+    #[tokio::test]
+    async fn primary_success_records_one_attempt() {
+        let exec = FailoverExecutor::default();
+        let plan = FailoverPlan::new(decision("openai", "gpt-4.1-mini"));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_c = calls.clone();
+
+        let (value, trace) = exec
+            .execute(&plan, move |d, rescued| {
+                let calls_c = calls_c.clone();
+                async move {
+                    calls_c.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(d.model, "gpt-4.1-mini");
+                    assert!(!rescued);
+                    Ok::<_, AttemptFailure>("ok")
+                }
+            })
+            .await
+            .expect("success");
+
+        assert_eq!(value, "ok");
+        assert_eq!(trace.attempt_count(), 1);
+        assert!(trace.failed_models.is_empty());
+        assert!(!trace.rescued);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn primary_429_fails_over_to_secondary_provider() {
+        let exec = FailoverExecutor::default();
+        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5")).with_fallbacks(
+            vec![decision("openai", "gpt-4.1-mini")],
+        );
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_c = calls.clone();
+
+        let (value, trace) = exec
+            .execute(&plan, move |d, _| {
+                let calls_c = calls_c.clone();
+                async move {
+                    let n = calls_c.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        assert_eq!(d.provider, "anthropic");
+                        Err(AttemptFailure::new(AttemptError::from_status(
+                            429,
+                            "rate limited",
+                        )))
+                    } else {
+                        assert_eq!(d.provider, "openai");
+                        Ok("secondary")
+                    }
+                }
+            })
+            .await
+            .expect("failover success");
+
+        assert_eq!(value, "secondary");
+        assert_eq!(trace.attempt_count(), 2);
+        assert_eq!(trace.failed_models, vec!["claude-haiku-4-5".to_string()]);
+        assert!(!trace.rescued);
+        assert_eq!(trace.decision.model, "gpt-4.1-mini");
+    }
+
+    #[tokio::test]
+    async fn primary_503_fails_over_to_rescue_model() {
+        let exec = FailoverExecutor::default();
+        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5"))
+            .with_rescue(Some(decision("openai", "gpt-4.1-nano")));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_c = calls.clone();
+
+        let (value, trace) = exec
+            .execute(&plan, move |d, rescued| {
+                let calls_c = calls_c.clone();
+                async move {
+                    let n = calls_c.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        assert!(!rescued);
+                        Err(AttemptFailure::new(AttemptError::from_status(
+                            503,
+                            "unavailable",
+                        )))
+                    } else {
+                        assert!(rescued);
+                        assert_eq!(d.model, "gpt-4.1-nano");
+                        Ok("rescued")
+                    }
+                }
+            })
+            .await
+            .expect("rescue success");
+
+        assert_eq!(value, "rescued");
+        assert!(trace.rescued);
+        assert_eq!(trace.attempt_count(), 2);
+        assert_eq!(trace.decision.model, "gpt-4.1-nano");
+    }
+
+    #[tokio::test]
+    async fn non_retryable_400_stops_immediately() {
+        let exec = FailoverExecutor::default();
+        let plan = FailoverPlan::new(decision("openai", "gpt-4.1-mini")).with_fallbacks(vec![
+            decision("anthropic", "claude-haiku-4-5"),
+        ]);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_c = calls.clone();
+
+        let err = exec
+            .execute(&plan, move |_, _| {
+                let calls_c = calls_c.clone();
+                async move {
+                    calls_c.fetch_add(1, Ordering::SeqCst);
+                    Err::<&str, _>(AttemptFailure::new(AttemptError::from_status(
+                        400,
+                        "bad request",
+                    )))
+                }
+            })
+            .await
+            .expect_err("must stop");
+
+        match err {
+            FailoverError::NonRetryable {
+                error: AttemptError::Status { status: 400, .. },
+                attempts: 1,
+                ..
+            } => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn exhausted_candidates_returns_typed_error() {
+        let exec = FailoverExecutor::new(FailoverPolicy::new(2));
+        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5")).with_fallbacks(
+            vec![decision("openai", "gpt-4.1-mini")],
+        );
+
+        let err = exec
+            .execute(&plan, move |_, _| async move {
+                Err::<(), _>(AttemptFailure::new(AttemptError::from_status(
+                    503,
+                    "down",
+                )))
+            })
+            .await
+            .expect_err("exhausted");
+
+        match err {
+            FailoverError::Exhausted {
+                attempts: 2,
+                failed_models,
+                last_error: AttemptError::Status { status: 503, .. },
+            } => {
+                assert_eq!(
+                    failed_models,
+                    vec![
+                        "claude-haiku-4-5".to_string(),
+                        "gpt-4.1-mini".to_string()
+                    ]
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_failover_after_first_byte_committed() {
+        let exec = FailoverExecutor::default();
+        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5")).with_fallbacks(
+            vec![decision("openai", "gpt-4.1-mini")],
+        );
+
+        let err = exec
+            .execute(&plan, move |_, _| async move {
+                Err::<(), _>(AttemptFailure::committed(AttemptError::from_status(
+                    503,
+                    "mid-stream",
+                )))
+            })
+            .await
+            .expect_err("committed");
+
+        assert!(matches!(err, FailoverError::Committed { attempts: 1, .. }));
+    }
+
+    #[test]
+    fn build_plan_prefers_other_provider_fallbacks() {
+        let primary = decision("anthropic", "claude-haiku-4-5");
+        let candidates = vec![
+            "claude-haiku-4-5".into(),
+            "claude-sonnet-4-5".into(),
+            "gpt-4.1-mini".into(),
+        ];
+        let plan = build_failover_plan(&StaticCatalog, primary, &candidates, None, None);
+        assert_eq!(plan.fallbacks[0].provider, "openai");
+        assert_eq!(plan.fallbacks[0].model, "gpt-4.1-mini");
+        assert_eq!(plan.fallbacks[1].provider, "anthropic");
+        assert_eq!(plan.fallbacks[1].model, "claude-sonnet-4-5");
+    }
+}

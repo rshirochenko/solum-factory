@@ -8,12 +8,18 @@
 
 pub mod cost_gate;
 pub mod error;
+pub mod failover;
 pub mod force;
 pub mod turn;
 pub mod types;
 
 pub use cost_gate::{apply_cost_gate, CostGateOutcome};
 pub use error::ServingError;
+pub use failover::{
+    build_failover_plan, AttemptError, AttemptFailure, FailoverAttempt, FailoverClass,
+    FailoverError, FailoverExecutor, FailoverPlan, FailoverPolicy, FailoverTrace,
+    DEFAULT_MAX_FAILOVER_ATTEMPTS,
+};
 pub use force::resolve_force_model;
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
 pub use turn::TurnRouter;

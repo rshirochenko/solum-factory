@@ -1,6 +1,8 @@
 use router_core::{CoreError, RouteError};
 use thiserror::Error;
 
+use crate::failover::FailoverError;
+
 /// Errors raised by the serving turn loop.
 #[derive(Debug, Error)]
 pub enum ServingError {
@@ -18,6 +20,9 @@ pub enum ServingError {
 
     #[error("no eligible candidates after turn filters")]
     NoEligibleCandidates,
+
+    #[error(transparent)]
+    Failover(#[from] FailoverError),
 
     #[error(transparent)]
     Route(#[from] RouteError),

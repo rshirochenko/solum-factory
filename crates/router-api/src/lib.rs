@@ -2,6 +2,7 @@
 
 pub mod health;
 pub mod proxy;
+pub mod responses;
 pub mod route;
 pub mod router;
 pub mod sessions;
@@ -10,6 +11,10 @@ pub mod validate;
 pub use health::{AppState, HealthResponse, LiveResponse, StartupResponse};
 pub use proxy::{
     chat_completions, messages, X_ROUTER_BYOK_KEY, X_ROUTER_LATENCY_MS, X_ROUTER_PROVIDER,
+};
+pub use responses::{
+    create_response, responses_router, ResponsesRequest, ResponsesResponse,
+    X_ROUTER_FAILOVER_ATTEMPTS,
 };
 pub use route::{
     RouteHttpRequest, RouteHttpResponse, RouteServices, StrategiesResponse, X_ROUTER_MODEL,
