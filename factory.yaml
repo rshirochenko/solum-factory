@@ -64,6 +64,21 @@ x-pstack:
   # Router verify stub (Issue 01); ping-pong-verify remains until the starter is retired.
   verifySkill: skills/router-verify
   verifySkillCursor: .cursor/skills/verify-solum
+  # Mirror weave-os/router ("os-weave") releases into Solum ticket-by-ticket.
+  upstreamSync:
+    skill: skills/upstream-sync
+    stateFile: .factory/upstream-sync.json
+    checker: scripts/check_upstream_releases.py
+    upstreamRepo: weave-os/router
+    defaultBranch: main
+    labels:
+      - factory:solum
+      - factory:router
+      - upstream-sync
+    # Independent mirror tickets fan out at most to implementParallelism (3).
+    implementParallelism: 3
+    planningModel: gpt-6.3-astra
+    implementModel: gpt-6.2-sol
   mergePolicy:
     strategy: squash
     requireCleanChecks: true
@@ -103,6 +118,11 @@ blueprint:
         when: >
           Large port / Stage-1 style work needs a durable docs/specs/* artifact
           and Gate before filing implementation issues.
+      - stage: spec
+        when: >
+          Upstream-sync tracking issue or weave-os/router release delta needs a
+          docs/specs/upstream-<version>.md Spec before Gate and ticket breakdown
+          (skills/upstream-sync).
       - stage: frame
         when: >
           Labeled implementation issue (factory:solum / factory:router) is ready
