@@ -1,0 +1,256 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use reqwest::Client;
+use router_translate::{AnthropicMessagesRequest, AnthropicUsage, OpenAiChatRequest};
+use serde_json::Value;
+
+use crate::client::ProviderClient;
+use crate::error::ProviderError;
+use crate::response::{ProviderResponse, TokenUsage};
+
+/// Default Anthropic API root (override with `ANTHROPIC_BASE_URL`).
+pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
+
+/// Anthropic Messages API version header value.
+pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `reqwest` client for Anthropic Messages (`POST /v1/messages`).
+#[derive(Debug, Clone)]
+pub struct AnthropicClient {
+    http: Client,
+    base_url: String,
+}
+
+impl AnthropicClient {
+    /// Build a client with the given base URL (no trailing slash).
+    pub fn new(base_url: impl Into<String>) -> Result<Self, ProviderError> {
+        let http = Client::builder()
+            .timeout(DEFAULT_TIMEOUT)
+            .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+            .build()
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+        Ok(Self {
+            http,
+            base_url: trim_trailing_slash(base_url.into()),
+        })
+    }
+
+    /// Base URL used for upstream calls (useful in tests).
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    async fn post_messages(
+        &self,
+        request: &AnthropicMessagesRequest,
+        api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let mut body = request.clone();
+        if body.max_tokens.is_none() {
+            body.max_tokens = Some(4096);
+        }
+        if body.stream == Some(true) {
+            body.stream = Some(false);
+        }
+
+        let url = format!("{}/v1/messages", self.base_url);
+        let response = self
+            .http
+            .post(&url)
+            .header("x-api-key", api_key)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("content-type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(map_reqwest_error)?;
+
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let headers = copy_headers(response.headers());
+        let retry_after = parse_retry_after(&headers);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+
+        if !status.is_success() {
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+            return Err(ProviderError::from_status(
+                status.as_u16(),
+                body,
+                retry_after,
+            ));
+        }
+
+        let usage = extract_anthropic_usage(&bytes);
+        Ok(ProviderResponse {
+            status,
+            headers,
+            body: bytes,
+            usage,
+        })
+    }
+}
+
+#[async_trait]
+impl ProviderClient for AnthropicClient {
+    fn name(&self) -> &str {
+        "anthropic"
+    }
+
+    async fn complete_chat(
+        &self,
+        _request: &OpenAiChatRequest,
+        _api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        Err(ProviderError::Unsupported(
+            "anthropic client does not accept OpenAI chat payloads directly; translate first"
+                .into(),
+        ))
+    }
+
+    async fn complete_messages(
+        &self,
+        request: &AnthropicMessagesRequest,
+        api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        self.post_messages(request, api_key).await
+    }
+}
+
+fn extract_anthropic_usage(body: &Bytes) -> Option<TokenUsage> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let usage: AnthropicUsage = serde_json::from_value(value.get("usage")?.clone()).ok()?;
+    Some(TokenUsage {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        total_tokens: usage.input_tokens.saturating_add(usage.output_tokens),
+    })
+}
+
+pub(crate) fn trim_trailing_slash(url: String) -> String {
+    url.trim_end_matches('/').to_string()
+}
+
+pub(crate) fn map_reqwest_error(err: reqwest::Error) -> ProviderError {
+    if err.is_timeout() {
+        ProviderError::Timeout
+    } else {
+        ProviderError::Network(err.to_string())
+    }
+}
+
+pub(crate) fn copy_headers(src: &reqwest::header::HeaderMap) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    for (name, value) in src.iter() {
+        if let Ok(name) = HeaderName::from_bytes(name.as_str().as_bytes()) {
+            if let Ok(value) = HeaderValue::from_bytes(value.as_bytes()) {
+                out.append(name, value);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn parse_retry_after(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(http::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use router_translate::{AnthropicMessage, AnthropicMessageContent};
+    use serde_json::json;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn messages_success_extracts_usage() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .and(header("x-api-key", "sk-ant-test"))
+            .and(header("anthropic-version", ANTHROPIC_VERSION))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-4-5",
+                "content": [{"type": "text", "text": "hi"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 3, "output_tokens": 2}
+            })))
+            .mount(&server)
+            .await;
+
+        let client = AnthropicClient::new(server.uri()).unwrap();
+        let req = AnthropicMessagesRequest {
+            model: Some("claude-haiku-4-5".into()),
+            messages: vec![AnthropicMessage {
+                role: "user".into(),
+                content: AnthropicMessageContent::Text("hi".into()),
+            }],
+            max_tokens: Some(64),
+            ..Default::default()
+        };
+        let resp = client
+            .complete_messages(&req, "sk-ant-test")
+            .await
+            .expect("ok");
+        assert_eq!(resp.status, StatusCode::OK);
+        assert_eq!(
+            resp.usage,
+            Some(TokenUsage {
+                input_tokens: 3,
+                output_tokens: 2,
+                total_tokens: 5
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn messages_429_maps_to_rate_limited() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("retry-after", "7")
+                    .set_body_string("slow down"),
+            )
+            .mount(&server)
+            .await;
+
+        let client = AnthropicClient::new(server.uri()).unwrap();
+        let req = AnthropicMessagesRequest {
+            model: Some("claude-haiku-4-5".into()),
+            messages: vec![AnthropicMessage {
+                role: "user".into(),
+                content: AnthropicMessageContent::Text("hi".into()),
+            }],
+            max_tokens: Some(16),
+            ..Default::default()
+        };
+        let err = client
+            .complete_messages(&req, "sk-ant-test")
+            .await
+            .expect_err("429");
+        match err {
+            ProviderError::RateLimited { retry_after, body } => {
+                assert_eq!(retry_after, Some(7));
+                assert_eq!(body, "slow down");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
