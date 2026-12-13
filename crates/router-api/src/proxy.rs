@@ -1,13 +1,22 @@
-//! Non-streaming inference proxy: `/v1/chat/completions` + `/v1/messages`.
+//! Inference proxy: `/v1/chat/completions` + `/v1/messages` (stream + non-stream).
 
-use std::time::Instant;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header::HeaderName, HeaderMap, HeaderValue, StatusCode};
-use axum::response::IntoResponse;
+use axum::http::{header, header::HeaderName, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
+use bytes::Bytes;
+use futures_util::stream::{Stream, StreamExt};
 use router_auth::AuthContext;
-use router_providers::ProviderError;
+use router_providers::{ProviderByteStream, ProviderError};
+use router_sse::{
+    map_upstream_stream, with_idle_timeout, AnthropicToOpenAiSse, OpenAiToAnthropicSse,
+    PassthroughForwarder, SseError, DEFAULT_SSE_IDLE_TIMEOUT,
+};
 use router_translate::{
     anthropic_to_openai_request, anthropic_to_openai_response, openai_to_anthropic_request,
     openai_to_anthropic_response, AnthropicMessagesRequest, AnthropicMessagesResponse,
@@ -31,18 +40,14 @@ pub const X_ROUTER_LATENCY_MS: HeaderName = HeaderName::from_static("x-router-la
 /// Optional BYOK override header (raw upstream API key).
 pub const X_ROUTER_BYOK_KEY: HeaderName = HeaderName::from_static("x-router-byok-key");
 
-/// `POST /v1/chat/completions` — OpenAI-compatible non-streaming proxy.
+/// `POST /v1/chat/completions` — OpenAI-compatible proxy (stream + non-stream).
 pub async fn chat_completions(
     _auth: AuthContext,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<OpenAiChatRequest>,
-) -> Result<impl IntoResponse, ProxyError> {
+) -> Result<Response, ProxyError> {
     let started = Instant::now();
-    if body.stream == Some(true) {
-        return Err(ProxyError::StreamingNotImplemented);
-    }
-
     let route_body = route_fields_from_openai(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
@@ -55,6 +60,22 @@ pub async fn chat_completions(
 
     let byok = byok_from_headers(&headers);
     let client_model = body.model.clone();
+    let streaming = body.stream == Some(true);
+
+    if streaming {
+        let latency_ms = started.elapsed().as_millis() as u64;
+        return stream_chat_completions(
+            &state,
+            body,
+            &decision.model,
+            &decision.provider,
+            &strategy_name,
+            client_model.as_deref(),
+            byok,
+            latency_ms,
+        )
+        .await;
+    }
 
     let response_json = match decision.provider.as_str() {
         "openai" => {
@@ -93,8 +114,7 @@ pub async fn chat_completions(
                 .map_err(|err| ProxyError::BadGateway(err.to_string()))?;
             let openai = anthropic_to_openai_response(&anthropic, client_model.as_deref())
                 .map_err(ProxyError::from)?;
-            serde_json::to_value(openai)
-                .map_err(|err| ProxyError::BadGateway(err.to_string()))?
+            serde_json::to_value(openai).map_err(|err| ProxyError::BadGateway(err.to_string()))?
         }
         other => {
             return Err(ProxyError::BadGateway(format!(
@@ -109,21 +129,18 @@ pub async fn chat_completions(
         &decision.provider,
         &strategy_name,
         started.elapsed().as_millis() as u64,
-    ))
+    )
+    .into_response())
 }
 
-/// `POST /v1/messages` — Anthropic-compatible non-streaming proxy.
+/// `POST /v1/messages` — Anthropic-compatible proxy (stream + non-stream).
 pub async fn messages(
     _auth: AuthContext,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<AnthropicMessagesRequest>,
-) -> Result<impl IntoResponse, ProxyError> {
+) -> Result<Response, ProxyError> {
     let started = Instant::now();
-    if body.stream == Some(true) {
-        return Err(ProxyError::StreamingNotImplemented);
-    }
-
     let route_body = route_fields_from_anthropic(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
@@ -136,6 +153,22 @@ pub async fn messages(
 
     let byok = byok_from_headers(&headers);
     let client_model = body.model.clone();
+    let streaming = body.stream == Some(true);
+
+    if streaming {
+        let latency_ms = started.elapsed().as_millis() as u64;
+        return stream_messages(
+            &state,
+            body,
+            &decision.model,
+            &decision.provider,
+            &strategy_name,
+            client_model.as_deref(),
+            byok,
+            latency_ms,
+        )
+        .await;
+    }
 
     let response_json = match decision.provider.as_str() {
         "anthropic" => {
@@ -191,7 +224,259 @@ pub async fn messages(
         &decision.provider,
         &strategy_name,
         started.elapsed().as_millis() as u64,
-    ))
+    )
+    .into_response())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_chat_completions(
+    state: &AppState,
+    body: OpenAiChatRequest,
+    model: &str,
+    provider: &str,
+    strategy: &str,
+    client_model: Option<&str>,
+    byok: Option<&str>,
+    latency_ms: u64,
+) -> Result<Response, ProxyError> {
+    let idle = DEFAULT_SSE_IDLE_TIMEOUT;
+    match provider {
+        "openai" => {
+            let mut upstream_req = body;
+            upstream_req.model = Some(model.to_string());
+            upstream_req.stream = Some(true);
+            let upstream = state
+                .providers
+                .stream_chat("openai", &upstream_req, byok)
+                .await
+                .map_err(ProxyError::from)?;
+            Ok(sse_response(
+                model,
+                provider,
+                strategy,
+                latency_ms,
+                passthrough_byte_stream(upstream, idle),
+            ))
+        }
+        "anthropic" => {
+            let translated = openai_to_anthropic_request(
+                &body,
+                &OpenAiToAnthropicOptions {
+                    target_model: Some(model.to_string()),
+                },
+            )
+            .map_err(ProxyError::from)?;
+            let mut translated = translated;
+            if translated.max_tokens.is_none() {
+                translated.max_tokens = Some(4096);
+            }
+            translated.stream = Some(true);
+            let upstream = state
+                .providers
+                .stream_messages("anthropic", &translated, byok)
+                .await
+                .map_err(ProxyError::from)?;
+            let translator = Arc::new(Mutex::new(AnthropicToOpenAiSse::new().with_hints(
+                format!("chatcmpl_{}", model.replace(['/', '.'], "_")),
+                client_model.unwrap_or(model).to_string(),
+                chrono_now(),
+            )));
+            let push_t = Arc::clone(&translator);
+            let finish_t = Arc::clone(&translator);
+            Ok(sse_response(
+                model,
+                provider,
+                strategy,
+                latency_ms,
+                translate_byte_stream(
+                    upstream,
+                    idle,
+                    move |chunk| {
+                        push_t
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(chunk)
+                    },
+                    move || {
+                        finish_t
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .finish()
+                    },
+                ),
+            ))
+        }
+        other => Err(ProxyError::BadGateway(format!(
+            "unsupported provider '{other}' for streaming chat completions"
+        ))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_messages(
+    state: &AppState,
+    body: AnthropicMessagesRequest,
+    model: &str,
+    provider: &str,
+    strategy: &str,
+    client_model: Option<&str>,
+    byok: Option<&str>,
+    latency_ms: u64,
+) -> Result<Response, ProxyError> {
+    let idle = DEFAULT_SSE_IDLE_TIMEOUT;
+    match provider {
+        "anthropic" => {
+            let mut upstream_req = body;
+            upstream_req.model = Some(model.to_string());
+            if upstream_req.max_tokens.is_none() {
+                upstream_req.max_tokens = Some(4096);
+            }
+            upstream_req.stream = Some(true);
+            let upstream = state
+                .providers
+                .stream_messages("anthropic", &upstream_req, byok)
+                .await
+                .map_err(ProxyError::from)?;
+            Ok(sse_response(
+                model,
+                provider,
+                strategy,
+                latency_ms,
+                passthrough_byte_stream(upstream, idle),
+            ))
+        }
+        "openai" => {
+            let translated = anthropic_to_openai_request(
+                &body,
+                &AnthropicToOpenAiOptions {
+                    target_model: Some(model.to_string()),
+                    strict_tools: false,
+                },
+            )
+            .map_err(ProxyError::from)?;
+            let mut translated = translated;
+            translated.stream = Some(true);
+            let upstream = state
+                .providers
+                .stream_chat("openai", &translated, byok)
+                .await
+                .map_err(ProxyError::from)?;
+            let translator = Arc::new(Mutex::new(OpenAiToAnthropicSse::new().with_hints(
+                format!("msg_{}", model.replace(['/', '.'], "_")),
+                client_model.unwrap_or(model),
+            )));
+            let push_t = Arc::clone(&translator);
+            let finish_t = Arc::clone(&translator);
+            Ok(sse_response(
+                model,
+                provider,
+                strategy,
+                latency_ms,
+                translate_byte_stream(
+                    upstream,
+                    idle,
+                    move |chunk| {
+                        push_t
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(chunk)
+                    },
+                    move || {
+                        finish_t
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .finish()
+                    },
+                ),
+            ))
+        }
+        other => Err(ProxyError::BadGateway(format!(
+            "unsupported provider '{other}' for streaming messages"
+        ))),
+    }
+}
+
+fn passthrough_byte_stream(
+    upstream: ProviderByteStream,
+    idle: Duration,
+) -> impl Stream<Item = Result<Bytes, Infallible>> + Send {
+    let timed = with_idle_timeout(upstream, idle);
+    let mut forwarder = PassthroughForwarder::new();
+    timed.map(move |item| {
+        let out = match item {
+            Ok(bytes) => match forwarder.observe(bytes) {
+                Ok(b) => b,
+                Err(err) => Bytes::from(sse_error_frame(&err)),
+            },
+            Err(err) => Bytes::from(sse_error_frame(&err)),
+        };
+        Ok::<Bytes, Infallible>(out)
+    })
+}
+
+fn translate_byte_stream<P, F>(
+    upstream: ProviderByteStream,
+    idle: Duration,
+    push: P,
+    finish: F,
+) -> impl Stream<Item = Result<Bytes, Infallible>> + Send
+where
+    P: FnMut(&[u8]) -> Result<Vec<Bytes>, SseError> + Send + 'static,
+    F: FnMut() -> Result<Vec<Bytes>, SseError> + Send + 'static,
+{
+    map_upstream_stream(upstream, idle, push, finish).map(|item| {
+        let out = match item {
+            Ok(bytes) => bytes,
+            Err(err) => Bytes::from(sse_error_frame(&err)),
+        };
+        Ok::<Bytes, Infallible>(out)
+    })
+}
+
+fn sse_error_frame(err: &SseError) -> Vec<u8> {
+    // Post-commit errors as SSE comment frames (no panic / no JSON 500 mid-stream).
+    format!(": router-sse-error {err}\n\n").into_bytes()
+}
+
+fn sse_response<S>(
+    model: &str,
+    provider: &str,
+    strategy: &str,
+    latency_ms: u64,
+    stream: S,
+) -> Response
+where
+    S: Stream<Item = Result<Bytes, Infallible>> + Send + 'static,
+{
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
+    if let Ok(value) = HeaderValue::from_str(model) {
+        headers.insert(X_ROUTER_MODEL, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(provider) {
+        headers.insert(X_ROUTER_PROVIDER, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&latency_ms.to_string()) {
+        headers.insert(X_ROUTER_LATENCY_MS, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(strategy) {
+        headers.insert(X_ROUTER_STRATEGY, value);
+    }
+    response
+}
+
+fn chrono_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn proxy_success(
@@ -270,7 +555,6 @@ fn route_fields_from_anthropic(body: &AnthropicMessagesRequest) -> RouteHttpRequ
 /// HTTP errors for inference proxy routes.
 #[derive(Debug)]
 pub enum ProxyError {
-    StreamingNotImplemented,
     Route(RouteApiError),
     Translate(String),
     Provider(ProviderError),
@@ -304,14 +588,6 @@ impl From<ProviderError> for ProxyError {
 impl IntoResponse for ProxyError {
     fn into_response(self) -> axum::response::Response {
         match self {
-            Self::StreamingNotImplemented => (
-                StatusCode::NOT_IMPLEMENTED,
-                Json(json!({
-                    "error": "streaming_not_implemented",
-                    "message": "SSE streaming lands in Issue #11; send stream:false for non-stream completions"
-                })),
-            )
-                .into_response(),
             Self::Route(err) => err.into_response(),
             Self::Translate(message) => (
                 StatusCode::BAD_REQUEST,
@@ -460,6 +736,11 @@ mod tests {
     async fn body_json(response: axum::response::Response) -> Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&bytes).expect("json")
+    }
+
+    async fn body_text(response: axum::response::Response) -> String {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8(bytes.to_vec()).expect("utf8")
     }
 
     #[tokio::test]
@@ -725,8 +1006,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stream_true_returns_501() {
+    async fn chat_completions_stream_openai_passthrough() {
         let env = test_env().await;
+        let sse = concat!(
+            "data: {\"id\":\"chatcmpl_s\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"chatcmpl_s\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&env.openai_mock)
+            .await;
+
         let response = env
             .app
             .oneshot(
@@ -742,8 +1038,202 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-        let body = body_json(response).await;
-        assert_eq!(body["error"], "streaming_not_implemented");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/event-stream")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(&X_ROUTER_PROVIDER)
+                .and_then(|v| v.to_str().ok()),
+            Some("openai")
+        );
+        assert!(response.headers().get(&X_ROUTER_LATENCY_MS).is_some());
+        let body = body_text(response).await;
+        assert!(body.contains("chat.completion.chunk"));
+        assert!(body.contains("data: [DONE]"));
+    }
+
+    #[tokio::test]
+    async fn messages_stream_anthropic_passthrough() {
+        let env = test_env().await;
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-4-5\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n",
+            "event: content_block_start\n",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n",
+            "event: content_block_stop\n",
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&env.anthropic_mock)
+            .await;
+
+        let response = env
+            .app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .body(Body::from(
+                        r#"{"model":"claude-haiku-4-5","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/event-stream")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(&X_ROUTER_PROVIDER)
+                .and_then(|v| v.to_str().ok()),
+            Some("anthropic")
+        );
+        let body = body_text(response).await;
+        assert!(body.contains("event: message_start"));
+        assert!(body.contains("text_delta"));
+        assert!(body.contains("event: message_stop"));
+    }
+
+    #[tokio::test]
+    async fn chat_completions_stream_anthropic_translated() {
+        let env = test_env().await;
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_x\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-4-5\",\"content\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n",
+            "event: content_block_start\n",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"cross\"}}\n\n",
+            "event: content_block_stop\n",
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&env.anthropic_mock)
+            .await;
+
+        let response = env
+            .app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .body(Body::from(
+                        r#"{"model":"claude-haiku-4-5","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(&X_ROUTER_PROVIDER)
+                .and_then(|v| v.to_str().ok()),
+            Some("anthropic")
+        );
+        let body = body_text(response).await;
+        assert!(body.contains("chat.completion.chunk"));
+        assert!(body.contains("\"content\":\"cross\"") || body.contains("cross"));
+        assert!(body.contains("data: [DONE]"));
+    }
+
+    #[tokio::test]
+    async fn messages_stream_openai_translated() {
+        let env = test_env().await;
+        let sse = concat!(
+            "data: {\"id\":\"chatcmpl_m\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"chatcmpl_m\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hey\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"chatcmpl_m\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&env.openai_mock)
+            .await;
+
+        let response = env
+            .app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .body(Body::from(
+                        r#"{"model":"gpt-4.1-mini","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(&X_ROUTER_PROVIDER)
+                .and_then(|v| v.to_str().ok()),
+            Some("openai")
+        );
+        let body = body_text(response).await;
+        assert!(body.contains("event: message_start"));
+        assert!(body.contains("content_block_delta"));
+        assert!(body.contains("event: message_stop"));
     }
 }
