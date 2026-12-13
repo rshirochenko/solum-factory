@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "file_path": { "type": "string" },
+    "pages": {
+      "type": ["string", "null"],
+      "description": "(Optional; pass null to omit.)"
+    }
+  },
+  "required": ["file_path", "pages"],
+  "additionalProperties": false
+}

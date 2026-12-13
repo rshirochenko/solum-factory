@@ -1,0 +1,21 @@
+{
+  "model": "claude-sonnet-4-20250514",
+  "system": "You are a coding assistant.",
+  "messages": [
+    {
+      "role": "user",
+      "content": [{ "type": "text", "text": "What is 2+2?" }]
+    },
+    {
+      "role": "assistant",
+      "content": [{ "type": "text", "text": "2+2 equals 4." }]
+    },
+    {
+      "role": "user",
+      "content": [{ "type": "text", "text": "Now what about 3+3?" }]
+    }
+  ],
+  "temperature": 0.7,
+  "max_tokens": 1024,
+  "stop_sequences": ["END"]
+}

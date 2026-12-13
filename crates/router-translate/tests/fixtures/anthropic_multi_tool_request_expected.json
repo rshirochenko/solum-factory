@@ -1,0 +1,58 @@
+{
+  "model": "gpt-4",
+  "messages": [
+    {
+      "role": "user",
+      "content": [{ "type": "text", "text": "Read a.go and b.go" }]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call_a1",
+          "name": "Read",
+          "input": { "path": "a.go" }
+        },
+        {
+          "type": "tool_use",
+          "id": "call_b1",
+          "name": "Read",
+          "input": { "path": "b.go" }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_a1",
+          "content": "package a"
+        },
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_b1",
+          "content": "package b"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [{ "type": "text", "text": "Compare them" }]
+    }
+  ],
+  "tools": [
+    {
+      "name": "Read",
+      "description": "Read a file",
+      "input_schema": {
+        "type": "object",
+        "properties": { "path": { "type": "string" } },
+        "required": ["path"]
+      }
+    }
+  ],
+  "tool_choice": { "type": "tool", "name": "Read" },
+  "max_tokens": 1024
+}
