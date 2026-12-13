@@ -65,6 +65,8 @@ pub struct Config {
     pub baseline_model: String,
     pub session_pin_enabled: bool,
     pub admin_password: Option<String>,
+    /// 32-byte AES-256-GCM key material (64 hex chars or 32-byte base64).
+    pub encryption_key: Option<String>,
     pub cookie_insecure: bool,
     pub sse_idle_timeout_seconds: u64,
     pub provider_keys: ProviderKeys,
@@ -82,6 +84,7 @@ impl Default for Config {
             baseline_model: "claude-haiku-4-5".to_string(),
             session_pin_enabled: true,
             admin_password: None,
+            encryption_key: None,
             cookie_insecure: false,
             sse_idle_timeout_seconds: 45,
             provider_keys: ProviderKeys::default(),
@@ -108,9 +111,7 @@ impl Config {
         let mut config = Self::default();
 
         if let Some(port) = lookup("PORT") {
-            config.port = port
-                .parse()
-                .map_err(|_| ConfigError::InvalidPort(port))?;
+            config.port = port.parse().map_err(|_| ConfigError::InvalidPort(port))?;
         }
 
         if let Some(name) = lookup("ROUTER_SERVICE_NAME") {
@@ -140,8 +141,7 @@ impl Config {
         }
 
         if let Some(raw) = lookup("ROUTER_SESSION_PIN_ENABLED") {
-            config.session_pin_enabled =
-                parse_bool("ROUTER_SESSION_PIN_ENABLED", &raw)?;
+            config.session_pin_enabled = parse_bool("ROUTER_SESSION_PIN_ENABLED", &raw)?;
         }
 
         if let Some(password) = lookup("ROUTER_ADMIN_PASSWORD") {
@@ -150,13 +150,18 @@ impl Config {
             }
         }
 
+        if let Some(key) = lookup("ROUTER_ENCRYPTION_KEY") {
+            if !key.is_empty() {
+                config.encryption_key = Some(key);
+            }
+        }
+
         if let Some(raw) = lookup("ROUTER_COOKIE_INSECURE") {
             config.cookie_insecure = parse_bool("ROUTER_COOKIE_INSECURE", &raw)?;
         }
 
         if let Some(raw) = lookup("ROUTER_SSE_IDLE_TIMEOUT_SECONDS") {
-            config.sse_idle_timeout_seconds =
-                parse_u64("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", &raw)?;
+            config.sse_idle_timeout_seconds = parse_u64("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", &raw)?;
         }
 
         config.provider_keys = ProviderKeys {
@@ -231,12 +236,10 @@ fn parse_bool(key: &'static str, raw: &str) -> Result<bool, ConfigError> {
 }
 
 fn parse_u64(key: &'static str, raw: &str) -> Result<u64, ConfigError> {
-    raw.trim()
-        .parse()
-        .map_err(|_| ConfigError::InvalidU64 {
-            key,
-            value: raw.to_string(),
-        })
+    raw.trim().parse().map_err(|_| ConfigError::InvalidU64 {
+        key,
+        value: raw.to_string(),
+    })
 }
 
 fn env_flag<F>(lookup: &mut F, key: &'static str, default: bool) -> Result<bool, ConfigError>
@@ -269,7 +272,10 @@ mod tests {
     #[test]
     fn default_port_is_8080() {
         assert_eq!(Config::default().port, 8080);
-        assert_eq!(Config::default().deployment_mode, DeploymentMode::SelfHosted);
+        assert_eq!(
+            Config::default().deployment_mode,
+            DeploymentMode::SelfHosted
+        );
         assert!(Config::default().session_pin_enabled);
         assert_eq!(Config::default().sse_idle_timeout_seconds, 45);
     }
@@ -283,13 +289,20 @@ mod tests {
             ("ROUTER_BASELINE_MODEL", "gpt-4.1-nano"),
             ("ROUTER_SESSION_PIN_ENABLED", "false"),
             ("ROUTER_ADMIN_PASSWORD", "secret"),
+            (
+                "ROUTER_ENCRYPTION_KEY",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            ),
             ("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "60"),
             ("OPENAI_API_KEY", "sk-test"),
             ("OPENAI_BASE_URL", "https://openai.test"),
             ("ANTHROPIC_API_KEY", "sk-ant"),
             ("ANTHROPIC_BASE_URL", "https://anthropic.test"),
             ("ROUTER_FEATURE_RESPONSES_API", "true"),
-            ("DATABASE_URL", "postgresql://router:router@localhost:5432/router"),
+            (
+                "DATABASE_URL",
+                "postgresql://router:router@localhost:5432/router",
+            ),
         ])
         .expect("config");
 
@@ -299,6 +312,10 @@ mod tests {
         assert_eq!(cfg.baseline_model, "gpt-4.1-nano");
         assert!(!cfg.session_pin_enabled);
         assert_eq!(cfg.admin_password.as_deref(), Some("secret"));
+        assert_eq!(
+            cfg.encryption_key.as_deref(),
+            Some("0000000000000000000000000000000000000000000000000000000000000000")
+        );
         assert_eq!(cfg.sse_idle_timeout_seconds, 60);
         assert_eq!(cfg.provider_keys.openai_api_key.as_deref(), Some("sk-test"));
         assert_eq!(
@@ -354,15 +371,14 @@ mod tests {
 
     #[test]
     fn incomplete_postgres_pieces_error() {
-        let err = load(&[("POSTGRES_USER", "router"), ("POSTGRES_HOST", "db")])
-            .expect_err("incomplete");
+        let err =
+            load(&[("POSTGRES_USER", "router"), ("POSTGRES_HOST", "db")]).expect_err("incomplete");
         assert_eq!(err, ConfigError::IncompleteDatabase);
     }
 
     #[test]
     fn rejects_invalid_deployment_mode() {
-        let err = load(&[("ROUTER_DEPLOYMENT_MODE", "cloud")])
-            .expect_err("bad mode");
+        let err = load(&[("ROUTER_DEPLOYMENT_MODE", "cloud")]).expect_err("bad mode");
         assert!(matches!(err, ConfigError::InvalidDeploymentMode(_)));
     }
 

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Local wiremock smoke suite — no live provider keys required.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+echo "==> router smoke (wiremock; cargo test -p router-api --test smoke)"
+cargo test -p router-api --test smoke -- --nocapture
+
+echo "==> smoke ok"

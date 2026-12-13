@@ -183,8 +183,7 @@ pub fn select_first_model(candidates: &Candidates) -> Result<String, HmmError> {
         .models
         .iter()
         .find(|id| {
-            candidates.hard_filter_violation(id).is_none()
-                && !candidates.automatically_excludes(id)
+            candidates.hard_filter_violation(id).is_none() && !candidates.automatically_excludes(id)
         })
         .cloned()
         .ok_or(HmmError::NoCandidates)
@@ -266,7 +265,9 @@ mod tests {
             .map(|m| m.id.clone())
             .collect();
         candidates.excluded_models = high.iter().cloned().collect();
-        candidates.models.retain(|id| !candidates.excluded_models.contains(id));
+        candidates
+            .models
+            .retain(|id| !candidates.excluded_models.contains(id));
 
         let arm = select_arm(
             &StaticCatalog,

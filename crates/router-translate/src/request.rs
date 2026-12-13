@@ -8,9 +8,7 @@ use crate::openai::{
     OpenAiStop, OpenAiToolCall, OpenAiToolCallFunction,
 };
 use crate::tool_choice::{anthropic_to_openai_tool_choice, openai_to_anthropic_tool_choice};
-use crate::tools::{
-    anthropic_tools_to_openai, openai_tools_to_anthropic, OpenAiToolEmitOptions,
-};
+use crate::tools::{anthropic_tools_to_openai, openai_tools_to_anthropic, OpenAiToolEmitOptions};
 use serde_json::{json, Value};
 
 const TOOL_RESULT_ERROR_MARKER: &str = "[tool error]";
@@ -76,10 +74,7 @@ pub fn anthropic_to_openai_request(
         .map(|seqs| OpenAiStop::Many(seqs.clone()));
 
     Ok(OpenAiChatRequest {
-        model: opts
-            .target_model
-            .clone()
-            .or_else(|| req.model.clone()),
+        model: opts.target_model.clone().or_else(|| req.model.clone()),
         messages,
         tools,
         tool_choice,
@@ -215,9 +210,8 @@ fn translate_assistant_from_anthropic(
                             call_type: "function".into(),
                             function: OpenAiToolCallFunction {
                                 name: name.clone(),
-                                arguments: serde_json::to_string(input).unwrap_or_else(|_| {
-                                    "{}".into()
-                                }),
+                                arguments: serde_json::to_string(input)
+                                    .unwrap_or_else(|_| "{}".into()),
                             },
                             index: None,
                         });
@@ -364,7 +358,9 @@ fn openai_system_texts(msg: &OpenAiChatMessage) -> Vec<String> {
     }
 }
 
-fn build_tool_result_block(msg: &OpenAiChatMessage) -> Result<AnthropicContentBlock, TranslateError> {
+fn build_tool_result_block(
+    msg: &OpenAiChatMessage,
+) -> Result<AnthropicContentBlock, TranslateError> {
     let tool_use_id = msg
         .tool_call_id
         .clone()
@@ -437,9 +433,9 @@ fn build_anthropic_assistant(msg: &OpenAiChatMessage) -> Result<AnthropicMessage
 
 fn build_anthropic_user(msg: &OpenAiChatMessage) -> Result<AnthropicMessage, TranslateError> {
     let content = match &msg.content {
-        Some(OpenAiMessageContent::Text(t)) => AnthropicMessageContent::Blocks(vec![
-            AnthropicContentBlock::Text { text: t.clone() },
-        ]),
+        Some(OpenAiMessageContent::Text(t)) => {
+            AnthropicMessageContent::Blocks(vec![AnthropicContentBlock::Text { text: t.clone() }])
+        }
         Some(OpenAiMessageContent::Parts(parts)) => {
             AnthropicMessageContent::Blocks(openai_parts_to_anthropic_blocks(parts))
         }

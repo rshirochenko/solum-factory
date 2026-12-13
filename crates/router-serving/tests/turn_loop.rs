@@ -12,9 +12,7 @@ use router_core::{
     NewSessionPin, Request, RouteCtx, RouteError, SessionPin, SessionPinStore, StaticCatalog,
     Strategy, Tier, DEFAULT_PIN_TTL,
 };
-use router_serving::{
-    CostGatePolicy, ServingError, TurnRequest, TurnRouter, TurnSource,
-};
+use router_serving::{CostGatePolicy, ServingError, TurnRequest, TurnRouter, TurnSource};
 use uuid::Uuid;
 
 /// Strategy that records call counts and returns a fixed model when present,
@@ -66,7 +64,10 @@ impl Strategy for CountingStrategy {
             if req.candidates.models.iter().any(|m| m == fixed)
                 && req.candidates.hard_filter_violation(fixed).is_none()
             {
-                let model = ctx.catalog.by_id(fixed).ok_or(RouteError::NoEligibleProvider)?;
+                let model = ctx
+                    .catalog
+                    .by_id(fixed)
+                    .ok_or(RouteError::NoEligibleProvider)?;
                 let binding = model
                     .binding_preferring(req.preferred_provider.as_deref())
                     .ok_or(RouteError::NoEligibleProvider)?;
@@ -97,8 +98,8 @@ impl Strategy for CountingStrategy {
             let Some(binding) = model.binding_preferring(preferred) else {
                 continue;
             };
-            let cost = binding.price.input_cost_micros(1_000)
-                + binding.price.output_cost_micros(500);
+            let cost =
+                binding.price.input_cost_micros(1_000) + binding.price.output_cost_micros(500);
             let replace = match &best {
                 None => true,
                 Some((_, _, cur)) => {
@@ -191,7 +192,9 @@ async fn force_model_overrides_pin_and_strategy() {
 async fn force_model_errors_when_excluded() {
     let (router, strategy, _) = router_with(CountingStrategy::new());
     let mut candidates = all_candidates();
-    candidates.excluded_models.insert("claude-sonnet-4-5".into());
+    candidates
+        .excluded_models
+        .insert("claude-sonnet-4-5".into());
     candidates.models.retain(|m| m != "claude-sonnet-4-5");
 
     let mut turn = base_turn(None);
@@ -436,12 +439,11 @@ async fn expired_pin_is_not_reused_but_left_in_store() {
     assert!(!decision.sticky_hit);
     assert!(!decision.pin_dropped, "expiry leaves pin in storage");
     assert_eq!(strategy.call_count(), 1);
-    assert!(
-        pins.get(&key, SessionPin::DEFAULT_ROLE)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(pins
+        .get(&key, SessionPin::DEFAULT_ROLE)
+        .await
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test]
