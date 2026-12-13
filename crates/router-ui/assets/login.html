@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Solum Router — Login</title>
+  <link rel="stylesheet" href="/ui/assets/style.css" />
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="panel login-card">
+      <p class="brand">Solum Router</p>
+      <p class="lede">Sign in with the self-hosted admin password to manage routing keys and BYOK providers.</p>
+      <form id="login-form" class="row" style="flex-direction:column;align-items:stretch;">
+        <label>Admin password
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <button type="submit">Sign in</button>
+        <p id="flash" class="flash" hidden></p>
+      </form>
+    </div>
+  </div>
+  <script>
+    const form = document.getElementById("login-form");
+    const flash = document.getElementById("flash");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      flash.hidden = true;
+      const password = document.getElementById("password").value;
+      const res = await fetch("/admin/v1/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) {
+        flash.textContent = "Invalid password.";
+        flash.className = "flash err";
+        flash.hidden = false;
+        return;
+      }
+      window.location.href = "/ui";
+    });
+  </script>
+</body>
+</html>
