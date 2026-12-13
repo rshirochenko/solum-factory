@@ -5,6 +5,7 @@ use axum::{
 
 use crate::health::{healthz, livez, startupz, AppState};
 use crate::inference::messages_stub;
+use crate::route::{list_strategies, route};
 use crate::validate::validate;
 
 /// Build the top-level Axum router with shared [`AppState`].
@@ -15,6 +16,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/startupz", get(startupz))
         .route("/validate", get(validate))
         .route("/v1/messages", post(messages_stub))
+        .route("/v1/route", post(route))
+        .route("/v1/route/strategies", get(list_strategies))
         .with_state(state)
 }
 
