@@ -1,0 +1,17 @@
+{
+  "id": "chatcmpl-def456",
+  "type": "message",
+  "role": "assistant",
+  "model": "gpt-4",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "call_r1",
+      "name": "Read",
+      "input": { "path": "main.go" }
+    }
+  ],
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": { "input_tokens": 40, "output_tokens": 20 }
+}

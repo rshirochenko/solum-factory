@@ -1,0 +1,395 @@
+//! Model catalog: metadata, provider bindings, costs, and capability flags.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+/// Closed vs open-source catalog provenance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    #[default]
+    Unknown,
+    ClosedSource,
+    OpenSource,
+}
+
+/// Soft quality / cost tier used by escalation and HMM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    #[default]
+    Unknown,
+    Low,
+    Mid,
+    High,
+}
+
+/// Token pricing in USD per 1M tokens (converted to micros at the boundary).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub struct Pricing {
+    pub input_usd_per_1m: f64,
+    pub output_usd_per_1m: f64,
+    pub cache_read_multiplier: f64,
+}
+
+impl Pricing {
+    pub const fn new(input_usd_per_1m: f64, output_usd_per_1m: f64) -> Self {
+        Self {
+            input_usd_per_1m,
+            output_usd_per_1m,
+            cache_read_multiplier: 0.0,
+        }
+    }
+
+    pub const fn with_cache_read(mut self, multiplier: f64) -> Self {
+        self.cache_read_multiplier = multiplier;
+        self
+    }
+
+    /// Estimate input cost in USD micros for `tokens` fresh input tokens.
+    pub fn input_cost_micros(&self, tokens: i64) -> i64 {
+        usd_to_micros(tokens as f64 / 1_000_000.0 * self.input_usd_per_1m)
+    }
+
+    /// Estimate output cost in USD micros for `tokens` output tokens.
+    pub fn output_cost_micros(&self, tokens: i64) -> i64 {
+        usd_to_micros(tokens as f64 / 1_000_000.0 * self.output_usd_per_1m)
+    }
+}
+
+/// Convert a USD amount to integer micros (1 USD = 1_000_000 micros).
+pub fn usd_to_micros(usd: f64) -> i64 {
+    if !usd.is_finite() || usd < 0.0 {
+        0
+    } else {
+        (usd * 1_000_000.0).round() as i64
+    }
+}
+
+/// One upstream binding for a catalog model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderBinding {
+    pub provider: String,
+    pub upstream_id: Option<String>,
+    pub price: Pricing,
+    pub context_window: Option<u32>,
+    pub max_images_per_request: Option<u32>,
+    pub force_model_only: bool,
+    pub subscription_overflow_only: bool,
+}
+
+impl ProviderBinding {
+    pub fn primary(provider: &str, price: Pricing) -> Self {
+        Self {
+            provider: provider.to_string(),
+            upstream_id: None,
+            price,
+            context_window: None,
+            max_images_per_request: None,
+            force_model_only: false,
+            subscription_overflow_only: false,
+        }
+    }
+}
+
+/// Capability flags used by candidate filtering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Capabilities {
+    pub supports_images: bool,
+    pub supports_tools: bool,
+    pub requires_signed_tool_history: bool,
+    pub force_model_only: bool,
+}
+
+/// One catalog model entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub source: Source,
+    pub tier: Tier,
+    pub context_window: u32,
+    pub max_output_tokens: Option<u32>,
+    pub capabilities: Capabilities,
+    pub providers: Vec<ProviderBinding>,
+}
+
+impl Model {
+    /// First non-overflow, non-force-only binding (catalog order).
+    pub fn primary_binding(&self) -> Option<&ProviderBinding> {
+        self.providers
+            .iter()
+            .find(|b| !b.subscription_overflow_only && !b.force_model_only)
+    }
+
+    /// Binding preferring `preferred_provider` when present and routable.
+    pub fn binding_preferring(&self, preferred_provider: Option<&str>) -> Option<&ProviderBinding> {
+        let routable: Vec<_> = self
+            .providers
+            .iter()
+            .filter(|b| !b.subscription_overflow_only && !b.force_model_only)
+            .collect();
+        if routable.is_empty() {
+            return None;
+        }
+        if let Some(preferred) = preferred_provider.filter(|p| !p.is_empty()) {
+            if let Some(hit) = routable.iter().find(|b| b.provider == preferred) {
+                return Some(*hit);
+            }
+        }
+        routable.into_iter().next()
+    }
+
+    pub fn context_window_for(&self, provider: Option<&str>) -> u32 {
+        if let Some(provider) = provider {
+            if let Some(binding) = self.providers.iter().find(|b| b.provider == provider) {
+                if let Some(window) = binding.context_window {
+                    return window;
+                }
+            }
+        }
+        self.context_window
+    }
+}
+
+/// Read-only catalog port (static table today; DB/remote later).
+pub trait Catalog: Send + Sync {
+    fn models(&self) -> &[Model];
+
+    fn by_id(&self, id: &str) -> Option<&Model> {
+        self.models().iter().find(|m| m.id == id)
+    }
+
+    fn model_ids(&self) -> Vec<String> {
+        self.models().iter().map(|m| m.id.clone()).collect()
+    }
+}
+
+/// In-process Anthropic + OpenAI self-hosted subset.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StaticCatalog;
+
+impl Catalog for StaticCatalog {
+    fn models(&self) -> &[Model] {
+        self_hosted_models()
+    }
+
+    fn by_id(&self, id: &str) -> Option<&Model> {
+        self_hosted_index().get(id).copied()
+    }
+}
+
+fn self_hosted_index() -> &'static HashMap<&'static str, &'static Model> {
+    static INDEX: OnceLock<HashMap<&'static str, &'static Model>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        self_hosted_models()
+            .iter()
+            .map(|m| (m.id.as_str(), m))
+            .collect()
+    })
+}
+
+fn self_hosted_models() -> &'static [Model] {
+    static MODELS: OnceLock<Vec<Model>> = OnceLock::new();
+    MODELS.get_or_init(build_self_hosted_models).as_slice()
+}
+
+fn build_self_hosted_models() -> Vec<Model> {
+    let anthropic = |input: f64, output: f64, cache: f64| {
+        ProviderBinding::primary(
+            "anthropic",
+            Pricing::new(input, output).with_cache_read(cache),
+        )
+    };
+    let openai = |input: f64, output: f64, cache: f64| {
+        ProviderBinding::primary("openai", Pricing::new(input, output).with_cache_read(cache))
+    };
+
+    let caps = |images: bool| Capabilities {
+        supports_images: images,
+        supports_tools: true,
+        requires_signed_tool_history: false,
+        force_model_only: false,
+    };
+
+    vec![
+        Model {
+            id: "claude-haiku-4-5".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 200_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![anthropic(1.0, 5.0, 0.10)],
+        },
+        Model {
+            id: "claude-sonnet-4-5".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 200_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![anthropic(3.0, 15.0, 0.10)],
+        },
+        Model {
+            id: "claude-sonnet-4-6".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 200_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![anthropic(3.0, 15.0, 0.10)],
+        },
+        Model {
+            id: "claude-opus-4-5".into(),
+            source: Source::ClosedSource,
+            tier: Tier::High,
+            context_window: 200_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![anthropic(5.0, 25.0, 0.10)],
+        },
+        Model {
+            id: "claude-opus-4-6".into(),
+            source: Source::ClosedSource,
+            tier: Tier::High,
+            context_window: 200_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![anthropic(5.0, 25.0, 0.10)],
+        },
+        Model {
+            id: "gpt-4.1-nano".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 1_047_576,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(0.10, 0.40, 0.25)],
+        },
+        Model {
+            id: "gpt-4.1-mini".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 1_047_576,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(0.40, 1.60, 0.25)],
+        },
+        Model {
+            id: "gpt-4.1".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 1_047_576,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(2.00, 8.00, 0.25)],
+        },
+        Model {
+            id: "gpt-4o-mini".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 128_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(0.15, 0.60, 0.50)],
+        },
+        Model {
+            id: "gpt-4o".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 128_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(2.50, 10.00, 0.50)],
+        },
+        Model {
+            id: "gpt-5-nano".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 400_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(0.10, 0.40, 0.10)],
+        },
+        Model {
+            id: "gpt-5-mini".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 400_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(0.50, 2.00, 0.10)],
+        },
+        Model {
+            id: "gpt-5".into(),
+            source: Source::ClosedSource,
+            tier: Tier::High,
+            context_window: 400_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![openai(2.50, 10.00, 0.10)],
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_hosted_subset_is_anthropic_and_openai_only() {
+        let catalog = StaticCatalog;
+        assert!(!catalog.models().is_empty());
+        for model in catalog.models() {
+            let providers: Vec<_> = model
+                .providers
+                .iter()
+                .map(|b| b.provider.as_str())
+                .collect();
+            assert!(
+                providers
+                    .iter()
+                    .all(|p| *p == "anthropic" || *p == "openai"),
+                "unexpected providers for {}: {providers:?}",
+                model.id
+            );
+        }
+        assert!(catalog.by_id("claude-sonnet-4-5").is_some());
+        assert!(catalog.by_id("gpt-4.1-mini").is_some());
+        assert!(catalog.by_id("gemini-2.5-pro").is_none());
+    }
+
+    #[test]
+    fn pricing_micros_round_trip() {
+        let price = Pricing::new(1.0, 5.0);
+        assert_eq!(price.input_cost_micros(1_000_000), 1_000_000);
+        assert_eq!(price.output_cost_micros(1_000_000), 5_000_000);
+        assert_eq!(usd_to_micros(f64::NAN), 0);
+    }
+
+    #[test]
+    fn preferred_provider_binding() {
+        let model = Model {
+            id: "multi".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 100_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![
+                ProviderBinding::primary("anthropic", Pricing::new(1.0, 1.0)),
+                ProviderBinding::primary("openai", Pricing::new(2.0, 2.0)),
+            ],
+        };
+        assert_eq!(
+            model.binding_preferring(Some("openai")).unwrap().provider,
+            "openai"
+        );
+        assert_eq!(
+            model.binding_preferring(None).unwrap().provider,
+            "anthropic"
+        );
+    }
+}

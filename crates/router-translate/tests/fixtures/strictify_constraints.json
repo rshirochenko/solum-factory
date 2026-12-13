@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "pattern_field": {
+      "type": "string",
+      "pattern": "^a+$",
+      "description": "letters"
+    },
+    "bounded": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    }
+  },
+  "required": ["pattern_field", "bounded"]
+}
