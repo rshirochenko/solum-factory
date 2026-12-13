@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
-use router_api::{app_router, AppState};
+use router_api::{app_router, AppState, RouteServices};
 use router_auth::{
     api_token_fingerprint, generate_routing_key, ADMIN_INSTALLATION_EXTERNAL_ID,
     ADMIN_INSTALLATION_NAME,
@@ -40,17 +40,28 @@ async fn run(config: Config) -> Result<()> {
     // MVP: in-process no-op replaces GCP PubSub invalidation.
     let _invalidation = NoopInvalidationBus;
 
+    let routing = RouteServices::with_baseline(
+        config.baseline_model.clone(),
+        config.default_strategy.clone(),
+    );
+
     let state = if let Some(database_url) = config.database_url.as_deref() {
         let pool = router_db::connect_and_migrate(database_url)
             .await
             .context("connect and migrate postgres")?;
         info!("postgres connected; migrations applied");
         AppState {
-            auth: Some(Arc::new(DbAuthStore::new(pool))),
+            auth: Some(Arc::new(DbAuthStore::new(pool.clone()))),
+            db: Some(pool),
+            routing,
         }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
-        AppState::default()
+        AppState {
+            auth: None,
+            db: None,
+            routing,
+        }
     };
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
@@ -63,6 +74,7 @@ async fn run(config: Config) -> Result<()> {
         service = %config.service_name,
         deployment_mode = config.deployment_mode.as_str(),
         strategy = %config.default_strategy,
+        baseline_model = %config.baseline_model,
         "router listening"
     );
 
@@ -146,7 +158,13 @@ async fn seed(config: &Config) -> Result<()> {
     println!("Router key (shown once — store it now):");
     println!("  {raw_token}\n");
     println!("Quick smoke test:");
-    println!("  curl -i -H 'Authorization: Bearer {raw_token}' {base_url}/validate\n");
+    println!("  curl -i -H 'Authorization: Bearer {raw_token}' {base_url}/validate");
+    println!(
+        "  curl -s -H 'Authorization: Bearer {raw_token}' -H 'content-type: application/json' \\"
+    );
+    println!(
+        "    -d '{{\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}' {base_url}/v1/route\n"
+    );
 
     Ok(())
 }

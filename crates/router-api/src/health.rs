@@ -2,36 +2,44 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{extract::State, http::StatusCode, Json};
-use router_auth::HasAuthStore;
-use router_db::DbAuthStore;
+use router_auth::{AuthStore, HasAuthStore};
+use router_db::DbPool;
 use serde::{Deserialize, Serialize};
 
-/// Shared process state for health / auth / startup probes.
+use crate::route::RouteServices;
+
+/// Shared process state for health / auth / routing.
 #[derive(Clone, Default)]
 pub struct AppState {
-    /// Optional Postgres-backed auth store; when set, `/startupz` pings the DB
-    /// and bearer auth can resolve `rk_` keys.
-    pub auth: Option<Arc<DbAuthStore>>,
+    /// Optional auth store (`DbAuthStore` or `MemoryAuthStore`).
+    pub auth: Option<Arc<dyn AuthStore>>,
+    /// Optional Postgres pool for `/startupz` pings.
+    pub db: Option<DbPool>,
+    /// In-process routing strategies + catalog.
+    pub routing: RouteServices,
 }
 
 impl AppState {
-    /// Build state from an optional pool (wraps [`DbAuthStore`]).
-    pub fn with_db(pool: Option<router_db::DbPool>) -> Self {
-        Self {
-            auth: pool.map(|p| Arc::new(DbAuthStore::new(p))),
+    /// Build state from an optional pool (wraps [`router_db::DbAuthStore`]).
+    pub fn with_db(pool: Option<DbPool>) -> Self {
+        match pool {
+            Some(pool) => Self {
+                auth: Some(Arc::new(router_db::DbAuthStore::new(pool.clone()))),
+                db: Some(pool),
+                routing: RouteServices::default(),
+            },
+            None => Self::default(),
         }
     }
 
     /// Borrow the underlying pool when configured.
-    pub fn db(&self) -> Option<&router_db::DbPool> {
-        self.auth.as_ref().map(|store| store.pool())
+    pub fn db(&self) -> Option<&DbPool> {
+        self.db.as_ref()
     }
 }
 
 impl HasAuthStore for AppState {
-    type Store = DbAuthStore;
-
-    fn auth_store(&self) -> Option<&Self::Store> {
+    fn auth_store(&self) -> Option<&dyn AuthStore> {
         self.auth.as_deref()
     }
 }

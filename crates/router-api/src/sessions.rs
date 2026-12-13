@@ -155,36 +155,28 @@ pub async fn get_session_cost_app(
 
 /// Test / compose helper: auth store + telemetry sink without Postgres.
 #[derive(Clone)]
-pub struct SessionCostState<A> {
-    pub auth: Option<Arc<A>>,
+pub struct SessionCostState {
+    pub auth: Option<Arc<dyn AuthStore>>,
     pub telemetry: Option<Arc<dyn TelemetrySink>>,
 }
 
-impl<A> SessionCostState<A> {
+impl SessionCostState {
     #[must_use]
-    pub fn new(auth: A, telemetry: Arc<dyn TelemetrySink>) -> Self {
+    pub fn new(auth: Arc<dyn AuthStore>, telemetry: Arc<dyn TelemetrySink>) -> Self {
         Self {
-            auth: Some(Arc::new(auth)),
+            auth: Some(auth),
             telemetry: Some(telemetry),
         }
     }
 }
 
-impl<A> HasAuthStore for SessionCostState<A>
-where
-    A: AuthStore + 'static,
-{
-    type Store = A;
-
-    fn auth_store(&self) -> Option<&Self::Store> {
+impl HasAuthStore for SessionCostState {
+    fn auth_store(&self) -> Option<&dyn AuthStore> {
         self.auth.as_deref()
     }
 }
 
-impl<A> HasTelemetrySink for SessionCostState<A>
-where
-    A: Send + Sync,
-{
+impl HasTelemetrySink for SessionCostState {
     fn telemetry_sink(&self) -> Option<&dyn TelemetrySink> {
         self.telemetry.as_deref()
     }
@@ -193,49 +185,32 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use router_auth::key::{api_token_fingerprint, generate_routing_key};
-    use router_auth::{AuthError, ResolvedApiKey};
+    use router_auth::{MemoryAuthStore, ResolvedApiKey};
     use router_telemetry::{InMemoryTelemetrySink, TelemetryRecord};
     use tower::ServiceExt;
     use uuid::Uuid;
 
-    #[derive(Clone)]
-    struct MapStore {
-        rows: Vec<(String, ResolvedApiKey)>,
-    }
-
-    #[async_trait]
-    impl AuthStore for MapStore {
-        async fn lookup_active_routing_key_by_hash(
-            &self,
-            key_hash: &str,
-        ) -> Result<Option<ResolvedApiKey>, AuthError> {
-            Ok(self
-                .rows
-                .iter()
-                .find(|(h, _)| h == key_hash)
-                .map(|(_, row)| row.clone()))
-        }
-    }
-
-    fn seed_key(installation_id: Uuid, api_key_id: Uuid, name: &str) -> (String, ResolvedApiKey) {
+    fn seed_key(
+        store: &MemoryAuthStore,
+        installation_id: Uuid,
+        api_key_id: Uuid,
+        name: &str,
+    ) -> String {
         let raw = generate_routing_key();
         let (hash, _, _) = api_token_fingerprint(&raw);
-        (
-            raw,
-            ResolvedApiKey {
-                installation_id,
-                installation_external_id: name.into(),
-                installation_name: name.into(),
-                api_key_id,
-                api_key_scope: "routing".into(),
-                key_hash: hash,
-            },
-        )
+        store.insert(ResolvedApiKey {
+            installation_id,
+            installation_external_id: name.into(),
+            installation_name: name.into(),
+            api_key_id,
+            api_key_scope: "routing".into(),
+            key_hash: hash,
+        });
+        raw
     }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -252,7 +227,7 @@ mod tests {
     async fn session_cost_without_key_is_unauthorized() {
         let sink: Arc<dyn TelemetrySink> = Arc::new(InMemoryTelemetrySink::new());
         // Auth store present so a missing bearer maps to 401 (not store-unavailable).
-        let state = SessionCostState::new(MapStore { rows: vec![] }, sink);
+        let state = SessionCostState::new(Arc::new(MemoryAuthStore::new()), sink);
 
         let response = sessions_router()
             .with_state(state)
@@ -290,8 +265,9 @@ mod tests {
         let key_a_id = Uuid::from_u128(101);
         let key_b_id = Uuid::from_u128(201);
 
-        let (raw_a, resolved_a) = seed_key(inst_a, key_a_id, "alpha");
-        let (raw_b, resolved_b) = seed_key(inst_b, key_b_id, "beta");
+        let auth = Arc::new(MemoryAuthStore::new());
+        let raw_a = seed_key(&auth, inst_a, key_a_id, "alpha");
+        let raw_b = seed_key(&auth, inst_b, key_b_id, "beta");
 
         let sink = Arc::new(InMemoryTelemetrySink::new());
         let mut row_a = TelemetryRecord::request(
@@ -320,16 +296,7 @@ mod tests {
         row_b.cost_micros = 9_000_000;
         sink.record(row_b).await.unwrap();
 
-        let state = SessionCostState::new(
-            MapStore {
-                rows: vec![
-                    (resolved_a.key_hash.clone(), resolved_a),
-                    (resolved_b.key_hash.clone(), resolved_b),
-                ],
-            },
-            sink,
-        );
-
+        let state = SessionCostState::new(auth, sink);
         let app = sessions_router().with_state(state);
 
         let response_a = app
