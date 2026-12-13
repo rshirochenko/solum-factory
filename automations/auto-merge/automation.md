@@ -1,0 +1,23 @@
+---
+displayName: Auto-merge labeled PR
+enabled: true
+stage: merge
+triggers:
+  - provider: origin
+    event: pull_request_labeled
+    filter:
+      repos: [roman-mkbxt/solum-factory]
+      labels: ["factory:automerge"]
+  - provider: origin
+    event: check_suite_completed
+    filter:
+      repos: [roman-mkbxt/solum-factory]
+      labels: ["factory:automerge"]
+---
+A pull request is labeled `factory:automerge` (or its checks completed while that
+label is present).
+
+Enter the blueprint at `merge`. Squash-merge only when review + verify evidence
+for the current head, required scorers, and clean checks all pass per
+`x-pstack.mergePolicy`. Do not wait for a human in chat when green. Escalate via
+`merge-blocked` only if a precondition fails or the forge rejects the merge.

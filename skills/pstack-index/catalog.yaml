@@ -14,6 +14,7 @@ blueprintFlow:
 - review
 - verify
 - learn
+- merge
 - handoff
 implementPaths:
 - implement
@@ -86,6 +87,9 @@ stageSkills:
   - principle-encode-lessons-in-structure
   - no-prose
   - automate-me
+  merge:
+  - principle-prove-it-works
+  - principle-never-block-on-the-human
   handoff:
   - unslop
   - technical-writing

@@ -1,6 +1,6 @@
 # Learn
 
-Capture durable learnings before handoff. Compose `skills/pstack/reflect` and
+Capture durable learnings before auto-merge. Compose `skills/pstack/reflect` and
 `skills/pstack/correct`, grounded in `principle-encode-lessons-in-structure`.
 
 ## Procedure

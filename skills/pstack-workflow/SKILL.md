@@ -21,7 +21,8 @@ Use with `skills/pstack-index` when factory stages and Cursor pstack skills must
 | review | `/interrogate` + `/blast-radius` + `/no-comments` |
 | verify | `.cursor/skills/verify-solum/` + prove-it-works |
 | learn | `/reflect` + `/correct` |
-| handoff | opening-a-pr playbook summary style |
+| merge | `skills/auto-merge` + `x-pstack.mergePolicy` (squash; no chat wait when green) |
+| handoff | opening-a-pr playbook summary style + merge SHA |
 
 ## Rules
 
@@ -29,3 +30,4 @@ Use with `skills/pstack-index` when factory stages and Cursor pstack skills must
 2. Read `.cursor/rules/pstack-models.mdc` or `factory.yaml` `x-pstack.roleModels` for role model choices.
 3. Do not skip verify for behavior-changing ping-pong work.
 4. Do not skip learn when the same class of mistake appeared twice in the run.
+5. Do not ask a human to merge a green PR; `merge` squash-merges when policy passes and escalates only when blocked.

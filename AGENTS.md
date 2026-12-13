@@ -18,17 +18,19 @@
 
 Blueprint stages encode poteto-mode end-to-end:
 
-`frame → recall → how → architect → implement|implement-swarm|implement-arena|implement-tdd → review → verify → learn → handoff`
+`frame → recall → how → architect → implement|implement-swarm|implement-arena|implement-tdd → review → verify → learn → merge → handoff`
+
+**Auto-merge:** after review + verify + required scorers + clean checks, the `merger` worker squash-merges per `factory.yaml` → `x-pstack.mergePolicy`. Do not wait for chat approval on a green PR. Escalate only via the `merge-blocked` gate when merge is blocked.
 
 | Layer | Location |
 |---|---|
-| Flow + model routing | `factory.yaml` (`blueprint`, `x-pstack`) |
+| Flow + model routing + merge policy | `factory.yaml` (`blueprint`, `x-pstack`) |
 | Stage prompts | `stages/*.md` |
-| Workers + roles | `workers/*/worker.md` |
+| Workers + roles | `workers/*/worker.md` (includes `merger`) |
 | Embedded pstack skills | `skills/pstack/**` |
 | Skill catalog | `skills/pstack-index/catalog.yaml` |
-| Quality gates | `scorers/*` |
-| Intake | `automations/*` |
+| Quality gates | `scorers/*` (incl. `merge-readiness`) |
+| Intake / auto-merge | `automations/*` |
 
 ## Verification
 

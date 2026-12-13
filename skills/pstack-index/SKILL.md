@@ -25,6 +25,7 @@ in `factory.yaml` encodes poteto-mode flow; workers declare `x-pstack.skills` an
 | review | interrogate, blast-radius, no-comments |
 | verify | principle-prove-it-works (+ verify-solum) |
 | learn | reflect, correct, encode-lessons-in-structure |
+| merge | auto-merge + mergePolicy (squash; escalate only if blocked) |
 | handoff | unslop, technical-writing |
 
 ## Model routing
