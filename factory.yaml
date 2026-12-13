@@ -1,0 +1,88 @@
+schemaVersion: "0.1"
+name: solum-factory
+description: >
+  Software factory for the Solum ping-pong starter. Combines Open Factory Spec
+  orchestration with pstack rigor (poteto-mode playbooks, verification skills,
+  and evidence-first review).
+
+codeForges:
+  - origin
+
+repositories:
+  - owner: roman-mkbxt
+    name: solum-factory
+    codeForge: origin
+
+workerDefaults:
+  model: claude-opus-5-5-xhigh-fast
+  runner: linux-rust-node
+
+scorerDefaults:
+  model: claude-opus-5-5-high-fast
+  runner: linux-rust-node
+
+blueprint:
+  worker: foreman
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: foreman
+      displayName: Triage
+      description: Scope the ask and decide whether a focused implementation path is enough.
+      outputs: Scope summary, affected surfaces (backend/frontend/factory), and verification plan.
+      prompt:
+        file: stages/triage.md
+      to:
+        - stage: implement
+          when: The ask is a well-scoped code change in this repository with a clear verification path.
+        - stage: handoff
+          when: The ask is a question, clarification, or out-of-scope request that needs a direct response.
+
+    implement:
+      worker: implementer
+      displayName: Implement
+      description: Apply a minimal, tested change using pstack feature/bug-fix discipline.
+      inputs: Triage scope summary and verification plan.
+      outputs: Branch/PR reference plus local build and test evidence.
+      prompt:
+        file: stages/implement.md
+      to: review
+
+    review:
+      worker: reviewer
+      displayName: Review
+      description: Adversarial review of the diff with pstack interrogate-style checks.
+      inputs: Implementation diff, tests, and claimed verification.
+      outputs: Accepted findings with proof, or an approve-to-verify decision.
+      prompt:
+        file: stages/review.md
+      to:
+        - stage: implement
+          when: Review found blocking defects that must be fixed before verification.
+        - stage: verify
+          when: No blocking defects remain and the change is ready for end-to-end proof.
+
+    verify:
+      worker: verifier
+      displayName: Verify
+      description: Drive the real app paths and collect evidence that the change works.
+      inputs: Approved implementation and the verification plan from triage.
+      outputs: Verification transcript, command results, and pass/fail summary.
+      prompt:
+        file: stages/verify.md
+      to:
+        - stage: implement
+          when: Verification failed and a code fix is required.
+        - stage: handoff
+          when: Verification passed with retained evidence.
+
+    handoff:
+      worker: foreman
+      displayName: Handoff
+      description: Summarize outcomes for the requester with links and evidence.
+      inputs: Stage outputs from triage through verify (when those stages ran).
+      outputs: Final response with PR/links and verification summary.
+      prompt:
+        file: stages/handoff.md
+      to: end
