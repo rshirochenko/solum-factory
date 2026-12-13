@@ -1,0 +1,99 @@
+Solum Factory — Weave Router (Rust)
+Copyright 2026 Roman Shirochenko and contributors
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file distributed with this work for the full license text.
+
+================================================================================
+Upstream attribution — weave-os/router
+================================================================================
+
+This repository contains a pure-Rust port / rewrite of substantial portions of
+Weave Router:
+
+  https://github.com/weave-os/router
+
+Upstream project notices (carried forward under Apache-2.0 §4(d)):
+
+  Weave Router
+  Copyright 2025-2026 Workweave, Inc.
+
+  This product includes software developed at Workweave, Inc.
+  (https://workweave.ai/).
+
+  The router server includes software from Switchyard:
+  Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+  prompt.md and schema.json are unmodified from NVIDIA-NeMo/Switchyard revision
+  9c774d2ee6fcac818410419dab3578c3e7abee57. transcript.go adapts its Unicode-aware
+  transcript condenser to Weave's normalized conversation representation.
+
+  Switchyard is licensed under the Apache License, Version 2.0.
+  Its original notices are retained under internal/router/llmescalation/ in
+  the upstream source distribution. Switchyard is not bundled in the npm installer.
+
+Upstream Weave Router is licensed under the Apache License, Version 2.0.
+Solum does not claim Weave / Workweave trademarks as product identity.
+
+================================================================================
+What Solum ported or rewrote in Rust
+================================================================================
+
+Solum Factory replaces the Go serving + router core (and related operator
+surfaces) with a Cargo workspace. The following were ported or rewritten in
+Rust for self-hosted MVP use (P0–P3). Unused upstream trees — notably the
+Next.js admin UI, Python HMM / task-domain sidecars, managed cloud admission,
+subscription/credit billing, and the 178-file golang-migrate chain — are not
+vendored.
+
+  Architecture & domain
+  - Two-layer Serving vs Router split (candidates → strategy → decision)
+  - Domain types: Request, Decision, Candidates, SessionPin, RoutingMetadata
+  - Strategy trait + stub / HMM selection strategies
+  - Catalog, candidate filtering, session pin eligibility helpers
+  - Continuity / cost-gate / force-model turn-loop subset
+
+  HTTP / product surface (Axum)
+  - Health: /healthz, /livez, /startupz, /validate
+  - Decision: POST /v1/route, GET /v1/route/strategies
+  - Inference proxy: POST /v1/chat/completions, POST /v1/messages
+  - SSE parse/relay helpers (router-sse)
+  - Format translation Anthropic ↔ OpenAI (router-translate)
+  - Self-hosted admin API: /admin/v1/auth/*, /admin/v1/keys, /admin/v1/byok
+  - Pure-Rust embedded /ui (HTML/CSS; zero Node.js / npm / Next.js / Vite)
+
+  Auth & credentials
+  - rk_ / ra_ API key issue, fingerprint, verify
+  - Admin password + signed session cookies (HMAC)
+  - AES-256-GCM BYOK encryptor for provider keys at rest
+
+  Providers & serving
+  - OpenAI + Anthropic HTTP clients and provider registry
+  - Non-streaming (and streaming) proxy turn orchestration ports
+
+  Classifier / HMM (in-process; no Python sidecars)
+  - router-classifier: ClassifierClient trait, stub + heuristic classifier
+  - router-hmm: roster validation + within-cluster arm selection scoring
+    (alpha·WII − (1−alpha)·WPI lineage from upstream Go selection)
+
+  Storage
+  - Squashed Postgres baseline db/migrations/0001_solum_init.{up,down}.sql
+    (self-hosted P0–P3 tables only; managed via sqlx migrate)
+  - Installations, API keys, BYOK rows, session pins / preferences, telemetry
+
+  Ops / config / telemetry
+  - router-config env → typed Config
+  - router-bin: Axum serve, sqlx migrate on boot, --seed for rk_ key
+  - docker-compose: Postgres 16 + single Rust router binary only
+  - tracing init (optional OTLP via OTEL_EXPORTER_OTLP_ENDPOINT as it lands)
+
+  Factory (not part of the router runtime)
+  - scripts/validate_factory.py retained as the Open Factory Spec YAML check
+    (Python allowed for this CI/schema validator only)
+
+================================================================================
+Third-party dependencies
+================================================================================
+
+Rust crate dependencies are declared in Cargo.toml / Cargo.lock and carry their
+own licenses. This NOTICE does not modify those licenses.
