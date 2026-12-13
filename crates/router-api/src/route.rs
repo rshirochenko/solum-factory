@@ -174,7 +174,11 @@ pub async fn route(
     Ok((StatusCode::OK, header_map, Json(response)))
 }
 
-fn resolve_strategy_name(body: &RouteHttpRequest, headers: &HeaderMap, default: &str) -> String {
+pub(crate) fn resolve_strategy_name(
+    body: &RouteHttpRequest,
+    headers: &HeaderMap,
+    default: &str,
+) -> String {
     if let Some(name) = body
         .strategy
         .as_deref()
@@ -194,7 +198,7 @@ fn resolve_strategy_name(body: &RouteHttpRequest, headers: &HeaderMap, default: 
     default.to_ascii_lowercase()
 }
 
-fn select_strategy<'a>(
+pub(crate) fn select_strategy<'a>(
     routing: &'a RouteServices,
     name: &str,
 ) -> Result<&'a dyn Strategy, RouteApiError> {
@@ -208,7 +212,7 @@ fn select_strategy<'a>(
     }
 }
 
-fn build_domain_request(
+pub(crate) fn build_domain_request(
     body: &RouteHttpRequest,
     catalog: &dyn router_core::Catalog,
 ) -> RouteRequest {
@@ -346,6 +350,7 @@ mod tests {
             auth: Some(store),
             db: None,
             routing: RouteServices::default(),
+            providers: std::sync::Arc::new(router_providers::ProviderRegistry::empty()),
         };
         (state, raw)
     }
