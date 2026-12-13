@@ -1625,6 +1625,7 @@ dependencies = [
  "router-db",
  "router-hmm",
  "router-providers",
+ "router-serving",
  "router-telemetry",
  "router-translate",
  "serde",
