@@ -13,7 +13,7 @@
 
 ## 0. Executive verdict (for Gate)
 
-Port the **Go serving + router core** of Weave Router into a **Rust Cargo workspace** inside `solum-factory`, replacing the ping-pong starter as the product surface. **Reuse** the upstream Next.js `frontend/` and Python `sidecars/` (HMM + task-domain) over HTTP rather than rewriting them in Rust. Keep Postgres schema/migrations from upstream (sqlc → sqlx). Ship in **dependency-ordered GitHub issues** that the factory can pick up after Gate.
+Port the **Go serving + router core** of Weave Router into a **Rust Cargo workspace** inside `solum-factory`, replacing the ping-pong starter as the product surface. **Reuse** the upstream Next.js `frontend/` and Python `sidecars/` (HMM + task-domain) over HTTP rather than rewriting them in Rust. **Do not vendor** the 178 upstream golang-migrate files; instead **squash** the upstream head schema into a clean Solum baseline (`db/migrations/0001_solum_init.up.sql` [+ `.down.sql`]) scoped to self-hosted P0–P3 tables, applied with **sqlx migrate**. Ship in **dependency-ordered GitHub issues** that the factory can pick up after Gate.
 
 **Recommended default strategy for Solum MVP:** self-hosted `hmm_embedding` (or stub classifier) + OpenAI/Anthropic-compatible proxy + session pins + admin basics. Defer managed Weave cloud admission, subscription pools, credit billing, and GCP pubsub/GCS until after MVP smoke is green.
 
@@ -28,8 +28,9 @@ Port the **Go serving + router core** of Weave Router into a **Rust Cargo worksp
 | Non-test Go files | ~1,317 |
 | Test Go files | ~1,494 |
 | Largest packages (non-test `.go`) | `internal/proxy` (~186), `internal/translate` (~147), `internal/credentials` / `internal/auth` (~49 each), `internal/postgres` (~48), `internal/dispatch` (~38), `internal/api/admin` (~41) |
-| DB migrations | **178** `.up.sql` files (numeric prefixes **0001–0180**, gaps at 0085 and 0146); ~4.3k lines of SQL in ups |
-| sqlc | `db/sqlc.yml` → **45** query files → `internal/sqlc/` (pgx/v5, sqlc v1.30) |
+| DB migrations (upstream) | **178** `.up.sql` files (prefixes **0001–0180**, gaps at 0085 and 0146); ~4.3k lines of SQL in ups — **inventory only; Solum does not vendor this chain** |
+| DB migrations (Solum target) | **Squashed** baseline `db/migrations/0001_solum_init.{up,down}.sql` via **sqlx migrate** (Gate decision) |
+| sqlc (upstream) | `db/sqlc.yml` → **45** query files → `internal/sqlc/` (pgx/v5, sqlc v1.30); Solum regenerates queries against the squashed schema |
 | Docs | 29+ operator/contributor docs under `docs/` (33 `.md` files total) |
 | License | Apache-2.0 (`LICENSE`) |
 
@@ -173,14 +174,16 @@ Primary docs: `docs/PROXY_TURN_LOOP.md`, `docs/FAILOVER.md`, `docs/INFERENCE_BOU
 
 ### 1.7 Storage / DB
 
+**Upstream inventory** (reference only — Solum does not replay this chain):
+
 | Piece | Path |
 |---|---|
-| Migrations | `db/migrations/0001_init.up.sql` … `0180_*.up.sql` (178 ups; golang-migrate; `0001` is a squashed baseline of former 0001–0011) |
+| Migrations | `db/migrations/0001_init.up.sql` … `0180_*.up.sql` (178 ups; golang-migrate; `0001` is itself a squashed baseline of former 0001–0011) |
 | sqlc config | `db/sqlc.yml` → generated `internal/sqlc` (47 Go files) |
 | Query sources | `db/queries/*.sql` (45 domains: session pins, telemetry, keys, task-domain, serving, billing, …) |
 | Runtime | `internal/postgres` adapters (+ `postgres/serving`, `dbbudget`); thin row→domain ports only |
 
-**Core tables from `0001_init` (schema `router`)** — non-exhaustive:
+**Core tables from upstream `0001_init` (schema `router`)** — seed the Solum squash:
 
 - `model_router_installations` — tenants
 - API keys (`rk_` / analytics keys) — installation-scoped
@@ -189,9 +192,9 @@ Primary docs: `docs/PROXY_TURN_LOOP.md`, `docs/FAILOVER.md`, `docs/INFERENCE_BOU
 - `model_router_request_telemetry` — spans with `route_latency_ms`, `upstream_latency_ms`, `ttft_ms`, costs
 - `model_router_users` — end-user identities
 
-Later migrations add billing/credits, agreement-shadow, serving admission, task-domain profiles, route-response sessions, preferred providers, etc.
+Later upstream migrations add billing/credits, agreement-shadow, serving admission, task-domain profiles, route-response sessions, preferred providers, etc. **Solum squash includes only columns/tables required for self-hosted P0–P3** (see §2.2 / Issue 03); managed-only objects stay out until a Gate-approved P4 expansion adds a new numbered sqlx migration.
 
-**Local compose DB**: `docker-compose.yml` services `postgres`, `migrate`, `server`, `hmm-stub` (default), optional `hmm-sidecar`, `pubsub-emulator`, `seed`.
+**Local compose DB (upstream):** `docker-compose.yml` services `postgres`, `migrate`, `server`, `hmm-stub` (default), optional `hmm-sidecar`, `pubsub-emulator`, `seed`.
 
 ### 1.8 Sidecars
 
@@ -293,7 +296,7 @@ Replace / grow `solum-factory/backend/` into a Rust implementation of:
 | `sidecars/hmm/` | **Run as-is** via Docker Compose; Rust `policyclient` HTTP client |
 | `sidecars/task-domain/` | Optional later; feature-flag off for MVP |
 | `smoke/hmmstub/` | Port stub to Rust **or** keep Go stub container for compose — prefer small Rust stub for one-language CI |
-| `db/migrations` | **Reuse SQL** under `db/migrations/` with sqlx migrate; keep `router` schema |
+| `db/migrations` (upstream chain) | **Do not vendor** the 178-file golang-migrate history. **Gate (approved):** dump/derive the upstream **head** schema, then emit a single squashed Solum baseline `db/migrations/0001_solum_init.up.sql` (+ matching `0001_solum_init.down.sql`) managed by **sqlx migrate**, keeping schema name `router` and only tables/columns needed for self-hosted P0–P3 (installations, keys, BYOK, session pins, telemetry, users, routing prefs / excluded models, and other admin/UI surfaces in P2–P3). Exclude managed-only tables (serving admission, subscription pools, credit ledgers, agreement-shadow, Weave-internal experiments, etc.) until a later Gate expands scope. |
 | `install/` (npx harness wiring) | Out of MVP; document as follow-up |
 | Managed Weave serving / GCS registry | **Out of MVP** — trait stubs returning “unavailable” |
 | GCP PubSub installation invalidation | Upstream **requires** PubSub (or emulator) at boot; Solum MVP should **stub a no-op invalidation bus** so self-hosted boots without GCP |
@@ -351,7 +354,7 @@ solum-factory/
 │   ├── router-api/            # axum route modules (messages, chat, admin, health)
 │   ├── router-config/         # env → typed Config
 │   └── router-telemetry/      # tracing + optional OTLP
-├── db/migrations/             # reused SQL
+├── db/migrations/             # sqlx: 0001_solum_init.{up,down}.sql (squashed; not upstream 178)
 ├── sidecars/hmm/              # vendored Python sidecar (optional submodule/copy)
 ├── frontend/                  # Next.js UI (replaces Vite ping-pong)
 ├── smoke/                     # Rust or Go smoke harness + cassettes
@@ -602,12 +605,12 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 - **AC:** `cargo test --workspace` green; `/healthz` or `/livez` responds; old ping routes removed or redirected with note.
 - **Verify:** `cargo test --workspace`
 
-### Issue 03 — Config + Docker Compose + Postgres migrations
+### Issue 03 — Config + Docker Compose + squashed Postgres baseline
 
-- **Scope:** `router-config`; vendor `db/migrations` (178 ups); sqlx migrate; compose Postgres + migrate + router (+ optional hmm-stub); **no-op installation invalidation bus** (replace GCP PubSub for MVP); Solum `.env.example`.
+- **Scope:** `router-config`; generate **squashed** `db/migrations/0001_solum_init.up.sql` and `0001_solum_init.down.sql` from the upstream head schema, **scoped to self-hosted P0–P3 tables/columns only** (omit managed-only objects); wire **sqlx migrate**; compose Postgres + migrate + router (+ optional hmm-stub); **no-op installation invalidation bus** (replace GCP PubSub for MVP); Solum `.env.example`. Document how the squash was produced (e.g. apply upstream chain once in a throwaway DB → `pg_dump --schema-only` → edit down → sqlx versioning) and keep a short allowlist of included tables in the issue/PR.
 - **Deps:** 02.
-- **AC:** `docker compose up` migrates to head without PubSub emulator; `/startupz` pings DB.
-- **Verify:** `sqlx migrate run` / compose healthchecks.
+- **AC:** Fresh `docker compose up` applies **exactly one** sqlx migration version; schema has installations/keys/pins/telemetry (and other P0–P3 tables) and **no** managed-only tables; boot works without PubSub emulator; `/startupz` pings DB; `down` migration drops the Solum schema cleanly in a throwaway volume.
+- **Verify:** `sqlx migrate run` / `sqlx migrate revert` / compose healthchecks; assert table allowlist via `\dt router.*` or equivalent.
 
 ### Issue 04 — Auth: installations, `rk_` keys, admin password
 
@@ -730,7 +733,7 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 |---|---|---|
 | **Streaming semantics** | Post-commit failover impossible; prelude buffering bugs break clients | Port SSE invariants early (Issue 08); smoke before admin UI |
 | **Provider / translation parity** | Tool schema edge cases only show vs live APIs | Golden fixtures from upstream; optional cassette replay |
-| **DB migration volume** | 178 ups (0001–0180 with gaps), managed-only tables | Run full chain; feature-gate unused tables; don’t rewrite SQL |
+| **DB schema drift vs upstream** | Squash can omit a column a later port needs, or accidentally include managed-only tables | Gate-approved squash: generate from upstream **head**, keep an explicit P0–P3 table allowlist in Issue 03, add forward-only sqlx migrations (`0002_…`) when parity needs grow; never re-import the 178-file chain |
 | **PubSub boot coupling** | Upstream compose always runs emulator | Provide in-process no-op `InvalidationBus` for Solum MVP (Issue 03) |
 | **`routingpolicy` vs `policy` confusion** | Easy to merge crates wrongly | Keep separate crates: harness client vs turn orchestration |
 | **Latency budget vs classifier** | Sidecar RTT dominates | Separate budgets; local stub in CI; cache embeddings if applicable |
@@ -742,7 +745,13 @@ File **after Gate approve**, in order. Label each `factory:router` (+ `factory:s
 
 ### 6.3 Open Gate decisions (Roman)
 
-Please confirm or amend:
+**Resolved at Gate:**
+
+| Decision | Outcome |
+|---|---|
+| **DB migrations** | **Squash** upstream head into `db/migrations/0001_solum_init.{up,down}.sql` for self-hosted P0–P3; manage with sqlx migrate; do **not** vendor the 178-file upstream chain |
+
+Please confirm or amend the remainder:
 
 1. **MVP tier:** Approve P0+P1+P2 as first release bar? Defer P3/P4 as specified?
 2. **Ping-pong:** Approve **Option A — replace** with router as product surface?
