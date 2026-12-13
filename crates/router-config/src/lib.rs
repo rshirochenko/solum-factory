@@ -29,9 +29,7 @@ impl Config {
         let mut config = Self::default();
 
         if let Ok(port) = std::env::var("PORT") {
-            config.port = port
-                .parse()
-                .map_err(|_| ConfigError::InvalidPort(port))?;
+            config.port = port.parse().map_err(|_| ConfigError::InvalidPort(port))?;
         }
 
         if let Ok(name) = std::env::var("ROUTER_SERVICE_NAME") {

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Domain types: Request, Decision, Candidates, Strategy trait"
+description = "Domain types: Request, Decision, Candidates (Strategy trait lands later)"
 
 [dependencies]
 serde.workspace = true
