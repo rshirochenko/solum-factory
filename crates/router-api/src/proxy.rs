@@ -93,8 +93,7 @@ pub async fn chat_completions(
                 .map_err(|err| ProxyError::BadGateway(err.to_string()))?;
             let openai = anthropic_to_openai_response(&anthropic, client_model.as_deref())
                 .map_err(ProxyError::from)?;
-            serde_json::to_value(openai)
-                .map_err(|err| ProxyError::BadGateway(err.to_string()))?
+            serde_json::to_value(openai).map_err(|err| ProxyError::BadGateway(err.to_string()))?
         }
         other => {
             return Err(ProxyError::BadGateway(format!(

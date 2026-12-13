@@ -6,6 +6,7 @@ use axum::{
 use crate::health::{healthz, livez, startupz, AppState};
 use crate::proxy::{chat_completions, messages};
 use crate::route::{list_strategies, route};
+use crate::sessions::sessions_router_for_app;
 use crate::validate::validate;
 
 /// Build the top-level Axum router with shared [`AppState`].
@@ -19,6 +20,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/route", post(route))
         .route("/v1/route/strategies", get(list_strategies))
+        .merge(sessions_router_for_app())
         .with_state(state)
 }
 
