@@ -1,26 +1,24 @@
-//! Weave Router binary — Axum serve + config / DB wiring.
+//! Weave Router binary — Axum serve + config / DB / admin UI wiring.
 
 use std::env;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
-use router_api::{app_router, AppState, RouteServices};
+use router_api::{build_app, AppState, RouteServices};
 use router_auth::{
     api_token_fingerprint, generate_routing_key, hash_api_key_sha256, AdminAuth,
     Aes256GcmEncryptor, Encryptor, MemoryAuthStore, NoOpEncryptor, ResolvedApiKey,
     ADMIN_INSTALLATION_EXTERNAL_ID, ADMIN_INSTALLATION_NAME,
 };
-use router_config::Config;
-use router_config::DeploymentMode;
-use router_core::NoopInvalidationBus;
-use router_core::StaticCatalog;
+use router_config::{Config, DeploymentMode};
+use router_core::{NoopInvalidationBus, StaticCatalog};
 use router_db::{
     create_api_key_tx, ensure_installation, soft_delete_api_keys_for_installation_tx, CreateApiKey,
     CreateInstallation, DbAuthStore,
 };
 use router_providers::ProviderRegistry;
-use router_ui::{admin_ui_router, AdminUiState, CatalogSummary, MemoryAdminStore};
+use router_ui::{AdminUiState, CatalogSummary, MemoryAdminStore};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -64,7 +62,8 @@ async fn run(config: Config) -> Result<()> {
             auth: Some(Arc::new(DbAuthStore::new(pool.clone()))),
             db: Some(pool),
             routing,
-            providers,
+            providers: providers.clone(),
+            telemetry: None,
         }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
@@ -108,9 +107,17 @@ async fn run(config: Config) -> Result<()> {
             auth,
             db: None,
             routing,
-            providers,
+            providers: providers.clone(),
+            telemetry: None,
         }
     };
+
+    let admin = build_admin_ui_state(&config, providers.as_ref())?;
+    if admin.is_some() {
+        info!("admin UI mounted at /ui (self-hosted)");
+    } else if config.deployment_mode == DeploymentMode::SelfHosted {
+        info!("admin UI skipped — set ROUTER_ADMIN_PASSWORD to enable /ui");
+    }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = TcpListener::bind(addr)
@@ -126,15 +133,7 @@ async fn run(config: Config) -> Result<()> {
         "router listening"
     );
 
-    let app = match build_admin_ui_state(&config) {
-        Some(ui_state) => {
-            info!("mounting self-hosted /ui + /admin/v1");
-            app_router(state)
-                .merge(admin_ui_router(ui_state))
-                .layer(TraceLayer::new_for_http())
-        }
-        None => app_router(state).layer(TraceLayer::new_for_http()),
-    };
+    let app = build_app(state, admin).layer(TraceLayer::new_for_http());
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -145,59 +144,40 @@ async fn run(config: Config) -> Result<()> {
     Ok(())
 }
 
-/// Build admin UI state for self-hosted deployments when a password is set.
-fn build_admin_ui_state(config: &Config) -> Option<AdminUiState> {
+fn build_admin_ui_state(
+    config: &Config,
+    providers: &ProviderRegistry,
+) -> Result<Option<AdminUiState>> {
     if config.deployment_mode != DeploymentMode::SelfHosted {
-        return None;
+        return Ok(None);
     }
-    let password = config.admin_password.as_deref()?;
-    let admin_auth = match AdminAuth::new(password) {
-        Ok(auth) => auth,
-        Err(err) => {
-            tracing::warn!(error = %err, "admin UI disabled (bad ROUTER_ADMIN_PASSWORD)");
-            return None;
+    let Some(password) = config.admin_password.as_deref() else {
+        return Ok(None);
+    };
+
+    let admin_auth = AdminAuth::new(password).context("ROUTER_ADMIN_PASSWORD for admin session")?;
+
+    let encryptor: Arc<dyn Encryptor> = match config.encryption_key.as_deref() {
+        Some(raw) => {
+            Arc::new(Aes256GcmEncryptor::from_key_material(raw).context("ROUTER_ENCRYPTION_KEY")?)
+        }
+        None => {
+            info!("ROUTER_ENCRYPTION_KEY unset; admin BYOK uses no-op encryptor");
+            Arc::new(NoOpEncryptor)
         }
     };
-    let encryptor: Arc<dyn Encryptor> = match env::var("ROUTER_ENCRYPTION_KEY")
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        Some(raw) => match Aes256GcmEncryptor::from_key_material(&raw) {
-            Ok(enc) => Arc::new(enc),
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    "ROUTER_ENCRYPTION_KEY invalid; using no-op encryptor for staging"
-                );
-                Arc::new(NoOpEncryptor)
-            }
-        },
-        None => Arc::new(NoOpEncryptor),
-    };
+
     let catalog = StaticCatalog;
-    let configured_providers = {
-        let mut providers = Vec::new();
-        if config.provider_keys.openai_api_key.is_some() {
-            providers.push("openai".into());
-        }
-        if config.provider_keys.anthropic_api_key.is_some() {
-            providers.push("anthropic".into());
-        }
-        if providers.is_empty() {
-            providers.push("none".into());
-        }
-        providers
-    };
-    Some(AdminUiState {
+    Ok(Some(AdminUiState {
         admin_auth,
         encryptor,
         store: Arc::new(MemoryAdminStore::new()),
         cookie_secure: !config.cookie_insecure,
         active_strategy: config.default_strategy.clone(),
-        configured_providers,
+        configured_providers: providers.configured_provider_names(),
         catalog_summary: CatalogSummary::from_catalog(&catalog),
-        installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.into(),
-    })
+        installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.to_string(),
+    }))
 }
 
 /// Create (or reuse) the dashboard installation and print a fresh `rk_…` key.

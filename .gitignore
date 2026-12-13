@@ -6,6 +6,10 @@
 crates/router-worker/build/
 crates/router-worker/pkg/
 
+# Python (factory scripts)
+**/__pycache__/
+*.py[cod]
+
 # OS / editor
 .DS_Store
 *.swp

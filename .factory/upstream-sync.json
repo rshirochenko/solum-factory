@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "upstream_repo": "weave-os/router",
+  "default_branch": "main",
+  "last_synced_tag": "router-v0.2.44",
+  "last_synced_sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
+  "last_synced_date": "2026-12-13T02:54:04Z",
+  "notes": "Stage 1 inventory baseline from docs/specs/weave-router-rust-port.md (shallow clone of weave-os/router on Spec date). last_synced_tag is the nearest formal router-* tag at inspection; last_synced_sha is main tip inspected for that Spec. Advance both when a mirrored release closes.",
+  "mirror_rules": {
+    "include": [
+      "self-hosted router core (internal/router, strategies, candidates)",
+      "HTTP API / serving (internal/api, internal/server, internal/proxy)",
+      "providers + credentials dispatch",
+      "SSE / streaming commit rules",
+      "request translation (Anthropic ↔ OpenAI shapes)",
+      "in-process classifier / HMM (Rust ports of sidecar contracts — never Python)",
+      "continuity / session pins / planner helpers",
+      "telemetry + health endpoints",
+      "admin UI as Rust-served /ui + /admin/v1/*",
+      "failover / rescue pre-commit",
+      "Postgres schema deltas for self-hosted P0–P3 (forward sqlx migrations only)"
+    ],
+    "exclude": [
+      "Node.js / Next.js frontend (frontend/)",
+      "Python HMM / task-domain sidecars (sidecars/)",
+      "GCP / hosted-only SaaS (PubSub, GCS, managed billing, subscription pools, credit ledger)",
+      "Upstream 178-file golang-migrate chain (Solum keeps squashed sqlx baseline)",
+      "npm install / Node CI / pnpm tooling"
+    ],
+    "crate_map": {
+      "router-core": ["internal/router", "internal/router/candidates"],
+      "router-api": ["internal/api", "internal/server"],
+      "router-providers": ["internal/providers", "internal/credentials", "internal/dispatch"],
+      "router-sse": ["internal/proxy/sse", "streaming commit / prelude"],
+      "router-translate": ["internal/translate"],
+      "router-classifier": ["internal/policyclient contracts", "classifier traits"],
+      "router-hmm": ["sidecars/hmm contracts → in-process Rust only"],
+      "router-serving": ["internal/proxy", "internal/routingpolicy", "failover"],
+      "router-telemetry": ["internal/telemetry", "otel adapters"],
+      "router-ui": ["frontend → Askama/rust-embed /ui", "internal/api/admin"],
+      "router-db": ["db/migrations (squash + forward sqlx only)", "internal/postgres", "internal/sqlc"]
+    }
+  },
+  "labels": [
+    "factory:solum",
+    "factory:router",
+    "upstream-sync"
+  ],
+  "ticket_title_template": "[Upstream <version> NN] <short title>"
+}
