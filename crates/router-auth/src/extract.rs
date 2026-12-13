@@ -43,9 +43,7 @@ pub trait AuthStore: Send + Sync {
 
 /// State that can supply an [`AuthStore`] for bearer auth.
 pub trait HasAuthStore: Send + Sync {
-    type Store: AuthStore;
-
-    fn auth_store(&self) -> Option<&Self::Store>;
+    fn auth_store(&self) -> Option<&dyn AuthStore>;
 }
 
 /// Resolve a routing bearer token against an [`AuthStore`].

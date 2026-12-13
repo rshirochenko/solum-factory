@@ -9,7 +9,10 @@ description = "Axum route modules (health, messages, chat, admin)"
 [dependencies]
 axum.workspace = true
 router-auth = { path = "../router-auth" }
+router-classifier = { path = "../router-classifier" }
+router-core = { path = "../router-core" }
 router-db = { path = "../router-db" }
+router-hmm = { path = "../router-hmm" }
 router-telemetry = { path = "../router-telemetry" }
 serde.workspace = true
 serde_json.workspace = true

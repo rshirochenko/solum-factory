@@ -1312,7 +1312,10 @@ dependencies = [
  "axum",
  "http-body-util",
  "router-auth",
+ "router-classifier",
+ "router-core",
  "router-db",
+ "router-hmm",
  "router-telemetry",
  "serde",
  "serde_json",
@@ -1434,8 +1437,14 @@ dependencies = [
 name = "router-serving"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "chrono",
  "router-core",
+ "serde",
  "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
