@@ -60,6 +60,8 @@ pub struct Config {
     pub database_url: Option<String>,
     pub deployment_mode: DeploymentMode,
     pub default_strategy: String,
+    /// Catalog model id used by the in-process stub strategy.
+    pub baseline_model: String,
     pub session_pin_enabled: bool,
     pub admin_password: Option<String>,
     pub cookie_insecure: bool,
@@ -76,6 +78,7 @@ impl Default for Config {
             database_url: None,
             deployment_mode: DeploymentMode::SelfHosted,
             default_strategy: "stub".to_string(),
+            baseline_model: "claude-haiku-4-5".to_string(),
             session_pin_enabled: true,
             admin_password: None,
             cookie_insecure: false,
@@ -126,6 +129,12 @@ impl Config {
         if let Some(strategy) = lookup("ROUTER_DEFAULT_STRATEGY") {
             if !strategy.is_empty() {
                 config.default_strategy = strategy;
+            }
+        }
+
+        if let Some(baseline) = lookup("ROUTER_BASELINE_MODEL") {
+            if !baseline.is_empty() {
+                config.baseline_model = baseline;
             }
         }
 
@@ -269,6 +278,7 @@ mod tests {
             ("PORT", "9090"),
             ("ROUTER_DEPLOYMENT_MODE", "selfhosted"),
             ("ROUTER_DEFAULT_STRATEGY", "hmm"),
+            ("ROUTER_BASELINE_MODEL", "gpt-4.1-nano"),
             ("ROUTER_SESSION_PIN_ENABLED", "false"),
             ("ROUTER_ADMIN_PASSWORD", "secret"),
             ("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "60"),
@@ -282,6 +292,7 @@ mod tests {
         assert_eq!(cfg.port, 9090);
         assert_eq!(cfg.deployment_mode, DeploymentMode::SelfHosted);
         assert_eq!(cfg.default_strategy, "hmm");
+        assert_eq!(cfg.baseline_model, "gpt-4.1-nano");
         assert!(!cfg.session_pin_enabled);
         assert_eq!(cfg.admin_password.as_deref(), Some("secret"));
         assert_eq!(cfg.sse_idle_timeout_seconds, 60);
