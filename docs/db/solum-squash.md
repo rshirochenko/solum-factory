@@ -43,3 +43,7 @@ Managed-only **columns** on otherwise-allowlisted tables (e.g. `pool_subject_id`
 - `db/migrations/0001_solum_init.up.sql` — create schema + allowlisted tables
 - `db/migrations/0001_solum_init.down.sql` — drop those tables + schema
 - Runner: `router-db` via `sqlx::migrate!`
+
+## sqlx bookkeeping note
+
+`router-db` forces `search_path=public` on connect so `_sqlx_migrations` stays in `public` when the DB role is also named `router` (Postgres default `"$user", public` would otherwise shadow bookkeeping once schema `router` exists).
