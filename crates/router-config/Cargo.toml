@@ -1,0 +1,13 @@
+[package]
+name = "router-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Environment → typed Config"
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true
