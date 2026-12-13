@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Solum Router — Dashboard</title>
+  <link rel="stylesheet" href="/ui/assets/style.css" />
+</head>
+<body>
+  <main class="shell">
+    <div class="topbar">
+      <div>
+        <h1 class="brand">Solum Router</h1>
+        <p class="lede">Self-hosted admin dashboard — status, API keys, and BYOK provider keys.</p>
+      </div>
+      <button id="logout" class="secondary" type="button">Log out</button>
+    </div>
+
+    <section class="panel">
+      <h2>Router status</h2>
+      <div class="statgrid" id="status-grid">
+        <div class="stat"><span class="muted">Health</span><strong id="st-health">…</strong></div>
+        <div class="stat"><span class="muted">Strategy</span><strong id="st-strategy">…</strong></div>
+        <div class="stat"><span class="muted">Providers</span><strong id="st-providers">…</strong></div>
+        <div class="stat"><span class="muted">Catalog models</span><strong id="st-models">…</strong></div>
+      </div>
+      <p class="muted" id="st-catalog" style="margin:0.85rem 0 0;"></p>
+    </section>
+
+    <section class="panel">
+      <h2>API keys</h2>
+      <form id="create-key" class="row">
+        <label>Name
+          <input id="key-name" type="text" placeholder="optional" />
+        </label>
+        <button type="submit">Create rk_ key</button>
+      </form>
+      <p id="key-flash" class="flash" hidden></p>
+      <table>
+        <thead>
+          <tr><th>Name</th><th>Prefix</th><th>Suffix</th><th>Created</th><th></th></tr>
+        </thead>
+        <tbody id="keys-body"></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>BYOK provider keys</h2>
+      <form id="byok-form" class="row">
+        <label>Provider
+          <select id="byok-provider">
+            <option value="openai">openai</option>
+            <option value="anthropic">anthropic</option>
+            <option value="openrouter">openrouter</option>
+            <option value="google">google</option>
+            <option value="xai">xai</option>
+          </select>
+        </label>
+        <label style="flex:1 1 220px;">API key
+          <input id="byok-key" type="password" autocomplete="off" required />
+        </label>
+        <button type="submit">Save encrypted key</button>
+      </form>
+      <p id="byok-flash" class="flash" hidden></p>
+      <table>
+        <thead>
+          <tr><th>Provider</th><th>Prefix</th><th>Suffix</th><th>Fingerprint</th><th></th></tr>
+        </thead>
+        <tbody id="byok-body"></tbody>
+      </table>
+    </section>
+  </main>
+  <script>
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      if (res.status === 401) {
+        window.location.href = "/ui/login";
+        throw new Error("unauthorized");
+      }
+      return res;
+    }
+
+    function show(el, text, ok) {
+      el.hidden = false;
+      el.textContent = text;
+      el.className = "flash " + (ok ? "ok" : "err");
+    }
+
+    async function refreshStatus() {
+      const res = await api("/admin/v1/status");
+      const data = await res.json();
+      document.getElementById("st-health").textContent = data.healthy ? "ok" : "degraded";
+      document.getElementById("st-strategy").textContent = data.strategy;
+      document.getElementById("st-providers").textContent = (data.providers || []).join(", ") || "—";
+      document.getElementById("st-models").textContent = data.catalog?.model_count ?? "—";
+      document.getElementById("st-catalog").textContent =
+        "Catalog providers: " + ((data.catalog?.providers || []).join(", ") || "—");
+    }
+
+    async function refreshKeys() {
+      const res = await api("/admin/v1/keys");
+      const keys = await res.json();
+      const body = document.getElementById("keys-body");
+      body.innerHTML = "";
+      for (const key of keys) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${key.name || "<span class='muted'>—</span>"}</td>
+          <td class="mono">${key.key_prefix}</td>
+          <td class="mono">${key.key_suffix}</td>
+          <td class="muted">${key.created_at || ""}</td>
+          <td><button class="danger" data-id="${key.id}" type="button">Revoke</button></td>`;
+        body.appendChild(tr);
+      }
+      body.querySelectorAll("button[data-id]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await api("/admin/v1/keys/" + btn.dataset.id, { method: "DELETE" });
+          await refreshKeys();
+        });
+      });
+    }
+
+    async function refreshByok() {
+      const res = await api("/admin/v1/byok");
+      const rows = await res.json();
+      const body = document.getElementById("byok-body");
+      body.innerHTML = "";
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${row.provider}</td>
+          <td class="mono">${row.key_prefix}</td>
+          <td class="mono">${row.key_suffix}</td>
+          <td class="mono">${row.key_fingerprint.slice(0, 12)}…</td>
+          <td><button class="danger" data-provider="${row.provider}" type="button">Delete</button></td>`;
+        body.appendChild(tr);
+      }
+      body.querySelectorAll("button[data-provider]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await api("/admin/v1/byok/" + btn.dataset.provider, { method: "DELETE" });
+          await refreshByok();
+        });
+      });
+    }
+
+    document.getElementById("create-key").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = document.getElementById("key-name").value.trim() || null;
+      const res = await api("/admin/v1/keys", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      const created = await res.json();
+      show(document.getElementById("key-flash"), "Created " + created.key + " — copy it now; it will not be shown again.", true);
+      document.getElementById("key-name").value = "";
+      await refreshKeys();
+    });
+
+    document.getElementById("byok-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const provider = document.getElementById("byok-provider").value;
+      const api_key = document.getElementById("byok-key").value;
+      const res = await api("/admin/v1/byok/" + provider, {
+        method: "PUT",
+        body: JSON.stringify({ api_key }),
+      });
+      if (!res.ok) {
+        show(document.getElementById("byok-flash"), "Failed to store key.", false);
+        return;
+      }
+      document.getElementById("byok-key").value = "";
+      show(document.getElementById("byok-flash"), "Encrypted key stored for " + provider + ".", true);
+      await refreshByok();
+    });
+
+    document.getElementById("logout").addEventListener("click", async () => {
+      await api("/admin/v1/auth/logout", { method: "POST", body: "{}" });
+      window.location.href = "/ui/login";
+    });
+
+    (async () => {
+      await refreshStatus();
+      await refreshKeys();
+      await refreshByok();
+    })();
+  </script>
+</body>
+</html>

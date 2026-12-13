@@ -1,0 +1,87 @@
+//! Shared state for the admin API + `/ui` router.
+
+use std::sync::Arc;
+
+use router_auth::{AdminAuth, Encryptor};
+use router_core::{Catalog, StaticCatalog};
+use serde::{Deserialize, Serialize};
+
+use crate::store::AdminStore;
+
+/// Snapshot returned by `GET /admin/v1/status`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StatusResponse {
+    pub healthy: bool,
+    pub strategy: String,
+    pub providers: Vec<String>,
+    pub catalog: CatalogSummary,
+}
+
+/// Compact catalog summary for the dashboard.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CatalogSummary {
+    pub model_count: usize,
+    pub model_ids: Vec<String>,
+    pub providers: Vec<String>,
+}
+
+impl CatalogSummary {
+    pub fn from_catalog(catalog: &dyn Catalog) -> Self {
+        let models = catalog.models();
+        let mut providers: Vec<String> = models
+            .iter()
+            .flat_map(|m| m.providers.iter().map(|b| b.provider.clone()))
+            .collect();
+        providers.sort();
+        providers.dedup();
+        Self {
+            model_count: models.len(),
+            model_ids: catalog.model_ids(),
+            providers,
+        }
+    }
+}
+
+/// Process state shared by `/admin/v1/*` and `/ui`.
+#[derive(Clone)]
+pub struct AdminUiState {
+    pub admin_auth: AdminAuth,
+    pub encryptor: Arc<dyn Encryptor>,
+    pub store: Arc<dyn AdminStore>,
+    /// When true, session cookies include the `Secure` attribute.
+    pub cookie_secure: bool,
+    pub active_strategy: String,
+    pub configured_providers: Vec<String>,
+    pub catalog_summary: CatalogSummary,
+    /// Installation external id used as BYOK encryption AAD.
+    pub installation_external_id: String,
+}
+
+impl AdminUiState {
+    /// Build a self-contained in-memory state for tests / local smoke.
+    pub fn for_tests(password: &str, encryptor: Arc<dyn Encryptor>) -> Self {
+        use crate::store::MemoryAdminStore;
+        use router_auth::ADMIN_INSTALLATION_EXTERNAL_ID;
+
+        let catalog = StaticCatalog;
+        Self {
+            admin_auth: AdminAuth::new(password).expect("test password"),
+            encryptor,
+            store: Arc::new(MemoryAdminStore::new()),
+            cookie_secure: false,
+            active_strategy: "stub".into(),
+            configured_providers: vec!["openai".into(), "anthropic".into()],
+            catalog_summary: CatalogSummary::from_catalog(&catalog),
+            installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.into(),
+        }
+    }
+
+    pub fn status(&self) -> StatusResponse {
+        StatusResponse {
+            healthy: true,
+            strategy: self.active_strategy.clone(),
+            providers: self.configured_providers.clone(),
+            catalog: self.catalog_summary.clone(),
+        }
+    }
+}
