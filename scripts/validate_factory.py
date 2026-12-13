@@ -293,6 +293,113 @@ def main() -> int:
     if verify_skill and not (ROOT / verify_skill / "SKILL.md").is_file():
         errors.append(f"x-pstack.verifySkill: missing {verify_skill}/SKILL.md")
 
+    # Upstream sync (weave-os/router → Solum): state file, skill, checker, Gate models.
+    upstream = x_pstack.get("upstreamSync")
+    if upstream is not None:
+        if not isinstance(upstream, dict):
+            errors.append("x-pstack.upstreamSync: must be a mapping")
+        else:
+            skill = upstream.get("skill")
+            if not skill or not (ROOT / skill / "SKILL.md").is_file():
+                errors.append(
+                    f"x-pstack.upstreamSync.skill: missing {skill}/SKILL.md"
+                    if skill
+                    else "x-pstack.upstreamSync.skill: required"
+                )
+            state_file = upstream.get("stateFile")
+            if not state_file:
+                errors.append("x-pstack.upstreamSync.stateFile: required")
+            else:
+                state_path = ROOT / state_file
+                if not state_path.is_file():
+                    errors.append(f"x-pstack.upstreamSync.stateFile: missing {state_file}")
+                else:
+                    import json
+
+                    try:
+                        state = json.loads(state_path.read_text(encoding="utf-8"))
+                    except json.JSONDecodeError as exc:
+                        errors.append(f"{state_file}: invalid JSON ({exc})")
+                        state = None
+                    if isinstance(state, dict):
+                        for key in (
+                            "schema_version",
+                            "upstream_repo",
+                            "default_branch",
+                            "last_synced_sha",
+                            "mirror_rules",
+                        ):
+                            if key not in state:
+                                errors.append(f"{state_file}: missing {key!r}")
+                        rules = state.get("mirror_rules") or {}
+                        if not isinstance(rules, dict) or "include" not in rules or "exclude" not in rules:
+                            errors.append(f"{state_file}: mirror_rules needs include/exclude")
+                        crate_map = rules.get("crate_map") if isinstance(rules, dict) else None
+                        expected_crates = {
+                            "router-core",
+                            "router-api",
+                            "router-providers",
+                            "router-sse",
+                            "router-translate",
+                            "router-classifier",
+                            "router-hmm",
+                            "router-serving",
+                            "router-telemetry",
+                            "router-ui",
+                            "router-db",
+                        }
+                        if not isinstance(crate_map, dict) or expected_crates - set(crate_map):
+                            missing = sorted(expected_crates - set(crate_map or {}))
+                            errors.append(
+                                f"{state_file}: mirror_rules.crate_map missing {missing}"
+                            )
+                        if state.get("upstream_repo") != upstream.get("upstreamRepo"):
+                            errors.append(
+                                "upstreamSync.upstreamRepo diverges from state upstream_repo"
+                            )
+            checker = upstream.get("checker")
+            if not checker or not (ROOT / checker).is_file():
+                errors.append(
+                    f"x-pstack.upstreamSync.checker: missing {checker}"
+                    if checker
+                    else "x-pstack.upstreamSync.checker: required"
+                )
+            impl_par = upstream.get("implementParallelism")
+            factory_par = x_pstack.get("implementParallelism")
+            if impl_par is not None and factory_par is not None and impl_par != factory_par:
+                errors.append(
+                    "x-pstack.upstreamSync.implementParallelism must equal "
+                    f"x-pstack.implementParallelism ({factory_par})"
+                )
+            if impl_par is not None and impl_par > 3:
+                errors.append("x-pstack.upstreamSync.implementParallelism: max 3 (Gate)")
+            if upstream.get("planningModel") and upstream["planningModel"] != "gpt-6.3-astra":
+                errors.append(
+                    "x-pstack.upstreamSync.planningModel: must be gpt-6.3-astra (Gate)"
+                )
+            if upstream.get("implementModel") and upstream["implementModel"] != "gpt-6.2-sol":
+                errors.append(
+                    "x-pstack.upstreamSync.implementModel: must be gpt-6.2-sol (Gate)"
+                )
+
+    # Offline upstream-sync unit tests (stdlib; no network).
+    test_script = ROOT / "scripts" / "test_upstream_sync.py"
+    if test_script.is_file():
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "scripts/test_upstream_sync.py"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            errors.append(
+                "scripts/test_upstream_sync.py failed:\n"
+                + (proc.stderr or proc.stdout or "(no output)")
+            )
+
     if errors:
         print(f"FAIL ({len(errors)} issue(s))")
         for line in errors:
