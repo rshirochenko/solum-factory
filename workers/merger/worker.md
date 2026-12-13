@@ -1,8 +1,8 @@
 ---
 description: Squash-merges verified Solum PRs when checks and scorers pass; escalates only when blocked.
 workerRole: custom
-model: claude-opus-5-5-high-fast
-runner: linux-rust-node
+model: gpt-6.2-sol
+runner: linux-rust
 x-pstack:
   role: swarm workers
   skills:

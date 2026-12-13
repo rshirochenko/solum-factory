@@ -6,6 +6,9 @@ counts:
   utilities: 36
   total: 60
 blueprintFlow:
+- spec
+- gate
+- breakdown
 - frame
 - recall
 - how
@@ -22,6 +25,19 @@ implementPaths:
 - implement-arena
 - implement-tdd
 stageSkills:
+  spec:
+  - architect
+  - technical-writing
+  - principle-foundational-thinking
+  - principle-model-the-domain
+  gate:
+  - poteto-mode
+  - technical-writing
+  - principle-never-block-on-the-human
+  breakdown:
+  - architect
+  - technical-writing
+  - principle-sequence-verifiable-units
   frame:
   - sharpen
   - in-your-own-words
