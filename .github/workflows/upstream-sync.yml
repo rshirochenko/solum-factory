@@ -44,10 +44,11 @@ jobs:
           REPORT=/tmp/upstream-sync/report.md
           JSON=/tmp/upstream-sync/report.json
           set +e
-          python3 scripts/check_upstream_releases.py --markdown --check-only > "$REPORT"
+          # Single fetch: markdown on stdout, JSON sidecar via --json-out.
+          python3 scripts/check_upstream_releases.py \
+            --markdown --check-only --json-out "$JSON" > "$REPORT"
           CODE=$?
           set -e
-          python3 scripts/check_upstream_releases.py --json --always-ok > "$JSON"
           echo "checker_exit=${CODE}" >> "$GITHUB_OUTPUT"
           if [ "$CODE" -eq 0 ]; then
             echo "up_to_date=true" >> "$GITHUB_OUTPUT"
