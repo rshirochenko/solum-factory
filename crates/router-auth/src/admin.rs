@@ -91,8 +91,8 @@ impl AdminAuth {
         let payload = serde_json::to_vec(&claims)
             .map_err(|err| AuthError::Failed(format!("marshal admin claims: {err}")))?;
         let encoded_payload = URL_SAFE_NO_PAD.encode(payload);
-        let mut mac = HmacSha256::new_from_slice(&self.session_key)
-            .expect("HMAC accepts any key length");
+        let mut mac =
+            HmacSha256::new_from_slice(&self.session_key).expect("HMAC accepts any key length");
         mac.update(encoded_payload.as_bytes());
         let encoded_sig = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
         Ok((format!("{encoded_payload}.{encoded_sig}"), expires_at))
@@ -118,8 +118,8 @@ impl AdminAuth {
             .decode(encoded_sig)
             .map_err(|_| AuthError::AdminSessionInvalid)?;
 
-        let mut mac = HmacSha256::new_from_slice(&self.session_key)
-            .expect("HMAC accepts any key length");
+        let mut mac =
+            HmacSha256::new_from_slice(&self.session_key).expect("HMAC accepts any key length");
         mac.update(encoded_payload.as_bytes());
         let want_sig = mac.finalize().into_bytes();
         if !bool::from(got_sig.as_slice().ct_eq(want_sig.as_slice())) {
@@ -177,7 +177,9 @@ mod tests {
     #[test]
     fn session_round_trip() {
         let auth = AdminAuth::new("secret").unwrap();
-        let (token, exp) = auth.issue_session_at(1_700_000_000, Duration::from_secs(60)).unwrap();
+        let (token, exp) = auth
+            .issue_session_at(1_700_000_000, Duration::from_secs(60))
+            .unwrap();
         let principal = auth.verify_session_at(&token, 1_700_000_010).unwrap();
         assert_eq!(principal.subject, "admin");
         assert_eq!(principal.expires_at_unix, exp);
@@ -186,7 +188,9 @@ mod tests {
     #[test]
     fn session_rejects_tamper_and_expiry() {
         let auth = AdminAuth::new("secret").unwrap();
-        let (token, _) = auth.issue_session_at(1_700_000_000, Duration::from_secs(10)).unwrap();
+        let (token, _) = auth
+            .issue_session_at(1_700_000_000, Duration::from_secs(10))
+            .unwrap();
         assert!(auth.verify_session_at(&token, 1_700_000_020).is_err());
 
         let mut bad = token.clone();

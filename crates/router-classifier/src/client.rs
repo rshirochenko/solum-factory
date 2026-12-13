@@ -100,5 +100,8 @@ impl ClassificationFacts {
 #[async_trait]
 pub trait ClassifierClient: Send + Sync {
     /// Classify a request into routing facts.
-    async fn classify(&self, request: &ClassifyRequest) -> Result<ClassificationFacts, ClassifierError>;
+    async fn classify(
+        &self,
+        request: &ClassifyRequest,
+    ) -> Result<ClassificationFacts, ClassifierError>;
 }

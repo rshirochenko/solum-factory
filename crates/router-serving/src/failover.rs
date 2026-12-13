@@ -261,10 +261,7 @@ pub fn build_failover_plan(
             effort: primary.effort.clone(),
             reason: format!("failover:{}", primary.reason),
             metadata: Some(RoutingMetadata {
-                strategy: primary
-                    .metadata
-                    .as_ref()
-                    .and_then(|m| m.strategy.clone()),
+                strategy: primary.metadata.as_ref().and_then(|m| m.strategy.clone()),
                 policy_group: Some("failover".into()),
                 paired_model: None,
                 paired_provider: None,
@@ -290,10 +287,7 @@ pub fn build_failover_plan(
             effort: primary.effort.clone(),
             reason: format!("rescue:{}", primary.reason),
             metadata: Some(RoutingMetadata {
-                strategy: primary
-                    .metadata
-                    .as_ref()
-                    .and_then(|m| m.strategy.clone()),
+                strategy: primary.metadata.as_ref().and_then(|m| m.strategy.clone()),
                 policy_group: Some("rescue".into()),
                 paired_model: None,
                 paired_provider: None,
@@ -364,8 +358,12 @@ impl FailoverError {
     pub fn last_error(&self) -> Option<&AttemptError> {
         match self {
             Self::Exhausted { last_error, .. }
-            | Self::NonRetryable { error: last_error, .. }
-            | Self::Committed { error: last_error, .. } => Some(last_error),
+            | Self::NonRetryable {
+                error: last_error, ..
+            }
+            | Self::Committed {
+                error: last_error, ..
+            } => Some(last_error),
             Self::EmptyPlan => None,
         }
     }
@@ -537,9 +535,8 @@ mod tests {
     #[tokio::test]
     async fn primary_429_fails_over_to_secondary_provider() {
         let exec = FailoverExecutor::default();
-        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5")).with_fallbacks(
-            vec![decision("openai", "gpt-4.1-mini")],
-        );
+        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5"))
+            .with_fallbacks(vec![decision("openai", "gpt-4.1-mini")]);
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_c = calls.clone();
 
@@ -608,9 +605,8 @@ mod tests {
     #[tokio::test]
     async fn non_retryable_400_stops_immediately() {
         let exec = FailoverExecutor::default();
-        let plan = FailoverPlan::new(decision("openai", "gpt-4.1-mini")).with_fallbacks(vec![
-            decision("anthropic", "claude-haiku-4-5"),
-        ]);
+        let plan = FailoverPlan::new(decision("openai", "gpt-4.1-mini"))
+            .with_fallbacks(vec![decision("anthropic", "claude-haiku-4-5")]);
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_c = calls.clone();
 
@@ -642,16 +638,12 @@ mod tests {
     #[tokio::test]
     async fn exhausted_candidates_returns_typed_error() {
         let exec = FailoverExecutor::new(FailoverPolicy::new(2));
-        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5")).with_fallbacks(
-            vec![decision("openai", "gpt-4.1-mini")],
-        );
+        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5"))
+            .with_fallbacks(vec![decision("openai", "gpt-4.1-mini")]);
 
         let err = exec
             .execute(&plan, move |_, _| async move {
-                Err::<(), _>(AttemptFailure::new(AttemptError::from_status(
-                    503,
-                    "down",
-                )))
+                Err::<(), _>(AttemptFailure::new(AttemptError::from_status(503, "down")))
             })
             .await
             .expect_err("exhausted");
@@ -664,10 +656,7 @@ mod tests {
             } => {
                 assert_eq!(
                     failed_models,
-                    vec![
-                        "claude-haiku-4-5".to_string(),
-                        "gpt-4.1-mini".to_string()
-                    ]
+                    vec!["claude-haiku-4-5".to_string(), "gpt-4.1-mini".to_string()]
                 );
             }
             other => panic!("unexpected {other:?}"),
@@ -677,9 +666,8 @@ mod tests {
     #[tokio::test]
     async fn refuses_failover_after_first_byte_committed() {
         let exec = FailoverExecutor::default();
-        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5")).with_fallbacks(
-            vec![decision("openai", "gpt-4.1-mini")],
-        );
+        let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5"))
+            .with_fallbacks(vec![decision("openai", "gpt-4.1-mini")]);
 
         let err = exec
             .execute(&plan, move |_, _| async move {

@@ -2,6 +2,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use router_ui::AdminUiState;
 
 use crate::health::{healthz, livez, startupz, AppState};
 use crate::proxy::{chat_completions, messages};
@@ -24,6 +25,19 @@ pub fn app_router(state: AppState) -> Router {
         .merge(responses_router())
         .merge(sessions_router_for_app())
         .with_state(state)
+}
+
+/// Full process router: inference/API surface plus self-hosted admin `/ui`.
+pub fn app_router_with_admin(state: AppState, admin: AdminUiState) -> Router {
+    app_router(state).merge(router_ui::admin_ui_router(admin))
+}
+
+/// Shared app builder used by `router-bin` and smoke tests.
+pub fn build_app(state: AppState, admin: Option<AdminUiState>) -> Router {
+    match admin {
+        Some(admin) => app_router_with_admin(state, admin),
+        None => app_router(state),
+    }
 }
 
 /// Convenience router with empty state (no database).

@@ -70,10 +70,7 @@ fn close_node(node: &Map<String, Value>) -> Map<String, Value> {
     let composed = ["allOf", "anyOf", "oneOf"]
         .iter()
         .any(|k| node.contains_key(*k));
-    let has_properties = node
-        .get("properties")
-        .and_then(Value::as_object)
-        .is_some();
+    let has_properties = node.get("properties").and_then(Value::as_object).is_some();
     if schema_node_is_object(node) && has_properties && !composed {
         match node.get("additionalProperties") {
             Some(Value::Bool(false)) => {}
@@ -193,7 +190,10 @@ fn strictify_node(
         let note = format!("({})", dropped_notes.join(", "));
         match res.get("description").and_then(Value::as_str) {
             Some(desc) if !desc.is_empty() => {
-                res.insert("description".into(), Value::String(format!("{desc} {note}")));
+                res.insert(
+                    "description".into(),
+                    Value::String(format!("{desc} {note}")),
+                );
             }
             _ => {
                 res.insert("description".into(), Value::String(note));

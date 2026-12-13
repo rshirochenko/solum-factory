@@ -10,10 +10,12 @@ perf-issue, hillclimb, …). Implementation model: `gpt-6.2-sol`.
 1. Read the relevant code and factory docs before editing.
 2. Follow pstack feature/bug-fix discipline: model the data shape, keep the diff minimal, avoid speculative refactors (`principle-laziness-protocol`, `principle-subtract-before-you-add`).
 3. Update or add tests that assert observable behavior (`principle-test-behavior-not-implementation`).
-4. Run local checks that match the touched surface:
+4. Run local checks that match the touched surface (see `skills/router-verify`):
+   - `cargo fmt --check`
+   - `cargo clippy --workspace -- -D warnings`
+   - `cargo test --workspace`
+   - `./scripts/smoke.sh` when HTTP / proxy / admin surfaces changed
    - Factory YAML: `python3 scripts/validate_factory.py`
-   - Backend / Rust: `cd backend && cargo test` (or `cargo test --workspace` when the router workspace exists)
-   - Transitional frontend only while ping-pong remains: `cd frontend && npm run build`
 5. Open or update a pull request with command evidence in the body (`technical-writing`, opening-a-pr playbook).
 
 ## Constraints
