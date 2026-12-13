@@ -1,8 +1,8 @@
 # solum-factory
 
-Brand-new Origin repository that combines three layers:
+Origin repository that combines three layers:
 
-1. **pstack** — Cursor agent workflows for rigorous implementation and review
+1. **pstack** — Cursor agent workflows, principles, and poteto-mode playbooks
 2. **open-factory-spec** — declarative software-factory definition (`factory.yaml` and friends)
 3. **Ping-pong starter app** — Rust (Axum) backend + React/TypeScript/Tailwind frontend
 
@@ -12,52 +12,104 @@ Repository: `https://origin.cursor.com/git/roman-mkbxt/solum-factory.git`
 
 ```text
 solum-factory/
-├── AGENTS.md                          # agent entrypoint
-├── factory.yaml                       # Open Factory Spec root (v0.1)
-├── stages/                            # blueprint stage prompts
-├── workers/                           # foreman / implementer / reviewer / verifier
-├── runners/linux-rust-node.yaml       # sandbox definition
-├── skills/                            # factory-shared skills
-├── scorers/pr-quality/                # LLM-as-judge rubric
-├── automations/issue-to-pr/           # labeled-issue intake
+├── AGENTS.md
+├── factory.yaml                       # Open Factory Spec root + x-pstack routing
+├── stages/                            # pstack-encoded blueprint prompts
+├── workers/                           # foreman, architect, implementers, reviewer, verifier, learner
+├── runners/linux-rust-node.yaml
+├── skills/
+│   ├── pstack/                        # embedded pstack skills + principle-* leaves
+│   ├── pstack-index/                  # catalog.yaml mapping skills → stages
+│   ├── pstack-workflow/               # stage ↔ playbook bridge
+│   └── ping-pong-verify/
+├── scorers/                           # prove-it-works, blast-radius, behavior-tests, …
+├── automations/                       # issue-to-pr, pr-review, verify-on-push
+├── schemas/                           # open-factory-spec JSON Schema 0.1 (validation)
+├── scripts/validate_factory.py
 ├── .cursor/
-│   ├── rules/pstack*.mdc              # always-on pstack wiring + model map
-│   └── skills/verify-solum/           # project verification skill
-├── backend/                           # Rust Axum API
-└── frontend/                          # Vite + React + TS + Tailwind UI
+│   ├── rules/pstack*.mdc
+│   └── skills/verify-solum/
+├── backend/
+└── frontend/
 ```
 
-## pstack setup
+## How pstack lives inside open-factory-spec
 
-pstack is the Cursor plugin at [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack).
+Everything stays inside Open Factory Spec conventions:
 
-This repo is pre-wired so agents can use it out of the box after one plugin install:
+| Spec resource | Format | pstack content |
+|---|---|---|
+| `factory.yaml` | YAML | Blueprint graph + `x-pstack` role→model map and flow metadata |
+| `stages/*.md` | Markdown prompts | poteto-mode stage procedures |
+| `workers/*/worker.md` | YAML frontmatter + prompt | Roles, models, `x-pstack.skills` |
+| `skills/**/SKILL.md` | Agent Skills (YAML frontmatter) | Full skill pack under `skills/pstack/` |
+| `skills/pstack-index/catalog.yaml` | YAML companion | Structured inventory of all skills/principles |
+| `scorers/*/scorer.md` | YAML frontmatter + rubric | Quality gates from key principles |
+| `automations/*/automation.md` | YAML frontmatter + prompt | Event entry into blueprint stages |
+| `runners/*.yaml` | YAML | Execution sandbox |
+
+### Blueprint flow
+
+```text
+frame ─┬─ handoff
+       ├─ recall ─┬─ how → architect ─┬─ implement ────────┐
+       ├─ how ────┘                   ├─ implement-swarm ──┤
+       ├─ architect ──────────────────├─ implement-arena ──┼─ review → verify → learn → handoff
+       └─ implement ──────────────────└─ implement-tdd ────┘
+```
+
+Decision gates are natural-language `to` edges in `factory.yaml` (same mechanism as open-factory-spec blueprints).
+
+### Workers and model routing
+
+`factory.yaml` `x-pstack.roleModels` mirrors `.cursor/rules/pstack-models.mdc` (`budget: large` / xhigh):
+
+| Worker | pstack role | Model (single-seat default) |
+|---|---|---|
+| foreman | judgment and prose | `claude-opus-5-5-xhigh-fast` |
+| architect | feature, refactoring | `claude-opus-5-5-xhigh-fast` |
+| implementer | feature/bug-fix/… | `claude-opus-5-5-xhigh-fast` |
+| swarm-worker | swarm workers | `claude-opus-5-5-high-fast` |
+| arena-runner | arena runners (panel in `x-pstack`) | `claude-opus-5-5-high-fast` |
+| reviewer | interrogate reviewers (panel) | `claude-opus-5-5-high-fast` |
+| verifier | swarm workers | `claude-opus-5-5-high-fast` |
+| learner | judgment and prose | `claude-opus-5-5-xhigh-fast` |
+
+Panel roles keep the multi-model list under `x-pstack` because a worker file binds one runtime `model`.
+
+### Skills and principles
+
+- **Embedded pack:** `skills/pstack/` (principles + utilities/playbooks from upstream pstack)
+- **Catalog:** `skills/pstack-index/catalog.yaml` lists every skill and maps them to stages
+- **Project verify:** `.cursor/skills/verify-solum/` remains the Solum-specific proof recipe
+
+### Scorers (quality gates)
+
+| Scorer | Encodes |
+|---|---|
+| `prove-it-works` | Real-artifact verification |
+| `blast-radius` | Cross-surface review |
+| `no-comments` | Structural encodings over comment debt |
+| `behavior-tests` | Test behavior, not implementation |
+| `subtract-before-add` | Laziness / subtract-before-you-add |
+| `fix-root-causes` | Evidence-backed fixes |
+| `boundary-discipline` | Edge validation / pure domain |
+| `minimize-reader-load` | Traceable diffs |
+| `encode-lessons` | reflect/correct durability |
+| `pstack-procedure` | End-to-end blueprint adherence |
+| `pr-quality` | Handoff delivery bar |
+
+## pstack setup (Cursor)
 
 | Piece | Purpose |
 |---|---|
-| `/add-plugin pstack` | Installs poteto-mode and the rest of the skill pack |
-| `.cursor/rules/pstack.mdc` | Always-on rule: use pstack for non-trivial work |
-| `.cursor/rules/pstack-models.mdc` | Repo-local role → model map (`large` / xhigh defaults) |
-| `.cursor/skills/verify-solum/` | Project-local verification skill generated in the pstack style |
-| `AGENTS.md` | Short agent onboarding |
+| `/add-plugin pstack` | Interactive slash skills |
+| `.cursor/rules/pstack.mdc` | Always-on wiring |
+| `.cursor/rules/pstack-models.mdc` | Repo-local role → model map |
+| `.cursor/skills/verify-solum/` | Project verification skill |
+| `skills/pstack/` | Factory-embedded copies for runners |
 
-Recommended day-to-day entrypoint: `/poteto-mode`.
-
-## open-factory-spec onboarding
-
-Factory tree follows [open-factory-spec](https://github.com/warpdotdev/open-factory-spec) `schemaVersion: "0.1"`:
-
-- **Blueprint:** `triage → implement → review → verify → handoff`
-- **Workers:** `foreman`, `implementer`, `reviewer`, `verifier`
-- **Runner:** `linux-rust-node` (Rust + Node image assumptions)
-- **Automation:** `issue-to-pr` enters the blueprint at `triage` on `factory:solum`
-- **Scorer:** `pr-quality` grades handoff outcomes for evidence-backed delivery
-- **Shared skills:** `pstack-workflow` and `ping-pong-verify` bridge factory stages to local Cursor practice
-
-pstack and the factory are intentionally complementary:
-
-- Open Factory Spec owns durable orchestration, runners, automations, and scoring
-- pstack owns deep local agent playbooks, model routing, and project verification
+Recommended interactive entrypoint: `/poteto-mode`.
 
 ## Ping-pong app
 
@@ -97,6 +149,9 @@ npm run dev
 ## Test / verify
 
 ```bash
+# factory tree vs open-factory-spec schemas
+python3 scripts/validate_factory.py
+
 # backend unit/integration tests
 cd backend && cargo test
 
@@ -111,6 +166,6 @@ Full agent recipe: `.cursor/skills/verify-solum/SKILL.md`.
 
 ## Notes
 
-- Draft Origin repos are created under a temporary name and published as `solum-factory`.
-- Keep factory YAML/Markdown schema-valid when editing workers, scorers, or the blueprint.
-- Prefer updating pstack rules/skills and Open Factory Spec stages together when the workflow changes.
+- Keep factory YAML/Markdown schema-valid when editing workers, scorers, or the blueprint (`schemaVersion: "0.1"`).
+- Prefer updating embedded `skills/pstack/` leaves together with stages/workers/scorers when workflow changes.
+- Upstream references: [pstack](https://github.com/cursor/plugins/tree/main/pstack), [open-factory-spec](https://github.com/warpdotdev/open-factory-spec).

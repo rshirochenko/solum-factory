@@ -1,9 +1,10 @@
 schemaVersion: "0.1"
 name: solum-factory
 description: >
-  Software factory for the Solum ping-pong starter. Combines Open Factory Spec
-  orchestration with pstack rigor (poteto-mode playbooks, verification skills,
-  and evidence-first review).
+  Software factory for the Solum ping-pong starter. Encodes the full pstack
+  (poteto-mode) flow—framing, recall/how, architecture, implementation
+  (direct / swarm / arena / tdd), adversarial review, real-artifact
+  verification, and durable learning—inside Open Factory Spec v0.1 YAML.
 
 codeForges:
   - origin
@@ -21,68 +22,267 @@ scorerDefaults:
   model: claude-opus-5-5-high-fast
   runner: linux-rust-node
 
+# pstack role → model routing (mirrors .cursor/rules/pstack-models.mdc, budget: large / xhigh).
+# Factory workers bind a single model; panel roles keep the multi-model list under x-pstack.
+x-pstack:
+  plugin: https://github.com/cursor/plugins/tree/main/pstack
+  defaults: 3
+  budget: large
+  budgetEffort: xhigh
+  skillsRoot: skills/pstack
+  verifySkill: .cursor/skills/verify-solum
+  roleModels:
+    feature, refactoring: claude-opus-5-5-xhigh-fast
+    bug-fix: claude-opus-5-5-xhigh-fast
+    perf-issue: claude-opus-5-5-xhigh-fast
+    hillclimb: claude-opus-5-5-xhigh-fast
+    judgment and prose: claude-opus-5-5-xhigh-fast
+    arena runners:
+      - claude-fable-5-2-high
+      - claude-opus-5-5-high-fast
+      - gemini-4-neon-xhigh
+    arena cross-judge pool:
+      - claude-opus-5-5-high-fast
+      - gemini-4-neon-xhigh
+    swarm workers: claude-opus-5-5-high-fast
+    interrogate reviewers:
+      - claude-fable-5-2-high
+      - claude-opus-5-5-high-fast
+      - gemini-4-neon-xhigh
+  workerRoleMap:
+    foreman: judgment and prose
+    architect: feature, refactoring
+    implementer: feature, refactoring
+    swarm-worker: swarm workers
+    arena-runner: arena runners
+    reviewer: interrogate reviewers
+    verifier: swarm workers
+    learner: judgment and prose
+  flow:
+    - frame
+    - recall
+    - how
+    - architect
+    - implement
+    - review
+    - verify
+    - learn
+    - handoff
+  implementPaths:
+    - implement
+    - implement-swarm
+    - implement-arena
+    - implement-tdd
+
 blueprint:
   worker: foreman
   start:
-    to: triage
+    to: frame
   stages:
-    triage:
+    frame:
       worker: foreman
-      displayName: Triage
-      description: Scope the ask and decide whether a focused implementation path is enough.
-      outputs: Scope summary, affected surfaces (backend/frontend/factory), and verification plan.
+      displayName: Frame
+      description: >
+        Restate the goal, sharpen the ask (deeper not bigger), and choose the
+        next pstack move.
+      outputs: >
+        Restated goal, sharpened deliverable, affected surfaces
+        (backend/frontend/factory/pstack), verification plan, and next-stage
+        recommendation.
       prompt:
-        file: stages/triage.md
+        file: stages/frame.md
       to:
-        - stage: implement
-          when: The ask is a well-scoped code change in this repository with a clear verification path.
         - stage: handoff
-          when: The ask is a question, clarification, or out-of-scope request that needs a direct response.
+          when: >
+            The ask is a question, clarification, or out-of-scope request that
+            needs a direct response with no code change.
+        - stage: recall
+          when: >
+            Prior chat, PR, incident, or shared-record context must be rebuilt
+            before designing or coding (resume, catch-up, recurring bug).
+        - stage: how
+          when: >
+            Placement, ownership, layering, or "how does X work" must be settled
+            before a change, and prior working context is already sufficient.
+        - stage: architect
+          when: >
+            The change is scoped enough to design types and boundaries, and no
+            recall/how pass is required first.
+        - stage: implement
+          when: >
+            The change is trivial, local, and the data shape is already obvious
+            with a clear verification path (no design fork).
+
+    recall:
+      worker: foreman
+      displayName: Recall
+      description: Reconstruct recent working context before acting (pstack recall).
+      inputs: Frame restatement and any named topic, branch, PR, or bug.
+      outputs: >
+        Capsule brief with thread status tags, recurring problems, and the
+        single next move.
+      prompt:
+        file: stages/recall.md
+      to:
+        - stage: handoff
+          when: Recall alone answers the ask; no further design or code is needed.
+        - stage: how
+          when: Subsystem understanding or ownership/placement is still unclear.
+        - stage: architect
+          when: Context is loaded and the change needs foundational design.
+        - stage: implement
+          when: Context is loaded and the fix/path is already clear and local.
+
+    how:
+      worker: architect
+      displayName: How
+      description: Explain how the affected subsystem works before changing it.
+      inputs: Frame/recall scope naming the subsystem or placement question.
+      outputs: Architectural explanation with ownership, layering, and call flow.
+      prompt:
+        file: stages/how.md
+      to:
+        - stage: architect
+          when: A change is still required after the explanation.
+        - stage: handoff
+          when: The ask was informational and is fully answered.
+
+    architect:
+      worker: architect
+      displayName: Architect
+      description: >
+        Foundational thinking—model the domain, sketch boundaries/types, pick
+        the implementation path (direct, swarm, arena, or tdd).
+      inputs: Frame deliverable plus recall/how findings when those stages ran.
+      outputs: >
+        Chosen data shape, module boundaries, throughput checkpoint, and
+        implementation path (implement | implement-swarm | implement-arena |
+        implement-tdd).
+      prompt:
+        file: stages/architect.md
+      to:
+        - stage: implement-arena
+          when: >
+            Multiple valid shapes exist (error handling, abstraction, test
+            structure) and an arena bakeoff should surface alternatives.
+        - stage: implement-swarm
+          when: >
+            Independent workstreams with disjoint files/services can fan out in
+            parallel after blocking first steps.
+        - stage: implement-tdd
+          when: >
+            The requester asked for TDD, a failing test first, or the bug has a
+            cheap local regression-test path.
+        - stage: implement
+          when: >
+            A single clear shape is best; one implementer owns the diff
+            (default).
+        - stage: handoff
+          when: The ask was design-only and no code should ship yet.
 
     implement:
       worker: implementer
       displayName: Implement
       description: Apply a minimal, tested change using pstack feature/bug-fix discipline.
-      inputs: Triage scope summary and verification plan.
+      inputs: Architect (or frame) deliverable, data shape, and verification plan.
       outputs: Branch/PR reference plus local build and test evidence.
       prompt:
         file: stages/implement.md
       to: review
 
+    implement-swarm:
+      worker: swarm-worker
+      displayName: Implement (swarm)
+      description: Fan out parallel pstack swarm workers, then merge one report/diff.
+      inputs: Architect throughput checkpoint with independent workstreams.
+      outputs: Merged branch/PR reference, per-arm summaries, and check evidence.
+      prompt:
+        file: stages/implement-swarm.md
+      to: review
+
+    implement-arena:
+      worker: arena-runner
+      displayName: Implement (arena)
+      description: Multi-model arena bakeoff; cross-judge picks and grafts the winner.
+      inputs: Architect brief naming the contested design dimensions.
+      outputs: Winning approach, grafted diff/PR, and judge rationale.
+      prompt:
+        file: stages/implement-arena.md
+      to: review
+
+    implement-tdd:
+      worker: implementer
+      displayName: Implement (TDD)
+      description: Failing-test-first cadence per pstack tdd + sequence-verifiable-units.
+      inputs: Architect/frame deliverable with the behavior under test named.
+      outputs: >
+        Failing-then-passing test evidence in git history, fix commits, and PR
+        reference.
+      prompt:
+        file: stages/implement-tdd.md
+      to: review
+
     review:
       worker: reviewer
       displayName: Review
-      description: Adversarial review of the diff with pstack interrogate-style checks.
+      description: >
+        Adversarial review via interrogate, blast-radius, and no-comments
+        discipline.
       inputs: Implementation diff, tests, and claimed verification.
       outputs: Accepted findings with proof, or an approve-to-verify decision.
       prompt:
         file: stages/review.md
       to:
         - stage: implement
-          when: Review found blocking defects that must be fixed before verification.
+          when: >
+            Review found blocking defects on a direct or TDD path that must be
+            fixed before verification.
+        - stage: implement-swarm
+          when: Blocking defects belong to a swarm-produced multi-arm change.
+        - stage: implement-arena
+          when: Blocking defects belong to an arena-produced change.
         - stage: verify
           when: No blocking defects remain and the change is ready for end-to-end proof.
 
     verify:
       worker: verifier
       displayName: Verify
-      description: Drive the real app paths and collect evidence that the change works.
-      inputs: Approved implementation and the verification plan from triage.
+      description: >
+        Prove it works against the real artifact (verify-solum + prove-it-works).
+      inputs: Approved implementation and the verification plan from frame/architect.
       outputs: Verification transcript, command results, and pass/fail summary.
       prompt:
         file: stages/verify.md
       to:
         - stage: implement
-          when: Verification failed and a code fix is required.
-        - stage: handoff
+          when: Verification failed and a code fix is required on the direct path.
+        - stage: implement-swarm
+          when: Verification failed on a swarm-produced change.
+        - stage: implement-arena
+          when: Verification failed on an arena-produced change.
+        - stage: implement-tdd
+          when: Verification failed and the failing-test-first path should continue.
+        - stage: learn
           when: Verification passed with retained evidence.
+
+    learn:
+      worker: learner
+      displayName: Learn
+      description: Capture durable learnings via reflect/correct before handoff.
+      inputs: Full run transcript outcomes from frame through verify.
+      outputs: >
+        Accepted skill/structure updates (or explicit none), rejected items, and
+        backlog encodings.
+      prompt:
+        file: stages/learn.md
+      to: handoff
 
     handoff:
       worker: foreman
       displayName: Handoff
       description: Summarize outcomes for the requester with links and evidence.
-      inputs: Stage outputs from triage through verify (when those stages ran).
-      outputs: Final response with PR/links and verification summary.
+      inputs: Stage outputs from frame through learn (when those stages ran).
+      outputs: Final response with PR/links, verification summary, and learnings.
       prompt:
         file: stages/handoff.md
       to: end

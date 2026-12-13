@@ -1,21 +1,31 @@
 ---
 name: pstack-workflow
-description: Map Open Factory Spec stages to pstack playbooks for solum-factory work.
+description: >
+  Bridge Open Factory Spec blueprint stages to pstack poteto-mode playbooks and
+  principles for solum-factory work.
 ---
 # pstack workflow bridge
 
-Use this skill when factory stages and Cursor pstack skills must stay aligned.
+Use with `skills/pstack-index` when factory stages and Cursor pstack skills must stay aligned.
 
 | Factory stage | pstack move |
 |---|---|
-| triage | `/poteto-mode` investigation or feature kickoff scoping |
+| frame | sharpen + poteto-mode kickoff / investigation scoping |
+| recall | `/recall` |
+| how | `/how` (and `/why` for rationale) |
+| architect | `/architect` + foundational-thinking principles |
 | implement | feature / bug-fix / refactoring playbook |
-| review | `/interrogate` |
-| verify | `.cursor/skills/verify-solum/` |
+| implement-swarm | `/swarm` |
+| implement-arena | `/arena` |
+| implement-tdd | `/tdd` |
+| review | `/interrogate` + `/blast-radius` + `/no-comments` |
+| verify | `.cursor/skills/verify-solum/` + prove-it-works |
+| learn | `/reflect` + `/correct` |
 | handoff | opening-a-pr playbook summary style |
 
-Rules:
+## Rules
 
-1. Install pstack with `/add-plugin pstack` when `/poteto-mode` is unavailable.
-2. Read `.cursor/rules/pstack-models.mdc` for role model choices.
+1. Prefer embedded copies under `skills/pstack/` inside factory runs; install the Cursor plugin with `/add-plugin pstack` for interactive `/` commands.
+2. Read `.cursor/rules/pstack-models.mdc` or `factory.yaml` `x-pstack.roleModels` for role model choices.
 3. Do not skip verify for behavior-changing ping-pong work.
+4. Do not skip learn when the same class of mistake appeared twice in the run.
