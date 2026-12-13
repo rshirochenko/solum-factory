@@ -1,0 +1,17 @@
+{
+  "id": "msg_01XYZ",
+  "object": "chat.completion",
+  "model": "claude-sonnet-4-20250514",
+  "choices": [
+    {
+      "index": 0,
+      "message": { "role": "assistant", "content": "Hello, world!" },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 25,
+    "completion_tokens": 10,
+    "total_tokens": 35
+  }
+}

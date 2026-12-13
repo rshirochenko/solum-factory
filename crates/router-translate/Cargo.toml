@@ -7,6 +7,8 @@ publish.workspace = true
 description = "Anthropic ↔ OpenAI shapes, tool schema translation"
 
 [dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror.workspace = true
 
 [lints]
