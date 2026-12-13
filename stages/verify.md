@@ -3,18 +3,20 @@
 Prove the change against the running system. Follow
 `skills/pstack/principle-prove-it-works`.
 
-Canonical factory recipe (always in-tree): `skills/ping-pong-verify`
-(`factory.yaml` → `x-pstack.verifySkill`). When this checkout includes Cursor
-project skills, prefer the richer `.cursor/skills/verify-solum/` path
-(`x-pstack.verifySkillCursor`) and still keep ping-pong HTTP evidence.
+Canonical factory recipe (always in-tree): `skills/router-verify`
+(`factory.yaml` → `x-pstack.verifySkill`). Always run
+`python3 scripts/validate_factory.py` when factory files may have changed.
+While the ping-pong starter remains, `.cursor/skills/verify-solum/`
+(`x-pstack.verifySkillCursor`) and `skills/ping-pong-verify` still count for
+starter-path HTTP evidence.
 
-## Minimum proof for ping-pong work
+## Minimum proof
 
-1. Start the Rust backend and confirm `GET /healthz` returns `status: ok`.
-2. Exercise `GET /api/ping` and/or `POST /api/ping` and confirm a structured `pong` payload.
-3. For frontend changes, run the Vite app with proxying and send a ping from the UI path (or an equivalent proxied HTTP call through the frontend origin).
+1. `python3 scripts/validate_factory.py` when factory/Open Factory Spec files changed.
+2. Rust checks for touched crates (`cargo test`, and workspace commands when available).
+3. For transitional ping-pong changes: start the Rust backend, confirm `/healthz` and `/api/ping`, and exercise the UI/proxy path when frontend changed.
 4. Capture command output and response bodies as evidence. Keep proof artifacts after teardown.
-5. Run package checks for touched surfaces (`cargo test`, `npm run build`).
+5. Do not require Node/`npm` for router verification paths.
 
 ## Failure handling
 

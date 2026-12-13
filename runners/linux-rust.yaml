@@ -1,0 +1,18 @@
+description: >
+  Linux sandbox with Rust stable, Python3 (factory YAML validation only), and
+  Docker/Postgres tooling for Solum router work. No Node.js / npm / pnpm.
+instanceShape:
+  vcpus: 4
+  memoryGb: 8
+setupCommands:
+  - rustup default stable
+  - rustc --version
+  - cargo --version
+  - python3 --version
+  - docker --version || true
+  - docker compose version || true
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: rust:1.85-bookworm

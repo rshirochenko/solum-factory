@@ -1,74 +1,69 @@
 schemaVersion: "0.1"
 name: solum-factory
 description: >
-  Software factory for the Solum ping-pong starter. Encodes the full pstack
-  (poteto-mode) flow—framing, recall/how, architecture, implementation
-  (direct / swarm / arena / tdd), adversarial review, real-artifact
-  verification, and durable learning—inside Open Factory Spec v0.1 YAML.
+  Software factory for Solum (Weave Router Rust port + transitional ping-pong
+  starter). Encodes Spec → Gate → Breakdown → Issues → Implement → Review →
+  Verify → Learn → Auto-merge inside Open Factory Spec v0.1 YAML, with the full
+  pstack (poteto-mode) frame…handoff loop for labeled issue pickup.
 
 codeForges:
-  - origin
+  - github
 
 repositories:
-  - owner: roman-mkbxt
+  - owner: rshirochenko
     name: solum-factory
-    codeForge: origin
+    codeForge: github
 
 workerDefaults:
-  model: claude-opus-5-5-xhigh-fast
-  runner: linux-rust-node
+  model: gpt-6.3-astra
+  runner: linux-rust
 
 scorerDefaults:
-  model: claude-opus-5-5-high-fast
-  runner: linux-rust-node
+  model: gpt-6.3-astra
+  runner: linux-rust
 
-# pstack role → model routing (mirrors .cursor/rules/pstack-models.mdc, budget: large / xhigh).
+# pstack role → model routing (mirrors .cursor/rules/pstack-models.mdc).
 # Factory workers bind a single model; panel roles keep the multi-model list under x-pstack.
 x-pstack:
   plugin: https://github.com/cursor/plugins/tree/main/pstack
   defaults: 3
+  # Max parallel implementation arms (swarm / independent workstreams).
+  implementParallelism: 3
   budget: large
   budgetEffort: xhigh
   skillsRoot: skills/pstack
   roleModels:
-    feature, refactoring: claude-opus-5-5-xhigh-fast
-    bug-fix: claude-opus-5-5-xhigh-fast
-    perf-issue: claude-opus-5-5-xhigh-fast
-    hillclimb: claude-opus-5-5-xhigh-fast
-    judgment and prose: claude-opus-5-5-xhigh-fast
+    feature, refactoring: gpt-6.2-sol
+    bug-fix: gpt-6.2-sol
+    perf-issue: gpt-6.2-sol
+    hillclimb: gpt-6.2-sol
+    judgment and prose: gpt-6.3-astra
     arena runners:
-      - claude-fable-5-2-high
-      - claude-opus-5-5-high-fast
-      - gemini-4-neon-xhigh
+      - gpt-6.2-sol
+      - gpt-6.3-astra
     arena cross-judge pool:
-      - claude-opus-5-5-high-fast
-      - gemini-4-neon-xhigh
-    swarm workers: claude-opus-5-5-high-fast
+      - gpt-6.3-astra
+    swarm workers: gpt-6.2-sol
     interrogate reviewers:
-      - claude-fable-5-2-high
-      - claude-opus-5-5-high-fast
-      - gemini-4-neon-xhigh
+      - gpt-6.3-astra
+      - gpt-6.2-sol
   workerRoleMap:
     foreman: judgment and prose
-    architect: feature, refactoring
+    architect: judgment and prose
     implementer: feature, refactoring
     swarm-worker: swarm workers
     arena-runner: arena runners
     reviewer: interrogate reviewers
-    # Verification uses the swarm-workers model tier (poteto-mode default for prove-it-works).
     verifier: swarm workers
     learner: judgment and prose
     merger: swarm workers
-  # Playbook roles that share the implementer worker but may select a different roleModels line.
   implementerAlternateRoles:
     bug-fix: bug-fix
     perf-issue: perf-issue
     hillclimb: hillclimb
-  # Canonical proof recipe for factory runners. Cursor-local verify-solum remains the richer
-  # interactive path when `.cursor/skills/` is present; ping-pong-verify is always in-tree.
-  verifySkill: skills/ping-pong-verify
+  # Router verify stub (Issue 01); ping-pong-verify remains until the starter is retired.
+  verifySkill: skills/router-verify
   verifySkillCursor: .cursor/skills/verify-solum
-  # Auto-merge once review + verify + scorers + checks are green. No chat approval for green PRs.
   mergePolicy:
     strategy: squash
     requireCleanChecks: true
@@ -81,6 +76,9 @@ x-pstack:
     deleteBranch: true
     escalateOnBlock: true
   flow:
+    - spec
+    - gate
+    - breakdown
     - frame
     - recall
     - how
@@ -100,8 +98,71 @@ x-pstack:
 blueprint:
   worker: foreman
   start:
-    to: frame
+    to:
+      - stage: spec
+        when: >
+          Large port / Stage-1 style work needs a durable docs/specs/* artifact
+          and Gate before filing implementation issues.
+      - stage: frame
+        when: >
+          Labeled implementation issue (factory:solum / factory:router) is ready
+          for pstack framing (default pickup).
   stages:
+    spec:
+      worker: architect
+      displayName: Spec
+      description: >
+        Produce or refresh a durable docs/specs/* document for a large port or
+        multi-issue program before human Gate.
+      inputs: Ask naming the port/program and any prior draft or inventory.
+      outputs: >
+        Spec path under docs/specs/, executive verdict, locked decisions, issue
+        breakdown sketch, and readiness for Gate.
+      prompt:
+        file: stages/spec.md
+      to: gate
+
+    gate:
+      worker: foreman
+      displayName: Gate
+      description: >
+        Human approval of the Spec in Grok Bot / chat before Breakdown files
+        GitHub issues.
+      inputs: Spec artifact path and Gate decision checklist from the Spec.
+      outputs: Gate outcome approve | revise | reject with named amendments.
+      prompt:
+        file: stages/gate.md
+      gates:
+        human-approval:
+          when: Spec is ready for Roman's decision
+          prompt: >
+            Present the Spec path, executive verdict, locked decisions, and open
+            Gate questions. Ask for approve, revise (with amendments), or reject.
+          outputs: >
+            'approve' to file issues from the Spec, 'revise' to return to Spec
+            with named amendments, or 'reject' to hand off without Breakdown.
+      to:
+        - stage: breakdown
+          when: Gate answered approve
+        - stage: spec
+          when: Gate answered revise
+        - stage: handoff
+          when: Gate answered reject
+
+    breakdown:
+      worker: architect
+      displayName: Breakdown
+      description: >
+        Emit ordered GitHub issues from an approved Spec (§5 template), labeled
+        for factory pickup.
+      inputs: Gate-approved Spec with issue breakdown section.
+      outputs: >
+        Filed issue URLs/numbers, labels (factory:router and/or factory:solum),
+        and dependency notes; pickup continues via issue-to-pr.
+      prompt:
+        file: stages/breakdown.md
+      to: handoff
+
     frame:
       worker: foreman
       displayName: Frame
@@ -110,7 +171,7 @@ blueprint:
         next pstack move.
       outputs: >
         Restated goal, sharpened deliverable, affected surfaces
-        (backend/frontend/factory/pstack), verification plan, and next-stage
+        (backend/frontend/factory/pstack/docs), verification plan, and next-stage
         recommendation.
       prompt:
         file: stages/frame.md
@@ -119,6 +180,10 @@ blueprint:
           when: >
             The ask is a question, clarification, or out-of-scope request that
             needs a direct response with no code change.
+        - stage: spec
+          when: >
+            The ask is a large port or multi-issue program that still needs a
+            durable Spec and Gate before coding.
         - stage: recall
           when: >
             Prior chat, PR, incident, or shared-record context must be rebuilt
@@ -180,7 +245,7 @@ blueprint:
       outputs: >
         Chosen data shape, module boundaries, throughput checkpoint, and
         implementation path (implement | implement-swarm | implement-arena |
-        implement-tdd).
+        implement-tdd). For swarm, cap fan-out at x-pstack.implementParallelism (3).
       prompt:
         file: stages/architect.md
       to:
@@ -191,7 +256,7 @@ blueprint:
         - stage: implement-swarm
           when: >
             Independent workstreams with disjoint files/services can fan out in
-            parallel after blocking first steps.
+            parallel after blocking first steps (up to implementParallelism 3).
         - stage: implement-tdd
           when: >
             The requester asked for TDD, a failing test first, or the bug has a
@@ -216,11 +281,14 @@ blueprint:
     implement-swarm:
       worker: swarm-worker
       displayName: Implement (swarm)
-      description: Fan out parallel pstack swarm workers, then merge one report/diff.
+      description: >
+        Fan out up to x-pstack.implementParallelism (3) parallel pstack swarm
+        workers, then merge one report/diff.
       inputs: Architect throughput checkpoint with independent workstreams.
       outputs: Merged branch/PR reference, per-arm summaries, and check evidence.
       prompt:
         file: stages/implement-swarm.md
+      x-parallelism: 3
       to: review
 
     implement-arena:
@@ -275,7 +343,8 @@ blueprint:
       worker: verifier
       displayName: Verify
       description: >
-        Prove it works against the real artifact (verify-solum + prove-it-works).
+        Prove it works against the real artifact (router-verify + prove-it-works;
+        ping-pong paths while the starter remains).
       inputs: Approved implementation and the verification plan from frame/architect.
       outputs: Verification transcript, command results, and pass/fail summary.
       prompt:
@@ -356,7 +425,7 @@ blueprint:
       worker: foreman
       displayName: Handoff
       description: Summarize outcomes for the requester with links, merge status, and evidence.
-      inputs: Stage outputs from frame through merge (when those stages ran).
+      inputs: Stage outputs from spec/gate/breakdown or frame through merge (when those stages ran).
       outputs: Final response with PR/merge SHA, verification summary, and learnings.
       prompt:
         file: stages/handoff.md

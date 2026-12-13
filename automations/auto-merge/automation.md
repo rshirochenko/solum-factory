@@ -3,15 +3,15 @@ displayName: Auto-merge labeled PR
 enabled: true
 stage: merge
 triggers:
-  - provider: origin
+  - provider: github
     event: pull_request_labeled
     filter:
-      repos: [roman-mkbxt/solum-factory]
+      repos: [rshirochenko/solum-factory]
       labels: ["factory:automerge"]
-  - provider: origin
+  - provider: github
     event: check_suite_completed
     filter:
-      repos: [roman-mkbxt/solum-factory]
+      repos: [rshirochenko/solum-factory]
       labels: ["factory:automerge"]
 ---
 A pull request is labeled `factory:automerge` (or its checks completed while that
