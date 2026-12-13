@@ -3,3 +3,4 @@
 pub mod error;
 
 pub use error::ServingError;
+pub use router_core::{InvalidationBus, NoopInvalidationBus};

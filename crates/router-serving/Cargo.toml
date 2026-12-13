@@ -7,6 +7,7 @@ publish.workspace = true
 description = "Turn loop, credentials ports, dispatch orchestration"
 
 [dependencies]
+router-core = { path = "../router-core" }
 thiserror.workspace = true
 
 [lints]
