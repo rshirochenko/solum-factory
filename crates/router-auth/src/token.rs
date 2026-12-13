@@ -91,6 +91,9 @@ mod tests {
 
         headers.clear();
         headers.insert("x-api-key", HeaderValue::from_static("rk_x"));
-        assert_eq!(routing_token_from_headers(&headers).as_deref(), Some("rk_x"));
+        assert_eq!(
+            routing_token_from_headers(&headers).as_deref(),
+            Some("rk_x")
+        );
     }
 }

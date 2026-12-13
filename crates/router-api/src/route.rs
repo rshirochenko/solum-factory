@@ -352,6 +352,7 @@ mod tests {
             db: None,
             routing: RouteServices::default(),
             providers: std::sync::Arc::new(router_providers::ProviderRegistry::empty()),
+            telemetry: None,
         };
         (state, raw)
     }

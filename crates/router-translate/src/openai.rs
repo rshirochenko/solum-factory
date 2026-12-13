@@ -64,12 +64,8 @@ pub enum OpenAiMessageContent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OpenAiContentPart {
-    Text {
-        text: String,
-    },
-    ImageUrl {
-        image_url: OpenAiImageUrl,
-    },
+    Text { text: String },
+    ImageUrl { image_url: OpenAiImageUrl },
 }
 
 /// OpenAI image_url part payload.

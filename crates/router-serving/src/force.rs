@@ -18,7 +18,12 @@ pub fn resolve_force_model(
         return Ok(None);
     };
 
-    if turn.request.candidates.hard_filter_violation(model_id).is_some() {
+    if turn
+        .request
+        .candidates
+        .hard_filter_violation(model_id)
+        .is_some()
+    {
         return Err(ServingError::ForceModelExcluded {
             model: model_id.to_string(),
         });
@@ -43,11 +48,11 @@ pub fn resolve_force_model(
         });
     }
 
-    let preferred = turn
+    let preferred = turn.request.preferred_provider.as_deref().or(turn
         .request
+        .candidates
         .preferred_provider
-        .as_deref()
-        .or(turn.request.candidates.preferred_provider.as_deref());
+        .as_deref());
 
     let Some(binding) = model.binding_preferring(preferred) else {
         return Err(ServingError::ForceModelExcluded {

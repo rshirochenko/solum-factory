@@ -5,11 +5,13 @@ use axum::{extract::State, http::StatusCode, Json};
 use router_auth::{AuthStore, HasAuthStore};
 use router_db::DbPool;
 use router_providers::ProviderRegistry;
+use router_telemetry::TelemetrySink;
 use serde::{Deserialize, Serialize};
 
 use crate::route::RouteServices;
+use crate::sessions::HasTelemetrySink;
 
-/// Shared process state for health / auth / routing / providers.
+/// Shared process state for health / auth / routing / providers / telemetry.
 #[derive(Clone)]
 pub struct AppState {
     /// Optional auth store (`DbAuthStore` or `MemoryAuthStore`).
@@ -20,6 +22,8 @@ pub struct AppState {
     pub routing: RouteServices,
     /// Upstream provider clients + API keys.
     pub providers: Arc<ProviderRegistry>,
+    /// Optional telemetry sink (in-memory for smoke; Postgres when `db` is set).
+    pub telemetry: Option<Arc<dyn TelemetrySink>>,
 }
 
 impl Default for AppState {
@@ -29,6 +33,7 @@ impl Default for AppState {
             db: None,
             routing: RouteServices::default(),
             providers: Arc::new(ProviderRegistry::empty()),
+            telemetry: None,
         }
     }
 }
@@ -42,6 +47,7 @@ impl AppState {
                 db: Some(pool),
                 routing: RouteServices::default(),
                 providers: Arc::new(ProviderRegistry::empty()),
+                telemetry: None,
             },
             None => Self::default(),
         }
@@ -56,6 +62,12 @@ impl AppState {
 impl HasAuthStore for AppState {
     fn auth_store(&self) -> Option<&dyn AuthStore> {
         self.auth.as_deref()
+    }
+}
+
+impl HasTelemetrySink for AppState {
+    fn telemetry_sink(&self) -> Option<&dyn TelemetrySink> {
+        self.telemetry.as_deref()
     }
 }
 
