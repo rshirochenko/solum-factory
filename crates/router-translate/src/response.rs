@@ -1,6 +1,4 @@
-use crate::anthropic::{
-    AnthropicContentBlock, AnthropicMessagesResponse, AnthropicUsage,
-};
+use crate::anthropic::{AnthropicContentBlock, AnthropicMessagesResponse, AnthropicUsage};
 use crate::error::TranslateError;
 use crate::openai::{
     OpenAiChatMessage, OpenAiChatResponse, OpenAiChoice, OpenAiMessageContent, OpenAiToolCall,

@@ -27,10 +27,7 @@ pub const API_TOKEN_SUFFIX_LEN: usize = 4;
 /// Matches upstream Weave `GenerateID`: `{prefix}_` + 24 alphanumeric chars
 /// drawn with rejection sampling so every alphabet character is equally likely.
 pub fn generate_id(prefix: &str) -> String {
-    assert!(
-        prefix.len() <= 10,
-        "prefix must be 10 characters or less"
-    );
+    assert!(prefix.len() <= 10, "prefix must be 10 characters or less");
 
     let mut out = String::with_capacity(prefix.len() + 1 + ID_LENGTH);
     out.push_str(prefix);
@@ -153,7 +150,10 @@ mod tests {
                 biased += 1;
             }
         }
-        assert_eq!(biased, 0, "first 8 alphabet characters must not be over-represented");
+        assert_eq!(
+            biased, 0,
+            "first 8 alphabet characters must not be over-represented"
+        );
     }
 
     #[test]

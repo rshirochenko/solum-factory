@@ -22,7 +22,7 @@ router-telemetry = { path = "../router-telemetry" }
 router-translate = { path = "../router-translate" }
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 uuid.workspace = true
 
 [dev-dependencies]

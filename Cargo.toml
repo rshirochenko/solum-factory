@@ -15,6 +15,7 @@ members = [
     "crates/router-ui",
     "crates/router-config",
     "crates/router-telemetry",
+    "crates/router-worker",
 ]
 
 [workspace.package]
@@ -31,14 +32,18 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 axum = "0.8"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+# default-features = false so wasm32 (Cloudflare Workers) can depend on
+# router-core / router-hmm without pulling mio/net. Native crates opt into
+# rt-multi-thread / net / signal / time explicitly.
+tokio = { version = "1", default-features = false }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace"] }
 http-body-util = "0.1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "chrono", "json", "uuid"] }
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
-uuid = { version = "1", features = ["serde", "v4"] }
+# `js` enables wasm32 randomness for Cloudflare Workers without affecting native.
+uuid = { version = "1", features = ["serde", "v4", "js"] }
 moka = { version = "0.12", features = ["future"] }
 sha2 = "0.10"
 hex = "0.4"

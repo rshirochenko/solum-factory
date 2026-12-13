@@ -4,9 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use router_classifier::{
-    ClassificationFacts, ClassifyRequest, ClassifierClient, ClassifierError,
-};
+use router_classifier::{ClassificationFacts, ClassifierClient, ClassifierError, ClassifyRequest};
 use router_core::{
     Catalog, Decision, Request, RouteCtx, RouteError, RoutingMetadata, Strategy, Tier,
 };
@@ -24,10 +22,7 @@ pub struct HmmStrategy<C: ClassifierClient> {
 
 impl<C: ClassifierClient> HmmStrategy<C> {
     pub fn new(classifier: Arc<C>, config: HmmConfig) -> Self {
-        Self {
-            classifier,
-            config,
-        }
+        Self { classifier, config }
     }
 
     pub fn with_defaults(classifier: Arc<C>) -> Self {
@@ -99,7 +94,12 @@ impl<C: ClassifierClient> HmmStrategy<C> {
             facts,
             self.config.quality_bias,
         )?;
-        Ok(decision_from_arm(arm, facts, &candidates.models, "hmm_selection"))
+        Ok(decision_from_arm(
+            arm,
+            facts,
+            &candidates.models,
+            "hmm_selection",
+        ))
     }
 
     fn fallback_decision(
@@ -118,7 +118,11 @@ impl<C: ClassifierClient> HmmStrategy<C> {
                 if let Some(decision) = pin_fallback(req) {
                     return Ok(decision);
                 }
-                baseline_fallback(ctx.catalog.as_ref(), req, self.config.baseline_model.as_deref())
+                baseline_fallback(
+                    ctx.catalog.as_ref(),
+                    req,
+                    self.config.baseline_model.as_deref(),
+                )
             }
         }
     }
@@ -339,8 +343,8 @@ pub async fn classify_and_select<C: ClassifierClient>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use router_classifier::{HeuristicFeatureClassifier, StubClassifier};
     use chrono::Utc;
+    use router_classifier::{HeuristicFeatureClassifier, StubClassifier};
     use router_core::{
         Candidates, NewSessionPin, SessionPin, StaticCatalog, DEFAULT_PIN_TTL, SESSION_KEY_LEN,
     };
@@ -410,11 +414,7 @@ mod tests {
         let req = sample_request();
 
         let low = strategy
-            .route_with_classify(
-                &ctx,
-                req.clone(),
-                ClassifyRequest::from_prompt("hi"),
-            )
+            .route_with_classify(&ctx, req.clone(), ClassifyRequest::from_prompt("hi"))
             .await
             .unwrap();
         let high = strategy
@@ -437,7 +437,12 @@ mod tests {
         let low_tier = StaticCatalog.by_id(&low.model).unwrap().tier;
         let high_tier = StaticCatalog.by_id(&high.model).unwrap().tier;
         assert!(tier_rank(high_tier) >= tier_rank(low_tier));
-        assert!(high.reason.contains("high") || high.metadata.as_ref().unwrap().policy_group.as_deref() == Some("high") || high.effort == "high" || matches!(high_tier, Tier::Mid | Tier::High));
+        assert!(
+            high.reason.contains("high")
+                || high.metadata.as_ref().unwrap().policy_group.as_deref() == Some("high")
+                || high.effort == "high"
+                || matches!(high_tier, Tier::Mid | Tier::High)
+        );
     }
 
     fn tier_rank(tier: Tier) -> i32 {
@@ -539,27 +544,16 @@ mod tests {
         };
 
         // Warm once.
-        let _ = classify_and_select(
-            &classifier,
-            &StaticCatalog,
-            &candidates,
-            &classify,
-            0.7,
-        )
-        .await
-        .unwrap();
+        let _ = classify_and_select(&classifier, &StaticCatalog, &candidates, &classify, 0.7)
+            .await
+            .unwrap();
 
         let mut max = Duration::ZERO;
         for _ in 0..200 {
-            let (_, _, elapsed) = classify_and_select(
-                &classifier,
-                &StaticCatalog,
-                &candidates,
-                &classify,
-                0.7,
-            )
-            .await
-            .unwrap();
+            let (_, _, elapsed) =
+                classify_and_select(&classifier, &StaticCatalog, &candidates, &classify, 0.7)
+                    .await
+                    .unwrap();
             max = max.max(elapsed);
         }
         assert!(

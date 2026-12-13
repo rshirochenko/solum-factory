@@ -16,7 +16,10 @@ pub fn admin_api_router() -> Router<AdminUiState> {
         .route("/admin/v1/auth/logout", post(auth::logout))
         .route("/admin/v1/auth/me", get(auth::me))
         .route("/admin/v1/status", get(status::status))
-        .route("/admin/v1/keys", get(keys::list_keys).post(keys::create_key))
+        .route(
+            "/admin/v1/keys",
+            get(keys::list_keys).post(keys::create_key),
+        )
         .route("/admin/v1/keys/{id}", delete(keys::revoke_key))
         .route("/admin/v1/byok", get(byok::list_byok))
         .route(
