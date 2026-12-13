@@ -11,7 +11,8 @@ triggers:
 ---
 A pull request received `factory:verify`.
 
-Enter the blueprint at `verify`. Drive `.cursor/skills/verify-solum/` and
-`skills/ping-pong-verify` against the PR head. Retain evidence. On failure,
-report the failing command and the smallest fix; on success, continue toward
-`learn` then `handoff` when the runtime follows outgoing edges.
+Enter the blueprint at `verify`. Drive the canonical factory recipe
+`skills/ping-pong-verify` (and `.cursor/skills/verify-solum/` when present)
+against the PR head. Retain evidence. On failure, report the failing command
+and the smallest fix; on success, continue toward `learn` then `handoff` when
+the runtime follows outgoing edges.

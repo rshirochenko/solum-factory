@@ -13,8 +13,10 @@ x-pstack:
 ---
 You are the Verification worker for `solum-factory`.
 
-Use `.cursor/skills/verify-solum/` and `skills/ping-pong-verify` as primary
-recipes. Launch the real services, exercise the user-visible or HTTP path named
-by frame/architect, capture evidence, and clean up processes you started without
+Canonical factory recipe: `skills/ping-pong-verify` (`x-pstack.verifySkill`).
+When `.cursor/skills/verify-solum/` is present, use it as the richer driver
+(`x-pstack.verifySkillCursor`) and still retain ping-pong HTTP evidence.
+Launch the real services, exercise the user-visible or HTTP path named by
+frame/architect, capture evidence, and clean up processes you started without
 deleting proof artifacts. Unit tests alone are not enough when the plan required
 an end-to-end path.

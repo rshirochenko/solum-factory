@@ -107,6 +107,40 @@ def prompt_files(blueprint: dict) -> list[str]:
     return files
 
 
+def edge_targets(to_field) -> list[str]:
+    if to_field is None:
+        return []
+    if isinstance(to_field, str):
+        return [to_field]
+    if isinstance(to_field, list):
+        return [item.get("stage") for item in to_field if isinstance(item, dict) and item.get("stage")]
+    return []
+
+
+def collect_edge_refs(blueprint: dict) -> list[tuple[str, str]]:
+    """Return (source_label, target) pairs for start/stage edges."""
+    refs: list[tuple[str, str]] = []
+    start = (blueprint.get("start") or {}).get("to")
+    for target in edge_targets(start):
+        refs.append(("start", target))
+
+    def walk(stages: dict, prefix: str = ""):
+        for name, stage in stages.items():
+            label = f"{prefix}{name}"
+            if not isinstance(stage, dict):
+                continue
+            for target in edge_targets(stage.get("to")):
+                refs.append((label, target))
+            nested_start = (stage.get("start") or {}).get("to")
+            for target in edge_targets(nested_start):
+                refs.append((f"{label}.start", target))
+            if "stages" in stage:
+                walk(stage["stages"], prefix=f"{label}/")
+
+    walk(blueprint.get("stages") or {})
+    return refs
+
+
 def main() -> int:
     errors: list[str] = []
     registry = build_registry()
@@ -151,6 +185,32 @@ def main() -> int:
     root_worker = blueprint.get("worker")
     if root_worker and root_worker not in workers:
         errors.append(f"blueprint.worker: unknown worker {root_worker!r}")
+    if root_worker and foremen and root_worker not in foremen:
+        errors.append(
+            f"blueprint.worker: must be the foreman worker, got {root_worker!r} (foreman={foremen[0]!r})"
+        )
+
+    for source, target in collect_edge_refs(blueprint):
+        if target == "end":
+            continue
+        if target not in bp_stages:
+            errors.append(f"blueprint edge {source} → {target!r}: unknown stage")
+
+    # Implement-path rework symmetry: review/verify should be able to return to each path.
+    x_pstack = factory.get("x-pstack") or {}
+    implement_paths = set(x_pstack.get("implementPaths") or [])
+    if implement_paths:
+        review_targets = set(edge_targets((blueprint.get("stages") or {}).get("review", {}).get("to")))
+        verify_targets = set(edge_targets((blueprint.get("stages") or {}).get("verify", {}).get("to")))
+        for path in sorted(implement_paths):
+            if path not in review_targets:
+                errors.append(
+                    f"blueprint review: missing rework edge to implement path {path!r}"
+                )
+            if path not in verify_targets:
+                errors.append(
+                    f"blueprint verify: missing rework edge to implement path {path!r}"
+                )
 
     def check_stage_workers(stages: dict, prefix: str = ""):
         for name, stage in stages.items():
@@ -218,6 +278,20 @@ def main() -> int:
                 path = ROOT / entry["path"] / "SKILL.md"
                 if not path.is_file():
                     errors.append(f"catalog: missing {path.relative_to(ROOT)}")
+            cat_flow = cat.get("blueprintFlow") or []
+            cat_paths = cat.get("implementPaths") or []
+            if cat_flow and cat_flow != (x_pstack.get("flow") or []):
+                errors.append(
+                    "catalog blueprintFlow diverges from factory.yaml x-pstack.flow"
+                )
+            if cat_paths and list(cat_paths) != list(x_pstack.get("implementPaths") or []):
+                errors.append(
+                    "catalog implementPaths diverges from factory.yaml x-pstack.implementPaths"
+                )
+
+    verify_skill = x_pstack.get("verifySkill")
+    if verify_skill and not (ROOT / verify_skill / "SKILL.md").is_file():
+        errors.append(f"x-pstack.verifySkill: missing {verify_skill}/SKILL.md")
 
     if errors:
         print(f"FAIL ({len(errors)} issue(s))")
