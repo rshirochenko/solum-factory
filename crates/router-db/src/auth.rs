@@ -137,6 +137,24 @@ pub async fn soft_delete_api_keys_for_installation(
     pool: &PgPool,
     installation_id: Uuid,
 ) -> Result<u64, DbError> {
+    soft_delete_api_keys_for_installation_exec(pool, installation_id).await
+}
+
+/// Soft-delete active API keys inside an open transaction.
+pub async fn soft_delete_api_keys_for_installation_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    installation_id: Uuid,
+) -> Result<u64, DbError> {
+    soft_delete_api_keys_for_installation_exec(&mut **tx, installation_id).await
+}
+
+async fn soft_delete_api_keys_for_installation_exec<'e, E>(
+    executor: E,
+    installation_id: Uuid,
+) -> Result<u64, DbError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     let result = sqlx::query(
         r#"
         UPDATE router.model_router_api_keys
@@ -146,13 +164,28 @@ pub async fn soft_delete_api_keys_for_installation(
         "#,
     )
     .bind(installation_id)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(result.rows_affected())
 }
 
 /// Insert a new API key row (hash only; plaintext is never stored).
 pub async fn create_api_key(pool: &PgPool, params: CreateApiKey) -> Result<ApiKey, DbError> {
+    create_api_key_exec(pool, params).await
+}
+
+/// Insert an API key inside an open transaction.
+pub async fn create_api_key_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    params: CreateApiKey,
+) -> Result<ApiKey, DbError> {
+    create_api_key_exec(&mut **tx, params).await
+}
+
+async fn create_api_key_exec<'e, E>(executor: E, params: CreateApiKey) -> Result<ApiKey, DbError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     let scope = if params.scope.is_empty() {
         "routing".to_string()
     } else {
@@ -190,7 +223,7 @@ pub async fn create_api_key(pool: &PgPool, params: CreateApiKey) -> Result<ApiKe
     .bind(&params.key_suffix)
     .bind(params.created_by.as_deref())
     .bind(&scope)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
     Ok(row)
 }
