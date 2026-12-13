@@ -40,6 +40,18 @@ impl ProviderByteStream {
         }
     }
 
+    /// Test / DI helper: wrap an arbitrary byte stream.
+    pub fn from_stream<S>(status: StatusCode, headers: HeaderMap, stream: S) -> Self
+    where
+        S: Stream<Item = Result<Bytes, ProviderError>> + Send + 'static,
+    {
+        Self {
+            status,
+            headers,
+            inner: Box::pin(stream),
+        }
+    }
+
     /// Consume into the raw byte stream.
     pub fn into_stream(self) -> Pin<Box<dyn Stream<Item = Result<Bytes, ProviderError>> + Send>> {
         self.inner

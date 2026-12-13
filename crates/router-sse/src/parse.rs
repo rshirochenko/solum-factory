@@ -42,14 +42,32 @@ impl SseParser {
         Self::default()
     }
 
+    /// Soft cap on buffered incomplete-frame bytes (resync after oversized input).
+    pub const MAX_PENDING: usize = 1024 * 1024;
+
     /// Push a TCP/HTTP body chunk and return any complete frames.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<SseFrame>, SseError> {
         self.buf.extend_from_slice(chunk);
+        if self.buf.len() > Self::MAX_PENDING {
+            self.buf.clear();
+            return Err(SseError::Parse(format!(
+                "sse pending buffer exceeded {} bytes",
+                Self::MAX_PENDING
+            )));
+        }
         let mut frames = Vec::new();
         while let Some((frame_end, consumed)) = split_next(&self.buf) {
-            let frame = parse_frame(&self.buf[..frame_end])?;
-            frames.push(frame);
-            self.buf.drain(..consumed);
+            match parse_frame(&self.buf[..frame_end]) {
+                Ok(frame) => {
+                    frames.push(frame);
+                    self.buf.drain(..consumed);
+                }
+                Err(err) => {
+                    // Drain the bad frame so subsequent chunks cannot re-hit it.
+                    self.buf.drain(..consumed);
+                    return Err(err);
+                }
+            }
         }
         Ok(frames)
     }
@@ -267,5 +285,19 @@ mod tests {
         let frames = p.push(&bytes).unwrap();
         assert_eq!(frames[0].event.as_deref(), Some("message_stop"));
         assert_eq!(frames[0].data, "{\"type\":\"message_stop\"}");
+    }
+
+    #[test]
+    fn parse_error_drains_bad_frame() {
+        let mut p = SseParser::new();
+        // Complete frame with invalid UTF-8 in the body.
+        let err = p
+            .push(b"data: bad\xff\n\ndata: good\n\n")
+            .expect_err("invalid utf-8");
+        assert!(err.to_string().contains("utf-8"));
+        assert_eq!(p.pending_len(), "data: good\n\n".len());
+        let frames = p.push(b"").unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].data, "good");
     }
 }

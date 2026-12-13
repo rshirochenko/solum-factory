@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -191,7 +192,8 @@ where
         let mut inner = state?;
         match timeout(idle, inner.next()).await {
             Ok(Some(Ok(bytes))) => Some((Ok(bytes), Some(inner))),
-            Ok(Some(Err(err))) => Some((Err(SseError::Failed(err.to_string())), Some(inner))),
+            // Drop upstream on error / idle so the connection is cancelled.
+            Ok(Some(Err(err))) => Some((Err(SseError::Failed(err.to_string())), None)),
             Ok(None) => None,
             Err(_) => Some((Err(SseError::IdleTimeout(idle)), None)),
         }
@@ -200,6 +202,7 @@ where
 
 /// Wrap an upstream byte stream with idle-timeout + pass-through observation.
 ///
+/// Terminates after the first upstream / parse error (no infinite error spam).
 /// When the returned stream is dropped (client disconnect), the upstream
 /// `inner` stream is dropped too — no leaked tasks, no panic.
 pub fn passthrough_with_idle<S, E>(
@@ -210,11 +213,28 @@ where
     S: Stream<Item = Result<Bytes, E>> + Unpin + Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
-    let mut forwarder = PassthroughForwarder::new();
-    with_idle_timeout(inner, idle).map(move |item| match item {
-        Ok(bytes) => forwarder.observe(bytes),
-        Err(err) => Err(err),
-    })
+    let forwarder = Arc::new(Mutex::new(PassthroughForwarder::new()));
+    let push_f = Arc::clone(&forwarder);
+    let finish_f = Arc::clone(&forwarder);
+    map_upstream_stream(
+        inner,
+        idle,
+        move |chunk| {
+            let observed = push_f
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .observe(Bytes::copy_from_slice(chunk))?;
+            Ok(vec![observed])
+        },
+        move || {
+            Ok(finish_f
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .finish()?
+                .into_iter()
+                .collect::<Vec<_>>())
+        },
+    )
 }
 
 /// Map an upstream byte stream through push/finish callbacks with idle timeout.
@@ -309,6 +329,10 @@ struct MapState<P, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll};
+
     use futures_util::stream;
 
     #[test]
@@ -362,5 +386,65 @@ mod tests {
         let first = s.next().await.unwrap().unwrap();
         assert!(!first.is_empty());
         drop(s); // client disconnect
+    }
+
+    /// Upstream stream that records Drop — proves client disconnect cancels upstream.
+    struct DropTrackStream {
+        items: VecDeque<Result<Bytes, String>>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Stream for DropTrackStream {
+        type Item = Result<Bytes, String>;
+
+        fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready(self.items.pop_front())
+        }
+    }
+
+    impl Drop for DropTrackStream {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn client_disconnect_cancels_upstream() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let upstream = DropTrackStream {
+            items: VecDeque::from([
+                Ok(Bytes::from_static(b"data: {\"a\":1}\n\n")),
+                Ok(Bytes::from_static(b"data: more\n\n")),
+                Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+            ]),
+            dropped: Arc::clone(&dropped),
+        };
+        let mut s = Box::pin(passthrough_with_idle(upstream, Duration::from_secs(5)));
+        let first = s.next().await.unwrap().unwrap();
+        assert!(!first.is_empty());
+        assert!(
+            !dropped.load(Ordering::SeqCst),
+            "upstream must stay alive while client reads"
+        );
+        drop(s); // client disconnect mid-stream
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "upstream must be dropped when client disconnects"
+        );
+    }
+
+    #[tokio::test]
+    async fn passthrough_terminates_after_upstream_error() {
+        let upstream = stream::iter(vec![
+            Ok::<Bytes, String>(Bytes::from_static(b"data: ok\n\n")),
+            Err("boom".into()),
+            Ok(Bytes::from_static(b"data: should-not-appear\n\n")),
+        ]);
+        let mut s = Box::pin(passthrough_with_idle(upstream, Duration::from_secs(5)));
+        let first = s.next().await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&first).contains("ok"));
+        let err = s.next().await.unwrap().unwrap_err();
+        assert!(err.to_string().contains("boom"));
+        assert!(s.next().await.is_none(), "stream must end after error");
     }
 }

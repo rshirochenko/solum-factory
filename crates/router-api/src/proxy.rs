@@ -14,8 +14,8 @@ use futures_util::stream::{Stream, StreamExt};
 use router_auth::AuthContext;
 use router_providers::{ProviderByteStream, ProviderError};
 use router_sse::{
-    map_upstream_stream, with_idle_timeout, AnthropicToOpenAiSse, OpenAiToAnthropicSse,
-    PassthroughForwarder, SseError, DEFAULT_SSE_IDLE_TIMEOUT,
+    map_upstream_stream, passthrough_with_idle, AnthropicToOpenAiSse, OpenAiToAnthropicSse,
+    SseError, DEFAULT_SSE_IDLE_TIMEOUT,
 };
 use router_translate::{
     anthropic_to_openai_request, anthropic_to_openai_response, openai_to_anthropic_request,
@@ -400,15 +400,19 @@ fn passthrough_byte_stream(
     upstream: ProviderByteStream,
     idle: Duration,
 ) -> impl Stream<Item = Result<Bytes, Infallible>> + Send {
-    let timed = with_idle_timeout(upstream, idle);
-    let mut forwarder = PassthroughForwarder::new();
-    timed.map(move |item| {
+    // Terminates after the first error (one SSE error comment, then EOF).
+    let mut emitted_error = false;
+    passthrough_with_idle(upstream, idle).map(move |item| {
         let out = match item {
-            Ok(bytes) => match forwarder.observe(bytes) {
-                Ok(b) => b,
-                Err(err) => Bytes::from(sse_error_frame(&err)),
-            },
-            Err(err) => Bytes::from(sse_error_frame(&err)),
+            Ok(bytes) => bytes,
+            Err(err) => {
+                if emitted_error {
+                    Bytes::new()
+                } else {
+                    emitted_error = true;
+                    Bytes::from(sse_error_frame(&err))
+                }
+            }
         };
         Ok::<Bytes, Infallible>(out)
     })
@@ -424,10 +428,18 @@ where
     P: FnMut(&[u8]) -> Result<Vec<Bytes>, SseError> + Send + 'static,
     F: FnMut() -> Result<Vec<Bytes>, SseError> + Send + 'static,
 {
-    map_upstream_stream(upstream, idle, push, finish).map(|item| {
+    let mut emitted_error = false;
+    map_upstream_stream(upstream, idle, push, finish).map(move |item| {
         let out = match item {
             Ok(bytes) => bytes,
-            Err(err) => Bytes::from(sse_error_frame(&err)),
+            Err(err) => {
+                if emitted_error {
+                    Bytes::new()
+                } else {
+                    emitted_error = true;
+                    Bytes::from(sse_error_frame(&err))
+                }
+            }
         };
         Ok::<Bytes, Infallible>(out)
     })

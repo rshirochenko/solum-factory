@@ -25,6 +25,8 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone)]
 pub struct AnthropicClient {
     http: Client,
+    /// Streaming client: connect timeout only (no whole-response timeout).
+    http_stream: Client,
     base_url: String,
 }
 
@@ -36,8 +38,15 @@ impl AnthropicClient {
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
             .build()
             .map_err(|err| ProviderError::Network(err.to_string()))?;
+        // SSE bodies can exceed the non-stream request timeout; idle timeout is
+        // enforced by router-sse while the connection is open.
+        let http_stream = Client::builder()
+            .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+            .build()
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
         Ok(Self {
             http,
+            http_stream,
             base_url: trim_trailing_slash(base_url.into()),
         })
     }
@@ -112,7 +121,7 @@ impl AnthropicClient {
 
         let url = format!("{}/v1/messages", self.base_url);
         let response = self
-            .http
+            .http_stream
             .post(&url)
             .header("x-api-key", api_key)
             .header("anthropic-version", ANTHROPIC_VERSION)
