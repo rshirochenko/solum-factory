@@ -11,9 +11,10 @@ inside Open Factory Spec YAML (`factory.yaml`, `stages/`, `workers/`, `skills/ps
 ## Agent expectations
 
 - Install the plugin once per Cursor workspace with `/add-plugin pstack` if slash skills like `/poteto-mode` are missing. Factory runs load the embedded copies under `skills/pstack/`.
-- For non-trivial implementation, bug fix, refactor, review, or verification work, follow the blueprint flow: **frame → recall/how → architect → implement(+swarm/arena/tdd) → review → verify → learn → merge → handoff**.
+- For large ports: **Spec → Gate → Breakdown → Issues → Implement → Review → Verify → Learn → Auto-merge**.
+- For labeled issue pickup: **frame → recall/how → architect → implement(+swarm/arena/tdd) → review → verify → learn → merge → handoff**.
 - Auto-merge green PRs per `x-pstack.mergePolicy` (squash). Do not ask chat to approve an already-green merge; escalate only when blocked.
-- Prefer project verification via `.cursor/skills/verify-solum/` after behavior-changing edits to the ping-pong app.
+- Prefer `skills/router-verify` (and `.cursor/skills/verify-solum/` while ping-pong remains) after behavior-changing edits.
 - Keep factory worker prompts, stages, scorers, and pstack skills aligned. See `skills/pstack-index/catalog.yaml`.
 - Model routing: `.cursor/rules/pstack-models.mdc` and `factory.yaml` `x-pstack.roleModels`.
 - Do not weaken tests, typechecks, or verification recipes to make a change look green.

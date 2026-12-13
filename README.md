@@ -1,12 +1,10 @@
 # solum-factory
 
-Origin repository that combines three layers:
+GitHub software factory for Solum — Open Factory Spec + embedded pstack, targeting
+the Weave Router Rust port. The ping-pong Axum + Vite starter remains on `main`
+until a later issue retires it.
 
-1. **pstack** — Cursor agent workflows, principles, and poteto-mode playbooks
-2. **open-factory-spec** — declarative software-factory definition (`factory.yaml` and friends)
-3. **Ping-pong starter app** — Rust (Axum) backend + React/TypeScript/Tailwind frontend
-
-Repository: `https://origin.cursor.com/git/roman-mkbxt/solum-factory.git`
+Repository: `https://github.com/rshirochenko/solum-factory`
 
 ## Layout
 
@@ -14,23 +12,25 @@ Repository: `https://origin.cursor.com/git/roman-mkbxt/solum-factory.git`
 solum-factory/
 ├── AGENTS.md
 ├── factory.yaml                       # Open Factory Spec root + x-pstack routing
-├── stages/                            # pstack-encoded blueprint prompts
-├── workers/                           # foreman, architect, implementers, reviewer, verifier, learner
-├── runners/linux-rust-node.yaml
+├── stages/                            # Spec/Gate/Breakdown + pstack blueprint prompts
+├── workers/                           # foreman, architect, implementers, reviewer, verifier, learner, merger
+├── runners/linux-rust.yaml            # Rust + Python3 (validate) + Docker; no Node
 ├── skills/
 │   ├── pstack/                        # embedded pstack skills + principle-* leaves
 │   ├── pstack-index/                  # catalog.yaml mapping skills → stages
 │   ├── pstack-workflow/               # stage ↔ playbook bridge
-│   └── ping-pong-verify/
+│   ├── router-verify/                 # canonical factory verify stub
+│   └── ping-pong-verify/              # transitional starter HTTP recipe
 ├── scorers/                           # prove-it-works, blast-radius, behavior-tests, …
-├── automations/                       # issue-to-pr, pr-review, verify-on-push
+├── automations/                       # issue-to-pr, pr-review, verify-on-push, auto-merge
 ├── schemas/                           # open-factory-spec JSON Schema 0.1 (validation)
-├── scripts/validate_factory.py
+├── scripts/validate_factory.py        # KEEP — Python factory/schema check only
 ├── .cursor/
 │   ├── rules/pstack*.mdc
 │   └── skills/verify-solum/
-├── backend/
-└── frontend/
+├── docs/specs/
+├── backend/                           # transitional ping-pong
+└── frontend/                          # transitional (Gate: product UI becomes Rust /ui)
 ```
 
 ## How pstack lives inside open-factory-spec
@@ -40,7 +40,7 @@ Everything stays inside Open Factory Spec conventions:
 | Spec resource | Format | pstack content |
 |---|---|---|
 | `factory.yaml` | YAML | Blueprint graph + `x-pstack` role→model map and flow metadata |
-| `stages/*.md` | Markdown prompts | poteto-mode stage procedures |
+| `stages/*.md` | Markdown prompts | Spec/Gate/Breakdown + poteto-mode stage procedures |
 | `workers/*/worker.md` | YAML frontmatter + prompt | Roles, models, `x-pstack.skills` |
 | `skills/**/SKILL.md` | Agent Skills (YAML frontmatter) | Full skill pack under `skills/pstack/` |
 | `skills/pstack-index/catalog.yaml` | YAML companion | Structured inventory of all skills/principles |
@@ -48,12 +48,15 @@ Everything stays inside Open Factory Spec conventions:
 | `automations/*/automation.md` | YAML frontmatter + prompt | Event entry into blueprint stages |
 | `runners/*.yaml` | YAML | Execution sandbox |
 
-### Blueprint flow
+### Operating flow
 
 ```text
+Spec → Gate → Breakdown → Issues (factory:router / factory:solum)
+        │
+        ▼
 frame ─┬─ handoff
        ├─ recall ─┬─ how → architect ─┬─ implement ────────┐
-       ├─ how ────┘                   ├─ implement-swarm ──┤
+       ├─ how ────┘                   ├─ implement-swarm ──┤  (parallelism ≤ 3)
        ├─ architect ──────────────────├─ implement-arena ──┼─ review → verify → learn → merge → handoff
        └─ implement ──────────────────└─ implement-tdd ────┘
                                                               │
@@ -61,7 +64,7 @@ frame ─┬─ handoff
                                                          (only if blocked)
 ```
 
-Decision gates are natural-language `to` edges in `factory.yaml` (same mechanism as open-factory-spec blueprints).
+Decision gates are natural-language `to` edges in `factory.yaml` (same mechanism as open-factory-spec blueprints). The Spec/`gate` human-approval gate pauses for Roman in Grok Bot before Breakdown files issues.
 
 ### Auto-merge
 
@@ -80,28 +83,28 @@ Flow: after `learn`, the `merger` worker runs `stages/merge.md`. If review + ver
 
 ### Workers and model routing
 
-`factory.yaml` `x-pstack.roleModels` mirrors `.cursor/rules/pstack-models.mdc` (`budget: large` / xhigh):
+`factory.yaml` `x-pstack.roleModels` mirrors `.cursor/rules/pstack-models.mdc` (`budget: large` / xhigh; `defaults` / `implementParallelism`: **3**):
 
 | Worker | pstack role | Model (single-seat default) |
 |---|---|---|
-| foreman | judgment and prose | `claude-opus-5-5-xhigh-fast` |
-| architect | feature, refactoring | `claude-opus-5-5-xhigh-fast` |
-| implementer | feature, refactoring (also bug-fix / perf-issue / hillclimb via `implementerAlternateRoles`) | `claude-opus-5-5-xhigh-fast` |
-| swarm-worker | swarm workers | `claude-opus-5-5-high-fast` |
-| arena-runner | arena runners (panel in `x-pstack`) | `claude-opus-5-5-high-fast` |
-| reviewer | interrogate reviewers (panel) | `claude-opus-5-5-high-fast` |
-| verifier | swarm workers (prove-it-works model tier) | `claude-opus-5-5-high-fast` |
-| learner | judgment and prose | `claude-opus-5-5-xhigh-fast` |
-| merger | swarm workers | `claude-opus-5-5-high-fast` |
+| foreman | judgment and prose | `gpt-6.3-astra` |
+| architect | judgment and prose | `gpt-6.3-astra` |
+| implementer | feature, refactoring (also bug-fix / perf-issue / hillclimb via `implementerAlternateRoles`) | `gpt-6.2-sol` |
+| swarm-worker | swarm workers | `gpt-6.2-sol` |
+| arena-runner | arena runners (panel in `x-pstack`) | `gpt-6.2-sol` |
+| reviewer | interrogate reviewers (lead + challenger panel) | `gpt-6.3-astra` |
+| verifier | swarm workers | `gpt-6.2-sol` |
+| learner | judgment and prose | `gpt-6.3-astra` |
+| merger | swarm workers | `gpt-6.2-sol` |
 
-Panel roles keep the multi-model list under `x-pstack` because a worker file binds one runtime `model`.
+Panel roles keep the multi-model list under `x-pstack` because a worker file binds one runtime `model`. Review lead is `gpt-6.3-astra` with `gpt-6.2-sol` challenger.
 
 ### Skills and principles
 
 - **Embedded pack:** `skills/pstack/` (principles + utilities/playbooks from upstream pstack)
 - **Catalog:** `skills/pstack-index/catalog.yaml` lists every skill and maps them to stages
-- **Canonical factory verify:** `skills/ping-pong-verify` (`x-pstack.verifySkill`)
-- **Cursor-local verify:** `.cursor/skills/verify-solum/` when present (`x-pstack.verifySkillCursor`)
+- **Canonical factory verify:** `skills/router-verify` (`x-pstack.verifySkill`)
+- **Transitional ping-pong verify:** `skills/ping-pong-verify` + `.cursor/skills/verify-solum/` while the starter remains
 
 ### Scorers (quality gates)
 
@@ -127,12 +130,27 @@ Panel roles keep the multi-model list under `x-pstack` because a worker file bin
 | `/add-plugin pstack` | Interactive slash skills |
 | `.cursor/rules/pstack.mdc` | Always-on wiring |
 | `.cursor/rules/pstack-models.mdc` | Repo-local role → model map |
-| `.cursor/skills/verify-solum/` | Project verification skill |
+| `.cursor/skills/verify-solum/` | Project verification skill (ping-pong transitional) |
 | `skills/pstack/` | Factory-embedded copies for runners |
 
 Recommended interactive entrypoint: `/poteto-mode`.
 
-## Ping-pong app
+## Intake
+
+Automations target GitHub `rshirochenko/solum-factory`:
+
+| Automation | Trigger |
+|---|---|
+| `issue-to-pr` | Issue labeled `factory:solum` or `factory:router` → enter `frame` |
+| `pr-review` | PR opened / synchronized |
+| `verify-on-push` | PR labeled `factory:verify` |
+| `auto-merge` | PR labeled `factory:automerge` |
+
+## Runner
+
+`runners/linux-rust.yaml`: Rust stable, Python3 **only** for `scripts/validate_factory.py`, Docker/Compose/Postgres for integration. **No Node.js / npm / pnpm.**
+
+## Transitional ping-pong app
 
 ### Backend (`backend/`)
 
@@ -144,7 +162,7 @@ Recommended interactive entrypoint: `/poteto-mode`.
 
 ### Frontend (`frontend/`)
 
-- Vite + React + TypeScript + Tailwind CSS v4
+- Vite + React + TypeScript + Tailwind CSS v4 (to be replaced by embedded Rust `/ui` under Gate no-Node)
 - Send ping, show latest pong, latency, and recent history
 - Dev proxy: `/api` and `/healthz` → `http://127.0.0.1:8080`
 
@@ -158,7 +176,7 @@ cargo run
 # listens on :8080 (override with PORT)
 ```
 
-### Frontend
+### Frontend (transitional)
 
 ```bash
 cd frontend
@@ -170,23 +188,24 @@ npm run dev
 ## Test / verify
 
 ```bash
-# factory tree vs open-factory-spec schemas
+# factory tree vs open-factory-spec schemas (required)
 python3 scripts/validate_factory.py
 
-# backend unit/integration tests
+# backend unit/integration tests (transitional)
 cd backend && cargo test
 
-# frontend typecheck + production build
+# frontend typecheck + production build (transitional)
 cd frontend && npm run build
 
-# end-to-end API smoke (backend must be running)
+# end-to-end API smoke while ping-pong remains (backend must be running)
 ./.cursor/skills/verify-solum/scripts/smoke.sh
 ```
 
-Full agent recipe: `.cursor/skills/verify-solum/SKILL.md`.
+Canonical agent recipe: `skills/router-verify/SKILL.md`.
 
 ## Notes
 
 - Keep factory YAML/Markdown schema-valid when editing workers, scorers, or the blueprint (`schemaVersion: "0.1"`).
 - Prefer updating embedded `skills/pstack/` leaves together with stages/workers/scorers when workflow changes.
+- Spec reference: [`docs/specs/weave-router-rust-port.md`](docs/specs/weave-router-rust-port.md).
 - Upstream references: [pstack](https://github.com/cursor/plugins/tree/main/pstack), [open-factory-spec](https://github.com/warpdotdev/open-factory-spec).

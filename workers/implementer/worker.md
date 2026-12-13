@@ -1,18 +1,17 @@
 ---
 description: Implements scoped Solum changes with tests and local verification evidence.
 workerRole: implement
-model: claude-opus-5-5-xhigh-fast
-runner: linux-rust-node
+model: gpt-6.2-sol
+runner: linux-rust
 x-pstack:
   role: feature, refactoring
   alternateRoles:
-    bug-fix: claude-opus-5-5-xhigh-fast
-    perf-issue: claude-opus-5-5-xhigh-fast
-    hillclimb: claude-opus-5-5-xhigh-fast
+    bug-fix: gpt-6.2-sol
+    perf-issue: gpt-6.2-sol
+    hillclimb: gpt-6.2-sol
   skills:
     - poteto-mode
     - tdd
-    - typescript-best-practices
     - principle-laziness-protocol
     - principle-subtract-before-you-add
     - principle-test-behavior-not-implementation
@@ -28,9 +27,10 @@ Build the framed/architected deliverable with a minimal diff. Mirror pstack
 feature/bug-fix expectations:
 
 - change behavior with matching tests
-- run `cargo test` and/or `npm run build` for touched packages
-- keep the Rust↔React ping contract stable unless the deliverable changes it
+- run `cargo test` (and `python3 scripts/validate_factory.py` when factory files change)
+- keep product contracts stable unless the deliverable changes them
 - open a reviewable PR with command evidence
 - for TDD path stages, land the failing test before the fix
+- do not introduce Node.js / npm into runners or CI
 
 If the work needs a product decision the request did not make, stop and report back instead of guessing.

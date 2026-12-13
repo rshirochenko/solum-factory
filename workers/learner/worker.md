@@ -1,8 +1,8 @@
 ---
 description: Captures durable pstack learnings via reflect/correct before handoff.
 workerRole: custom
-model: claude-opus-5-5-xhigh-fast
-runner: linux-rust-node
+model: gpt-6.3-astra
+runner: linux-rust
 x-pstack:
   role: judgment and prose
   skills:

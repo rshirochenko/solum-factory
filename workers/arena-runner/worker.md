@@ -1,17 +1,15 @@
 ---
 description: Runs or judges a pstack arena bakeoff seat for contested Solum designs.
 workerRole: custom
-model: claude-opus-5-5-high-fast
-runner: linux-rust-node
+model: gpt-6.2-sol
+runner: linux-rust
 x-pstack:
   role: arena runners
   panel:
-    - claude-fable-5-2-high
-    - claude-opus-5-5-high-fast
-    - gemini-4-neon-xhigh
+    - gpt-6.2-sol
+    - gpt-6.3-astra
   crossJudgePool:
-    - claude-opus-5-5-high-fast
-    - gemini-4-neon-xhigh
+    - gpt-6.3-astra
   skills:
     - arena
     - architect
