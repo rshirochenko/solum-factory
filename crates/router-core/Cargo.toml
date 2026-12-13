@@ -7,8 +7,12 @@ publish.workspace = true
 description = "Domain types: Request, Decision, Candidates, Strategy trait"
 
 [dependencies]
+async-trait.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

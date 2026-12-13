@@ -1,10 +1,12 @@
-//! Weave Router binary — health-only Axum server for workspace scaffold.
+//! Weave Router binary — Axum serve + config / DB wiring.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use router_api::app_router;
+use router_api::{app_router, AppState};
 use router_config::Config;
+use router_core::NoopInvalidationBus;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -18,6 +20,20 @@ async fn main() -> Result<()> {
 }
 
 async fn run(config: Config) -> Result<()> {
+    // MVP: in-process no-op replaces GCP PubSub invalidation.
+    let _invalidation = NoopInvalidationBus;
+
+    let mut state = AppState::default();
+    if let Some(database_url) = config.database_url.as_deref() {
+        let pool = router_db::connect_and_migrate(database_url)
+            .await
+            .context("connect and migrate postgres")?;
+        state.db = Some(Arc::new(pool));
+        info!("postgres connected; migrations applied");
+    } else {
+        info!("DATABASE_URL unset; starting without postgres");
+    }
+
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = TcpListener::bind(addr)
         .await
@@ -26,10 +42,12 @@ async fn run(config: Config) -> Result<()> {
     info!(
         %addr,
         service = %config.service_name,
+        deployment_mode = config.deployment_mode.as_str(),
+        strategy = %config.default_strategy,
         "router listening"
     );
 
-    let app = app_router().layer(TraceLayer::new_for_http());
+    let app = app_router(state).layer(TraceLayer::new_for_http());
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -73,7 +91,7 @@ mod tests {
         http::{Request, StatusCode},
     };
     use http_body_util::BodyExt;
-    use router_api::{app_router, HealthResponse};
+    use router_api::{app_router, AppState, HealthResponse, StartupResponse};
     use tower::ServiceExt;
 
     async fn body_bytes(response: axum::response::Response) -> Vec<u8> {
@@ -88,7 +106,7 @@ mod tests {
 
     #[tokio::test]
     async fn healthz_returns_ok_json() {
-        let response = app_router()
+        let response = app_router(AppState::default())
             .oneshot(
                 Request::builder()
                     .uri("/healthz")
@@ -106,7 +124,7 @@ mod tests {
 
     #[tokio::test]
     async fn livez_returns_ok_text() {
-        let response = app_router()
+        let response = app_router(AppState::default())
             .oneshot(
                 Request::builder()
                     .uri("/livez")
@@ -122,8 +140,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startupz_reports_database_not_configured() {
+        let response = app_router(AppState::default())
+            .oneshot(
+                Request::builder()
+                    .uri("/startupz")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: StartupResponse =
+            serde_json::from_slice(&body_bytes(response).await).expect("json");
+        assert_eq!(body.status, "ok");
+        assert_eq!(body.database, "not_configured");
+    }
+
+    #[tokio::test]
     async fn ping_routes_are_gone() {
-        let response = app_router()
+        let response = app_router(AppState::default())
             .oneshot(
                 Request::builder()
                     .uri("/api/ping")
