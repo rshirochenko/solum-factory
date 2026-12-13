@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust + factory validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: smoke (wiremock)
+        run: ./scripts/smoke.sh
+
+      - name: Install Python deps for factory validate
+        run: pip3 install --user pyyaml 'jsonschema>=4.18' referencing
+
+      - name: validate factory
+        run: python3 scripts/validate_factory.py
+
+      - name: Guard — no Node toolchain in product tree
+        run: bash scripts/check_no_node.sh

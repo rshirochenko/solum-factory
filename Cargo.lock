@@ -1672,6 +1672,7 @@ dependencies = [
  "router-sse",
  "router-telemetry",
  "router-translate",
+ "router-ui",
  "serde",
  "serde_json",
  "tokio",

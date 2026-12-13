@@ -65,6 +65,8 @@ pub struct Config {
     pub baseline_model: String,
     pub session_pin_enabled: bool,
     pub admin_password: Option<String>,
+    /// 32-byte AES-256-GCM key material (64 hex chars or 32-byte base64).
+    pub encryption_key: Option<String>,
     pub cookie_insecure: bool,
     pub sse_idle_timeout_seconds: u64,
     pub provider_keys: ProviderKeys,
@@ -82,6 +84,7 @@ impl Default for Config {
             baseline_model: "claude-haiku-4-5".to_string(),
             session_pin_enabled: true,
             admin_password: None,
+            encryption_key: None,
             cookie_insecure: false,
             sse_idle_timeout_seconds: 45,
             provider_keys: ProviderKeys::default(),
@@ -144,6 +147,12 @@ impl Config {
         if let Some(password) = lookup("ROUTER_ADMIN_PASSWORD") {
             if !password.is_empty() {
                 config.admin_password = Some(password);
+            }
+        }
+
+        if let Some(key) = lookup("ROUTER_ENCRYPTION_KEY") {
+            if !key.is_empty() {
+                config.encryption_key = Some(key);
             }
         }
 
@@ -280,6 +289,10 @@ mod tests {
             ("ROUTER_BASELINE_MODEL", "gpt-4.1-nano"),
             ("ROUTER_SESSION_PIN_ENABLED", "false"),
             ("ROUTER_ADMIN_PASSWORD", "secret"),
+            (
+                "ROUTER_ENCRYPTION_KEY",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            ),
             ("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "60"),
             ("OPENAI_API_KEY", "sk-test"),
             ("OPENAI_BASE_URL", "https://openai.test"),
@@ -299,6 +312,10 @@ mod tests {
         assert_eq!(cfg.baseline_model, "gpt-4.1-nano");
         assert!(!cfg.session_pin_enabled);
         assert_eq!(cfg.admin_password.as_deref(), Some("secret"));
+        assert_eq!(
+            cfg.encryption_key.as_deref(),
+            Some("0000000000000000000000000000000000000000000000000000000000000000")
+        );
         assert_eq!(cfg.sse_idle_timeout_seconds, 60);
         assert_eq!(cfg.provider_keys.openai_api_key.as_deref(), Some("sk-test"));
         assert_eq!(

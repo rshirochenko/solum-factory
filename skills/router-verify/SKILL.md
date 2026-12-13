@@ -1,49 +1,66 @@
 ---
 name: router-verify
 description: >
-  Stub factory skill for proving the Solum Weave Router surface (Issue 01).
-  Commands grow with Issues 02–15; keep validate_factory.py and cargo-only checks.
+  Canonical pure-Rust verification recipe for the Solum Weave Router.
+  Prove health, auth, route, proxy (stream + non-stream), responses failover,
+  session cost, and admin /ui without live provider keys or Node.
 ---
-# Router verify (stub)
+# Router verify
 
-Canonical factory recipe while the ping-pong starter still exists on `main`.
-Prefer these commands over Node/`npm`. Full feature maps land in Issue 15.
+Canonical factory recipe for the Weave Router Rust port. **No Node / npm /
+pnpm / yarn.** **No Python in the router runtime** (no HMM/task-domain
+sidecars). Python is allowed only for factory YAML validation.
 
-## Factory / schema
+## Commands (run all before merge)
+
+```bash
+cargo fmt --check
+# or: cargo fmt --all -- --check
+
+cargo clippy --workspace -- -D warnings
+
+cargo test --workspace
+
+./scripts/smoke.sh
+
+python3 scripts/validate_factory.py
+```
+
+`./scripts/smoke.sh` runs the wiremock end-to-end suite
+(`cargo test -p router-api --test smoke`) covering:
+
+| Surface | Assertion |
+|---|---|
+| `GET /healthz` | `200` + `{"status":"ok"}` |
+| Auth / `GET /validate` | `401` without key; `200` with `rk_` |
+| `POST /v1/route` | Deterministic stub/HMM selection (no upstream) |
+| `POST /v1/chat/completions` | Non-stream + `stream: true` SSE; cross-provider translate |
+| `POST /v1/messages` | Non-stream + stream SSE; cross-provider translate |
+| `POST /v1/responses` | Failover when primary upstream fails |
+| `GET /v1/sessions/{id}/cost` | Telemetry aggregation scoped to key |
+| `/ui`, `/ui/login`, `/admin/v1/*` | Admin login + dashboard + status |
+
+No live OpenAI / Anthropic keys are required — upstreams are `wiremock`.
+
+## CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the same set on Linux with
+Rust stable + Python3 for `validate_factory.py` only. Workflows must not
+invoke `npm` / `node` / `pnpm` / `yarn`.
+
+## Factory / schema only
 
 ```bash
 python3 scripts/validate_factory.py
 ```
 
-Keep this Python check — factory YAML/schema only, not part of the router runtime.
+Keep this Python check — factory YAML/schema only, not part of the router
+runtime.
 
-## Rust workspace (when Cargo workspace exists)
+## Explicit non-goals
 
-```bash
-cargo test --workspace
-cargo clippy --workspace -- -D warnings
-```
-
-Until the workspace lands (Issue 02), fall back to the transitional ping-pong
-backend:
-
-```bash
-cd backend && cargo test
-```
-
-## Integration (when Compose exists)
-
-```bash
-docker compose up -d --build
-cargo test -p smoke -- --ignored
-```
-
-No `npm` / `pnpm` / `node` steps. No Python HMM/task-domain sidecars.
-
-## Transitional ping-pong proof
-
-While `backend/` + `frontend/` ping-pong remain, HTTP smoke via
-`.cursor/skills/verify-solum/scripts/smoke.sh` (or `skills/ping-pong-verify`)
-still counts as evidence for starter-path changes. Router feature maps
-(health, route decision, messages stream, chat completions, admin login)
-replace that path once the product surface moves.
+- Do **not** run `npm`, `pnpm`, `yarn`, or Node for product verification.
+- Do **not** start Python HMM / task-domain sidecars.
+- Do **not** require live provider API keys for CI or local smoke.
+- Legacy ping-pong (`skills/ping-pong-verify`, `.cursor/skills/verify-solum`)
+  is retired; use this skill only.

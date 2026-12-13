@@ -135,12 +135,22 @@ where
     Ok(Json(SessionCostResponse::from(summary)))
 }
 
-/// `GET /v1/sessions/:id/cost` for production [`AppState`] (builds a pool sink per call).
+/// `GET /v1/sessions/:id/cost` for production [`AppState`].
+///
+/// Prefers an injected [`TelemetrySink`] (smoke / in-memory), otherwise builds a
+/// [`PostgresTelemetrySink`] from the configured pool.
 pub async fn get_session_cost_app(
     State(state): State<AppState>,
     auth: AuthContext,
     Path(session_id): Path<String>,
 ) -> Result<Json<SessionCostResponse>, SessionCostError> {
+    if let Some(sink) = state.telemetry_sink() {
+        let summary = sink
+            .session_cost(auth.installation_id, auth.api_key_id, &session_id)
+            .await?;
+        return Ok(Json(SessionCostResponse::from(summary)));
+    }
+
     let Some(pool) = state.db() else {
         return Err(SessionCostError::TelemetryUnavailable);
     };
