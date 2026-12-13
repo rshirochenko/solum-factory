@@ -12,3 +12,4 @@
 /tmp/solum-verify-*.json
 .env
 .env.*
+!.env.example

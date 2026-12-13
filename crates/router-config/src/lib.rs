@@ -4,11 +4,68 @@ pub mod error;
 
 pub use error::ConfigError;
 
+use std::env;
+
+/// Deployment mode for the router process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeploymentMode {
+    /// Mount `/ui` and `/admin/v1/*`.
+    SelfHosted,
+    /// SaaS worker shape; admin UI omitted.
+    Managed,
+}
+
+impl DeploymentMode {
+    fn parse(raw: &str) -> Result<Self, ConfigError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "selfhosted" | "self-hosted" => Ok(Self::SelfHosted),
+            "managed" => Ok(Self::Managed),
+            other => Err(ConfigError::InvalidDeploymentMode(other.to_string())),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SelfHosted => "selfhosted",
+            Self::Managed => "managed",
+        }
+    }
+}
+
+/// Optional provider API keys and base URL overrides.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProviderKeys {
+    pub openai_api_key: Option<String>,
+    pub openai_base_url: Option<String>,
+    pub anthropic_api_key: Option<String>,
+    pub openrouter_api_key: Option<String>,
+    pub openrouter_base_url: Option<String>,
+    pub google_api_key: Option<String>,
+    pub xai_api_key: Option<String>,
+}
+
+/// Feature flags for optional product surfaces (MVP subset).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FeatureFlags {
+    pub responses_api: bool,
+    pub gemini_api: bool,
+    pub task_domain: bool,
+}
+
 /// Runtime configuration for the router binary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub port: u16,
     pub service_name: String,
+    pub database_url: Option<String>,
+    pub deployment_mode: DeploymentMode,
+    pub default_strategy: String,
+    pub session_pin_enabled: bool,
+    pub admin_password: Option<String>,
+    pub cookie_insecure: bool,
+    pub sse_idle_timeout_seconds: u64,
+    pub provider_keys: ProviderKeys,
+    pub features: FeatureFlags,
 }
 
 impl Default for Config {
@@ -16,40 +73,279 @@ impl Default for Config {
         Self {
             port: 8080,
             service_name: "router".to_string(),
+            database_url: None,
+            deployment_mode: DeploymentMode::SelfHosted,
+            default_strategy: "stub".to_string(),
+            session_pin_enabled: true,
+            admin_password: None,
+            cookie_insecure: false,
+            sse_idle_timeout_seconds: 45,
+            provider_keys: ProviderKeys::default(),
+            features: FeatureFlags::default(),
         }
     }
 }
 
 impl Config {
-    /// Load config from environment variables (`PORT`, optional `ROUTER_SERVICE_NAME`).
+    /// Load config from process environment.
     ///
     /// # Errors
-    /// Returns [`ConfigError::InvalidPort`] when `PORT` is set but not a valid `u16`.
+    /// Returns [`ConfigError`] when a required value is malformed or database
+    /// pieces are partially specified without a usable `DATABASE_URL`.
     pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_env_map(|key| env::var(key).ok())
+    }
+
+    /// Load config from an arbitrary key→value lookup (tests + `from_env`).
+    pub fn from_env_map<F>(mut lookup: F) -> Result<Self, ConfigError>
+    where
+        F: FnMut(&str) -> Option<String>,
+    {
         let mut config = Self::default();
 
-        if let Ok(port) = std::env::var("PORT") {
+        if let Some(port) = lookup("PORT") {
             config.port = port
                 .parse()
                 .map_err(|_| ConfigError::InvalidPort(port))?;
         }
 
-        if let Ok(name) = std::env::var("ROUTER_SERVICE_NAME") {
+        if let Some(name) = lookup("ROUTER_SERVICE_NAME") {
             if !name.is_empty() {
                 config.service_name = name;
             }
         }
 
+        config.database_url = resolve_database_url(&mut lookup)?;
+
+        if let Some(mode) = lookup("ROUTER_DEPLOYMENT_MODE") {
+            if !mode.is_empty() {
+                config.deployment_mode = DeploymentMode::parse(&mode)?;
+            }
+        }
+
+        if let Some(strategy) = lookup("ROUTER_DEFAULT_STRATEGY") {
+            if !strategy.is_empty() {
+                config.default_strategy = strategy;
+            }
+        }
+
+        if let Some(raw) = lookup("ROUTER_SESSION_PIN_ENABLED") {
+            config.session_pin_enabled =
+                parse_bool("ROUTER_SESSION_PIN_ENABLED", &raw)?;
+        }
+
+        if let Some(password) = lookup("ROUTER_ADMIN_PASSWORD") {
+            if !password.is_empty() {
+                config.admin_password = Some(password);
+            }
+        }
+
+        if let Some(raw) = lookup("ROUTER_COOKIE_INSECURE") {
+            config.cookie_insecure = parse_bool("ROUTER_COOKIE_INSECURE", &raw)?;
+        }
+
+        if let Some(raw) = lookup("ROUTER_SSE_IDLE_TIMEOUT_SECONDS") {
+            config.sse_idle_timeout_seconds =
+                parse_u64("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", &raw)?;
+        }
+
+        config.provider_keys = ProviderKeys {
+            openai_api_key: nonempty(lookup("OPENAI_API_KEY")),
+            openai_base_url: nonempty(lookup("OPENAI_BASE_URL")),
+            anthropic_api_key: nonempty(lookup("ANTHROPIC_API_KEY")),
+            openrouter_api_key: nonempty(lookup("OPENROUTER_API_KEY")),
+            openrouter_base_url: nonempty(lookup("OPENROUTER_BASE_URL")),
+            google_api_key: nonempty(lookup("GOOGLE_API_KEY")),
+            xai_api_key: nonempty(lookup("XAI_API_KEY")),
+        };
+
+        config.features = FeatureFlags {
+            responses_api: env_flag(&mut lookup, "ROUTER_FEATURE_RESPONSES_API", false)?,
+            gemini_api: env_flag(&mut lookup, "ROUTER_FEATURE_GEMINI_API", false)?,
+            task_domain: env_flag(&mut lookup, "ROUTER_FEATURE_TASK_DOMAIN", false)?,
+        };
+
         Ok(config)
+    }
+}
+
+fn nonempty(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.is_empty())
+}
+
+fn resolve_database_url<F>(lookup: &mut F) -> Result<Option<String>, ConfigError>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    if let Some(url) = nonempty(lookup("DATABASE_URL")) {
+        return Ok(Some(url));
+    }
+
+    let user = nonempty(lookup("POSTGRES_USER"));
+    let password = nonempty(lookup("POSTGRES_PASSWORD"));
+    let db = nonempty(lookup("POSTGRES_DB"));
+    let host = nonempty(lookup("POSTGRES_HOST"));
+    let port = nonempty(lookup("POSTGRES_PORT")).unwrap_or_else(|| "5432".to_string());
+    let sslmode = nonempty(lookup("POSTGRES_SSLMODE")).unwrap_or_else(|| "disable".to_string());
+
+    let pieces = [&user, &password, &db, &host];
+    let present = pieces.iter().filter(|p| p.is_some()).count();
+    if present == 0 {
+        return Ok(None);
+    }
+    if present != 4 {
+        return Err(ConfigError::IncompleteDatabase);
+    }
+
+    Ok(Some(format!(
+        "postgresql://{}:{}@{}:{}/{}?sslmode={}",
+        user.unwrap(),
+        password.unwrap(),
+        host.unwrap(),
+        port,
+        db.unwrap(),
+        sslmode
+    )))
+}
+
+fn parse_bool(key: &'static str, raw: &str) -> Result<bool, ConfigError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(ConfigError::InvalidBool {
+            key,
+            value: raw.to_string(),
+        }),
+    }
+}
+
+fn parse_u64(key: &'static str, raw: &str) -> Result<u64, ConfigError> {
+    raw.trim()
+        .parse()
+        .map_err(|_| ConfigError::InvalidU64 {
+            key,
+            value: raw.to_string(),
+        })
+}
+
+fn env_flag<F>(lookup: &mut F, key: &'static str, default: bool) -> Result<bool, ConfigError>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    match lookup(key) {
+        Some(raw) if !raw.is_empty() => parse_bool(key, &raw),
+        _ => Ok(default),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
+    fn map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    fn load(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let env = map(pairs);
+        Config::from_env_map(|k| env.get(k).cloned())
+    }
 
     #[test]
     fn default_port_is_8080() {
         assert_eq!(Config::default().port, 8080);
+        assert_eq!(Config::default().deployment_mode, DeploymentMode::SelfHosted);
+        assert!(Config::default().session_pin_enabled);
+        assert_eq!(Config::default().sse_idle_timeout_seconds, 45);
+    }
+
+    #[test]
+    fn loads_mvp_env_subset() {
+        let cfg = load(&[
+            ("PORT", "9090"),
+            ("ROUTER_DEPLOYMENT_MODE", "selfhosted"),
+            ("ROUTER_DEFAULT_STRATEGY", "hmm"),
+            ("ROUTER_SESSION_PIN_ENABLED", "false"),
+            ("ROUTER_ADMIN_PASSWORD", "secret"),
+            ("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "60"),
+            ("OPENAI_API_KEY", "sk-test"),
+            ("ANTHROPIC_API_KEY", "sk-ant"),
+            ("ROUTER_FEATURE_RESPONSES_API", "true"),
+            ("DATABASE_URL", "postgresql://router:router@localhost:5432/router"),
+        ])
+        .expect("config");
+
+        assert_eq!(cfg.port, 9090);
+        assert_eq!(cfg.deployment_mode, DeploymentMode::SelfHosted);
+        assert_eq!(cfg.default_strategy, "hmm");
+        assert!(!cfg.session_pin_enabled);
+        assert_eq!(cfg.admin_password.as_deref(), Some("secret"));
+        assert_eq!(cfg.sse_idle_timeout_seconds, 60);
+        assert_eq!(cfg.provider_keys.openai_api_key.as_deref(), Some("sk-test"));
+        assert_eq!(
+            cfg.provider_keys.anthropic_api_key.as_deref(),
+            Some("sk-ant")
+        );
+        assert!(cfg.features.responses_api);
+        assert_eq!(
+            cfg.database_url.as_deref(),
+            Some("postgresql://router:router@localhost:5432/router")
+        );
+    }
+
+    #[test]
+    fn builds_database_url_from_postgres_pieces() {
+        let cfg = load(&[
+            ("POSTGRES_USER", "router"),
+            ("POSTGRES_PASSWORD", "router"),
+            ("POSTGRES_DB", "router"),
+            ("POSTGRES_HOST", "db"),
+            ("POSTGRES_PORT", "5432"),
+            ("POSTGRES_SSLMODE", "disable"),
+        ])
+        .expect("config");
+
+        assert_eq!(
+            cfg.database_url.as_deref(),
+            Some("postgresql://router:router@db:5432/router?sslmode=disable")
+        );
+    }
+
+    #[test]
+    fn database_url_takes_precedence_over_postgres_pieces() {
+        let cfg = load(&[
+            ("DATABASE_URL", "postgresql://direct/db"),
+            ("POSTGRES_USER", "router"),
+            ("POSTGRES_PASSWORD", "router"),
+            ("POSTGRES_DB", "router"),
+            ("POSTGRES_HOST", "db"),
+        ])
+        .expect("config");
+
+        assert_eq!(cfg.database_url.as_deref(), Some("postgresql://direct/db"));
+    }
+
+    #[test]
+    fn incomplete_postgres_pieces_error() {
+        let err = load(&[("POSTGRES_USER", "router"), ("POSTGRES_HOST", "db")])
+            .expect_err("incomplete");
+        assert_eq!(err, ConfigError::IncompleteDatabase);
+    }
+
+    #[test]
+    fn rejects_invalid_deployment_mode() {
+        let err = load(&[("ROUTER_DEPLOYMENT_MODE", "cloud")])
+            .expect_err("bad mode");
+        assert!(matches!(err, ConfigError::InvalidDeploymentMode(_)));
+    }
+
+    #[test]
+    fn rejects_invalid_port() {
+        let err = load(&[("PORT", "nope")]).expect_err("bad port");
+        assert!(matches!(err, ConfigError::InvalidPort(_)));
     }
 }
