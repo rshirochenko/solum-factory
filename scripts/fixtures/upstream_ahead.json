@@ -1,0 +1,60 @@
+{
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "releases": [],
+  "tags": [
+    {
+      "name": "router-v0.2.45",
+      "commit": { "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    },
+    {
+      "name": "router-v0.2.44",
+      "commit": { "sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84" }
+    }
+  ],
+  "commits": [
+    {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "html_url": "https://github.com/weave-os/router/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "commit": {
+        "message": "feat(proxy): improve SSE prelude commit and failover rescue\n\nStreaming path fixes.",
+        "author": { "date": "2026-12-14T10:00:00Z" }
+      },
+      "files": [
+        { "filename": "internal/proxy/sse.go" },
+        { "filename": "internal/proxy/failover.go" }
+      ]
+    },
+    {
+      "sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "html_url": "https://github.com/weave-os/router/commit/cccccccccccccccccccccccccccccccccccccccc",
+      "commit": {
+        "message": "chore(frontend): bump Next.js dashboard charts",
+        "author": { "date": "2026-12-14T09:00:00Z" }
+      },
+      "files": [
+        { "filename": "frontend/package.json" },
+        { "filename": "frontend/app/dashboard/page.tsx" }
+      ]
+    },
+    {
+      "sha": "dddddddddddddddddddddddddddddddddddddddd",
+      "html_url": "https://github.com/weave-os/router/commit/dddddddddddddddddddddddddddddddddddddddd",
+      "commit": {
+        "message": "feat(translate): anthropic tool schema parity",
+        "author": { "date": "2026-12-14T08:00:00Z" }
+      },
+      "files": [
+        { "filename": "internal/translate/anthropic.go" }
+      ]
+    },
+    {
+      "sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
+      "html_url": "https://github.com/weave-os/router/commit/193ce0592d40f043ac84ef1fafd85e1874a80a84",
+      "commit": {
+        "message": "fix: explain exhausted subscription allowance in funding errors (#3247)",
+        "author": { "date": "2026-12-13T02:54:04Z" }
+      },
+      "files": []
+    }
+  ]
+}

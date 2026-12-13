@@ -11,6 +11,7 @@ Repository: `https://github.com/rshirochenko/solum-factory`
 | Doc | Purpose |
 |---|---|
 | [`docs/SELF_HOSTED.md`](docs/SELF_HOSTED.md) | Operator guide: architecture, Compose/`--seed`, env vars, API curls, verify |
+| [`docs/UPSTREAM_SYNC.md`](docs/UPSTREAM_SYNC.md) | Track `weave-os/router` releases; ticket-by-ticket Rust mirror |
 | [`docs/specs/weave-router-rust-port.md`](docs/specs/weave-router-rust-port.md) | Stage 1 port spec (Gate-approved) |
 | [`NOTICE`](NOTICE) | Apache-2.0 attribution for upstream [`weave-os/router`](https://github.com/weave-os/router) |
 | [`LICENSE`](LICENSE) | Apache License 2.0 |
@@ -65,6 +66,7 @@ cargo run -p router-bin
 
 ```bash
 python3 scripts/validate_factory.py
+python3 -m unittest scripts/test_upstream_sync.py
 cargo test --workspace
 cargo clippy --workspace -- -D warnings
 ```
@@ -75,5 +77,13 @@ Canonical agent recipe: `skills/router-verify/SKILL.md`.
 
 - Spec: [`docs/specs/weave-router-rust-port.md`](docs/specs/weave-router-rust-port.md)
 - Self-host: [`docs/SELF_HOSTED.md`](docs/SELF_HOSTED.md)
-- Intake labels: `factory:solum` / `factory:router`
+- Upstream sync: [`docs/UPSTREAM_SYNC.md`](docs/UPSTREAM_SYNC.md) (`skills/upstream-sync`)
+- Intake labels: `factory:solum` / `factory:router` / `upstream-sync`
 - Runner: `runners/linux-rust.yaml` (Rust + Python3 for validate; **no Node**)
+
+### Upstream release check
+
+```bash
+python3 scripts/check_upstream_releases.py --markdown
+python3 -m unittest scripts/test_upstream_sync.py
+```

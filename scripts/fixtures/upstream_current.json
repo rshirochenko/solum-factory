@@ -1,0 +1,30 @@
+{
+  "head_sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
+  "releases": [
+    {
+      "tag_name": "hmm-model-v1",
+      "name": "HMM frozen model v1",
+      "prerelease": true,
+      "published_at": "2026-07-13T00:44:31Z",
+      "html_url": "https://github.com/weave-os/router/releases/tag/hmm-model-v1",
+      "body": "Portable frozen HMM artifact for Python sidecar."
+    }
+  ],
+  "tags": [
+    {
+      "name": "router-v0.2.44",
+      "commit": { "sha": "4007d3730e55aac63e4e2e2f957ca6752f56182a" }
+    }
+  ],
+  "commits": [
+    {
+      "sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
+      "html_url": "https://github.com/weave-os/router/commit/193ce0592d40f043ac84ef1fafd85e1874a80a84",
+      "commit": {
+        "message": "fix: explain exhausted subscription allowance in funding errors (#3247)",
+        "author": { "date": "2026-12-13T02:54:04Z" }
+      },
+      "files": []
+    }
+  ]
+}
