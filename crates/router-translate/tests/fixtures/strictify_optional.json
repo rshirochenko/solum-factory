@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "file_path": { "type": "string" },
+    "pages": { "type": "string" }
+  },
+  "required": ["file_path"]
+}
