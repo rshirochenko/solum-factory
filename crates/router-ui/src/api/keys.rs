@@ -1,0 +1,43 @@
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::error::UiError;
+use crate::session::require_admin;
+use crate::state::AdminUiState;
+use crate::store::{ApiKeyView, CreatedApiKey};
+
+#[derive(Debug, Deserialize, Default)]
+pub struct CreateKeyRequest {
+    pub name: Option<String>,
+}
+
+pub async fn list_keys(
+    State(state): State<AdminUiState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<ApiKeyView>>, UiError> {
+    require_admin(&state.admin_auth, &headers)?;
+    Ok(Json(state.store.list_keys().await?))
+}
+
+pub async fn create_key(
+    State(state): State<AdminUiState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateKeyRequest>,
+) -> Result<(StatusCode, Json<CreatedApiKey>), UiError> {
+    require_admin(&state.admin_auth, &headers)?;
+    let created = state.store.create_key(body.name).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn revoke_key(
+    State(state): State<AdminUiState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>), UiError> {
+    require_admin(&state.admin_auth, &headers)?;
+    state.store.revoke_key(&id).await?;
+    Ok((StatusCode::OK, Json(json!({ "ok": true, "id": id }))))
+}
