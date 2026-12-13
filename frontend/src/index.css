@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --ink: #14201b;
+  --moss: #1f6f4a;
+  --leaf: #3f9b6a;
+  --mist: #e8f1ec;
+  --fog: #f4f8f6;
+  --ember: #c45c26;
+  --line: rgba(20, 32, 27, 0.12);
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at top left, rgba(63, 155, 106, 0.18), transparent 36%),
+    radial-gradient(circle at 80% 10%, rgba(196, 92, 38, 0.12), transparent 28%),
+    linear-gradient(160deg, var(--fog), var(--mist) 55%, #ffffff);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(31, 111, 74, 0.35);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(31, 111, 74, 0);
+  }
+}
+
+.animate-rise {
+  animation: rise-in 420ms ease-out both;
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 900ms ease-out;
+}
