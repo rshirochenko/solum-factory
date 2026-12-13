@@ -14,6 +14,7 @@ router-core = { path = "../router-core" }
 router-db = { path = "../router-db" }
 router-hmm = { path = "../router-hmm" }
 router-providers = { path = "../router-providers" }
+router-telemetry = { path = "../router-telemetry" }
 router-translate = { path = "../router-translate" }
 serde.workspace = true
 serde_json.workspace = true

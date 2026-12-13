@@ -40,7 +40,10 @@ impl Default for RouteServices {
 
 impl RouteServices {
     /// Build in-process stub + HMM(stub-classifier) strategies over [`StaticCatalog`].
-    pub fn with_baseline(baseline_model: impl Into<String>, default_strategy: impl Into<String>) -> Self {
+    pub fn with_baseline(
+        baseline_model: impl Into<String>,
+        default_strategy: impl Into<String>,
+    ) -> Self {
         let baseline = baseline_model.into();
         let catalog = Arc::new(StaticCatalog);
         let stub = Arc::new(StubStrategy::new(baseline));
@@ -216,10 +219,7 @@ pub(crate) fn build_domain_request(
     body: &RouteHttpRequest,
     catalog: &dyn router_core::Catalog,
 ) -> RouteRequest {
-    let require_tools = body
-        .tools
-        .as_ref()
-        .is_some_and(|tools| !tools.is_empty())
+    let require_tools = body.tools.as_ref().is_some_and(|tools| !tools.is_empty())
         || body
             .capabilities
             .as_ref()
@@ -251,19 +251,16 @@ pub(crate) fn build_domain_request(
         };
     }
 
-    let force_model = body
-        .force_model
-        .clone()
-        .or_else(|| {
-            body.model.as_ref().and_then(|m| {
-                let trimmed = m.trim();
-                if trimmed.is_empty() || is_auto_model(trimmed) {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                }
-            })
-        });
+    let force_model = body.force_model.clone().or_else(|| {
+        body.model.as_ref().and_then(|m| {
+            let trimmed = m.trim();
+            if trimmed.is_empty() || is_auto_model(trimmed) {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+    });
 
     RouteRequest {
         candidates,
@@ -326,7 +323,11 @@ impl IntoResponse for RouteApiError {
                 "no_eligible_provider",
                 "no eligible provider for request".into(),
             ),
-            Self::Unavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, "routing_unavailable", msg.clone()),
+            Self::Unavailable(msg) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "routing_unavailable",
+                msg.clone(),
+            ),
         };
         (status, Json(json!({ "error": code, "message": message }))).into_response()
     }
@@ -398,7 +399,10 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers().get(&X_ROUTER_MODEL).and_then(|v| v.to_str().ok()),
+            response
+                .headers()
+                .get(&X_ROUTER_MODEL)
+                .and_then(|v| v.to_str().ok()),
             Some(DEFAULT_BASELINE_MODEL)
         );
         let body = body_json(response).await;
@@ -441,7 +445,9 @@ mod tests {
                     .uri("/v1/route")
                     .header("content-type", "application/json")
                     .header("authorization", format!("Bearer {key}"))
-                    .body(Body::from(r#"{"prompt":"hi","force_model":"gpt-4.1-mini"}"#))
+                    .body(Body::from(
+                        r#"{"prompt":"hi","force_model":"gpt-4.1-mini"}"#,
+                    ))
                     .unwrap(),
             )
             .await
