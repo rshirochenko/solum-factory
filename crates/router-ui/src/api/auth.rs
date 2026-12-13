@@ -6,9 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::UiError;
-use crate::session::{
-    clear_session_cookie, require_admin, set_cookie_header, set_session_cookie,
-};
+use crate::session::{clear_session_cookie, require_admin, set_cookie_header, set_session_cookie};
 use crate::state::AdminUiState;
 
 #[derive(Debug, Deserialize)]

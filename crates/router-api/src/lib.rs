@@ -20,7 +20,7 @@ pub use route::{
     RouteHttpRequest, RouteHttpResponse, RouteServices, StrategiesResponse, X_ROUTER_MODEL,
     X_ROUTER_STRATEGY,
 };
-pub use router::{app_router, app_router_without_db};
+pub use router::{app_router, app_router_with_admin, app_router_without_db, build_app};
 pub use sessions::{
     get_session_cost, get_session_cost_app, sessions_router, sessions_router_for_app,
     HasTelemetrySink, SessionCostResponse, SessionCostState,

@@ -61,9 +61,7 @@ async fn login(app: axum::Router, password: &str) -> (axum::Router, Option<Strin
                 .method("POST")
                 .uri("/admin/v1/auth/login")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({ "password": password }).to_string(),
-                ))
+                .body(Body::from(json!({ "password": password }).to_string()))
                 .unwrap(),
         )
         .await
@@ -80,17 +78,15 @@ async fn login(app: axum::Router, password: &str) -> (axum::Router, Option<Strin
 #[tokio::test]
 async fn ui_redirects_unauthenticated_to_login() {
     let response = app()
-        .oneshot(
-            Request::builder()
-                .uri("/ui")
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(Request::builder().uri("/ui").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(
-        response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()),
+        response
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
         Some("/ui/login")
     );
 }

@@ -64,12 +64,15 @@ cargo run -p router-bin
 ## Test / verify
 
 ```bash
-python3 scripts/validate_factory.py
-cargo test --workspace
+cargo fmt --check
 cargo clippy --workspace -- -D warnings
+cargo test --workspace
+./scripts/smoke.sh
+python3 scripts/validate_factory.py
 ```
 
-Canonical agent recipe: `skills/router-verify/SKILL.md`.
+Canonical agent recipe: `skills/router-verify/SKILL.md`. CI:
+`.github/workflows/ci.yml` (Linux Rust; no Node).
 
 ## Factory notes
 

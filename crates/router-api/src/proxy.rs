@@ -723,6 +723,7 @@ mod tests {
             db: None,
             routing: RouteServices::default(),
             providers,
+            telemetry: None,
         };
 
         TestEnv {
