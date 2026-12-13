@@ -1,0 +1,13 @@
+[package]
+name = "router-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Anthropic, OpenAI, and OpenAI-compatible HTTP clients"
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true
