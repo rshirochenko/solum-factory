@@ -4,12 +4,13 @@ use std::time::Duration;
 use axum::{extract::State, http::StatusCode, Json};
 use router_auth::{AuthStore, HasAuthStore};
 use router_db::DbPool;
+use router_providers::ProviderRegistry;
 use serde::{Deserialize, Serialize};
 
 use crate::route::RouteServices;
 
-/// Shared process state for health / auth / routing.
-#[derive(Clone, Default)]
+/// Shared process state for health / auth / routing / providers.
+#[derive(Clone)]
 pub struct AppState {
     /// Optional auth store (`DbAuthStore` or `MemoryAuthStore`).
     pub auth: Option<Arc<dyn AuthStore>>,
@@ -17,6 +18,19 @@ pub struct AppState {
     pub db: Option<DbPool>,
     /// In-process routing strategies + catalog.
     pub routing: RouteServices,
+    /// Upstream provider clients + API keys.
+    pub providers: Arc<ProviderRegistry>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            auth: None,
+            db: None,
+            routing: RouteServices::default(),
+            providers: Arc::new(ProviderRegistry::empty()),
+        }
+    }
 }
 
 impl AppState {
@@ -27,6 +41,7 @@ impl AppState {
                 auth: Some(Arc::new(router_db::DbAuthStore::new(pool.clone()))),
                 db: Some(pool),
                 routing: RouteServices::default(),
+                providers: Arc::new(ProviderRegistry::empty()),
             },
             None => Self::default(),
         }

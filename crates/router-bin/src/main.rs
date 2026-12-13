@@ -16,6 +16,7 @@ use router_db::{
     create_api_key_tx, ensure_installation, soft_delete_api_keys_for_installation_tx, CreateApiKey,
     CreateInstallation, DbAuthStore,
 };
+use router_providers::ProviderRegistry;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -44,6 +45,10 @@ async fn run(config: Config) -> Result<()> {
         config.baseline_model.clone(),
         config.default_strategy.clone(),
     );
+    let providers = Arc::new(
+        ProviderRegistry::from_provider_keys(&config.provider_keys)
+            .context("build provider registry")?,
+    );
 
     let state = if let Some(database_url) = config.database_url.as_deref() {
         let pool = router_db::connect_and_migrate(database_url)
@@ -54,6 +59,7 @@ async fn run(config: Config) -> Result<()> {
             auth: Some(Arc::new(DbAuthStore::new(pool.clone()))),
             db: Some(pool),
             routing,
+            providers,
         }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
@@ -61,6 +67,7 @@ async fn run(config: Config) -> Result<()> {
             auth: None,
             db: None,
             routing,
+            providers,
         }
     };
 

@@ -38,6 +38,7 @@ pub struct ProviderKeys {
     pub openai_api_key: Option<String>,
     pub openai_base_url: Option<String>,
     pub anthropic_api_key: Option<String>,
+    pub anthropic_base_url: Option<String>,
     pub openrouter_api_key: Option<String>,
     pub openrouter_base_url: Option<String>,
     pub google_api_key: Option<String>,
@@ -162,6 +163,7 @@ impl Config {
             openai_api_key: nonempty(lookup("OPENAI_API_KEY")),
             openai_base_url: nonempty(lookup("OPENAI_BASE_URL")),
             anthropic_api_key: nonempty(lookup("ANTHROPIC_API_KEY")),
+            anthropic_base_url: nonempty(lookup("ANTHROPIC_BASE_URL")),
             openrouter_api_key: nonempty(lookup("OPENROUTER_API_KEY")),
             openrouter_base_url: nonempty(lookup("OPENROUTER_BASE_URL")),
             google_api_key: nonempty(lookup("GOOGLE_API_KEY")),
@@ -283,7 +285,9 @@ mod tests {
             ("ROUTER_ADMIN_PASSWORD", "secret"),
             ("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "60"),
             ("OPENAI_API_KEY", "sk-test"),
+            ("OPENAI_BASE_URL", "https://openai.test"),
             ("ANTHROPIC_API_KEY", "sk-ant"),
+            ("ANTHROPIC_BASE_URL", "https://anthropic.test"),
             ("ROUTER_FEATURE_RESPONSES_API", "true"),
             ("DATABASE_URL", "postgresql://router:router@localhost:5432/router"),
         ])
@@ -298,8 +302,16 @@ mod tests {
         assert_eq!(cfg.sse_idle_timeout_seconds, 60);
         assert_eq!(cfg.provider_keys.openai_api_key.as_deref(), Some("sk-test"));
         assert_eq!(
+            cfg.provider_keys.openai_base_url.as_deref(),
+            Some("https://openai.test")
+        );
+        assert_eq!(
             cfg.provider_keys.anthropic_api_key.as_deref(),
             Some("sk-ant")
+        );
+        assert_eq!(
+            cfg.provider_keys.anthropic_base_url.as_deref(),
+            Some("https://anthropic.test")
         );
         assert!(cfg.features.responses_api);
         assert_eq!(
