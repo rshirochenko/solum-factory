@@ -1,0 +1,29 @@
+[package]
+name = "router-bin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Weave Router HTTP binary — Axum serve + DI wiring"
+
+[[bin]]
+name = "router"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+router-api = { path = "../router-api" }
+router-config = { path = "../router-config" }
+router-telemetry = { path = "../router-telemetry" }
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+serde_json.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

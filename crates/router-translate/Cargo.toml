@@ -1,0 +1,13 @@
+[package]
+name = "router-translate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Anthropic ↔ OpenAI shapes, tool schema translation"
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

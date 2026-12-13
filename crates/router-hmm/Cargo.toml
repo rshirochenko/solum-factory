@@ -1,0 +1,15 @@
+[package]
+name = "router-hmm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Deterministic selection / scoring (port of hmm/selection)"
+
+[dependencies]
+router-core = { path = "../router-core" }
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

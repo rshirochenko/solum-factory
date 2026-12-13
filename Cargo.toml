@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/router-bin",
+    "crates/router-core",
+    "crates/router-serving",
+    "crates/router-classifier",
+    "crates/router-hmm",
+    "crates/router-translate",
+    "crates/router-sse",
+    "crates/router-providers",
+    "crates/router-db",
+    "crates/router-auth",
+    "crates/router-api",
+    "crates/router-ui",
+    "crates/router-config",
+    "crates/router-telemetry",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace"] }
+http-body-util = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
