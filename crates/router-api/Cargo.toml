@@ -8,6 +8,8 @@ description = "Axum route modules (health, messages, chat, admin)"
 
 [dependencies]
 axum.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
 router-auth = { path = "../router-auth" }
 router-classifier = { path = "../router-classifier" }
 router-core = { path = "../router-core" }
@@ -15,6 +17,7 @@ router-db = { path = "../router-db" }
 router-hmm = { path = "../router-hmm" }
 router-providers = { path = "../router-providers" }
 router-serving = { path = "../router-serving" }
+router-sse = { path = "../router-sse" }
 router-telemetry = { path = "../router-telemetry" }
 router-translate = { path = "../router-translate" }
 serde.workspace = true

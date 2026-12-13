@@ -1,5 +1,14 @@
-//! SSE parse, relay, and keepalive helpers (scaffold).
+//! SSE parse, relay, keepalive, and OpenAI ↔ Anthropic streaming translators.
 
 pub mod error;
+pub mod forward;
+pub mod parse;
+pub mod translate;
 
 pub use error::SseError;
+pub use forward::{
+    map_upstream_stream, next_with_idle, passthrough_with_idle, with_idle_timeout,
+    PassthroughForwarder, StreamTelemetry, StreamUsage, DEFAULT_SSE_IDLE_TIMEOUT,
+};
+pub use parse::{encode_comment, encode_done, encode_frame, SseFrame, SseParser};
+pub use translate::{AnthropicToOpenAiSse, OpenAiToAnthropicSse};
