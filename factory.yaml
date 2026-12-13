@@ -58,6 +58,7 @@ x-pstack:
     # Verification uses the swarm-workers model tier (poteto-mode default for prove-it-works).
     verifier: swarm workers
     learner: judgment and prose
+    merger: swarm workers
   # Playbook roles that share the implementer worker but may select a different roleModels line.
   implementerAlternateRoles:
     bug-fix: bug-fix
@@ -67,6 +68,18 @@ x-pstack:
   # interactive path when `.cursor/skills/` is present; ping-pong-verify is always in-tree.
   verifySkill: skills/ping-pong-verify
   verifySkillCursor: .cursor/skills/verify-solum
+  # Auto-merge once review + verify + scorers + checks are green. No chat approval for green PRs.
+  mergePolicy:
+    strategy: squash
+    requireCleanChecks: true
+    requireScorersPass: true
+    requiredScorers:
+      - prove-it-works
+      - pstack-procedure
+      - pr-quality
+      - merge-readiness
+    deleteBranch: true
+    escalateOnBlock: true
   flow:
     - frame
     - recall
@@ -76,6 +89,7 @@ x-pstack:
     - review
     - verify
     - learn
+    - merge
     - handoff
   implementPaths:
     - implement
@@ -281,21 +295,69 @@ blueprint:
     learn:
       worker: learner
       displayName: Learn
-      description: Capture durable learnings via reflect/correct before handoff.
+      description: Capture durable learnings via reflect/correct before merge.
       inputs: Full run transcript outcomes from frame through verify.
       outputs: >
         Accepted skill/structure updates (or explicit none), rejected items, and
         backlog encodings.
       prompt:
         file: stages/learn.md
-      to: handoff
+      to: merge
+
+    merge:
+      worker: merger
+      displayName: Auto-merge
+      description: >
+        Squash-merge the verified PR when checks and required scorers pass;
+        escalate to a human only when merge is blocked.
+      inputs: >
+        Verified PR URL/head SHA, review approval, verification evidence, and
+        scorer outcomes for requiredScorers.
+      outputs: >
+        Merge commit SHA and PR URL on success, or a disclosed blocker with gate
+        outcome (retry / override-merge / abandon).
+      prompt:
+        file: stages/merge.md
+      gates:
+        merge-blocked:
+          when: >
+            Required checks failed, a required scorer is below passingScore, the
+            PR is not squash-mergeable, or the forge rejected the merge.
+          prompt: >
+            Present the exact blocker (checks, scorer scores, mergeability, or
+            forge error), the verified head SHA, and options. Do not ask for
+            approval when the PR is already green—this gate opens only for
+            blockers.
+          outputs: >
+            'retry' to re-enter verify or an implement path, 'override-merge'
+            with explicit authorization naming the accepted residual risk, or
+            'abandon' to hand off without merging.
+      to:
+        - stage: merge
+          when: >
+            Gate answered override-merge with explicit authorization for the
+            named residual risk; re-attempt squash merge.
+        - stage: verify
+          when: Gate answered retry and verification or checks must re-run.
+        - stage: implement-tdd
+          when: Gate answered retry and a TDD-path code fix is required.
+        - stage: implement-swarm
+          when: Gate answered retry and a swarm-path code fix is required.
+        - stage: implement-arena
+          when: Gate answered retry and an arena-path code fix is required.
+        - stage: implement
+          when: Gate answered retry and a direct-path code fix is required.
+        - stage: handoff
+          when: >
+            Squash merge succeeded, or the gate answered abandon after the
+            blocker was disclosed.
 
     handoff:
       worker: foreman
       displayName: Handoff
-      description: Summarize outcomes for the requester with links and evidence.
-      inputs: Stage outputs from frame through learn (when those stages ran).
-      outputs: Final response with PR/links, verification summary, and learnings.
+      description: Summarize outcomes for the requester with links, merge status, and evidence.
+      inputs: Stage outputs from frame through merge (when those stages ran).
+      outputs: Final response with PR/merge SHA, verification summary, and learnings.
       prompt:
         file: stages/handoff.md
       to: end

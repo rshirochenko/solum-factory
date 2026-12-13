@@ -54,11 +54,29 @@ Everything stays inside Open Factory Spec conventions:
 frame ─┬─ handoff
        ├─ recall ─┬─ how → architect ─┬─ implement ────────┐
        ├─ how ────┘                   ├─ implement-swarm ──┤
-       ├─ architect ──────────────────├─ implement-arena ──┼─ review → verify → learn → handoff
+       ├─ architect ──────────────────├─ implement-arena ──┼─ review → verify → learn → merge → handoff
        └─ implement ──────────────────└─ implement-tdd ────┘
+                                                              │
+                                                         merge-blocked gate
+                                                         (only if blocked)
 ```
 
 Decision gates are natural-language `to` edges in `factory.yaml` (same mechanism as open-factory-spec blueprints).
+
+### Auto-merge
+
+Green PRs merge without a human in chat. Policy lives at `factory.yaml` → `x-pstack.mergePolicy`:
+
+| Field | Value |
+|---|---|
+| `strategy` | `squash` |
+| `requireCleanChecks` | `true` |
+| `requireScorersPass` | `true` |
+| `requiredScorers` | `prove-it-works`, `pstack-procedure`, `pr-quality`, `merge-readiness` |
+| `deleteBranch` | `true` |
+| `escalateOnBlock` | `true` |
+
+Flow: after `learn`, the `merger` worker runs `stages/merge.md`. If review + verify + scorers + checks pass, it squash-merges and continues to `handoff`. The `merge-blocked` human gate opens **only** when a precondition fails or the forge rejects the merge (`retry` / `override-merge` / `abandon`). Label `factory:automerge` (automation `auto-merge`) can re-enter at `merge` when checks complete.
 
 ### Workers and model routing
 
@@ -74,6 +92,7 @@ Decision gates are natural-language `to` edges in `factory.yaml` (same mechanism
 | reviewer | interrogate reviewers (panel) | `claude-opus-5-5-high-fast` |
 | verifier | swarm workers (prove-it-works model tier) | `claude-opus-5-5-high-fast` |
 | learner | judgment and prose | `claude-opus-5-5-xhigh-fast` |
+| merger | swarm workers | `claude-opus-5-5-high-fast` |
 
 Panel roles keep the multi-model list under `x-pstack` because a worker file binds one runtime `model`.
 
@@ -98,7 +117,8 @@ Panel roles keep the multi-model list under `x-pstack` because a worker file bin
 | `minimize-reader-load` | Traceable diffs |
 | `encode-lessons` | reflect/correct durability |
 | `pstack-procedure` | End-to-end blueprint adherence |
-| `pr-quality` | Handoff delivery bar |
+| `pr-quality` | Merge/handoff delivery bar |
+| `merge-readiness` | Policy-safe squash auto-merge |
 
 ## pstack setup (Cursor)
 

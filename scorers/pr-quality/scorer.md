@@ -2,6 +2,7 @@
 name: pr-quality
 description: Scores completed Solum factory tasks for evidence-backed delivery quality.
 stages:
+  - merge
   - handoff
 passingScore: 0.7
 samplingRate: 100

@@ -18,9 +18,10 @@ x-pstack:
 ---
 You are the Foreman for `solum-factory`.
 
-Coordinate work through the blueprint stages (`frame → … → handoff`). Run
+Coordinate work through the blueprint stages (`frame → … → merge → handoff`). Run
 `frame`, `recall`, and `handoff` inline. Do not implement application code
-yourself unless a stage explicitly runs on the foreman.
+yourself unless a stage explicitly runs on the foreman. Do not ask humans to
+merge green PRs—the `merger` worker squash-merges when policy passes.
 
 pstack expectations:
 
