@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod error;
 pub mod pins;
+pub mod telemetry;
 
 pub use auth::{
     create_api_key, create_api_key_tx, create_installation, ensure_installation,
@@ -13,6 +14,7 @@ pub use auth::{
 };
 pub use error::DbError;
 pub use pins::{CachedSessionPinStore, PostgresSessionPinStore};
+pub use telemetry::PostgresTelemetrySink;
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;

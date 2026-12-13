@@ -1630,7 +1630,9 @@ dependencies = [
  "router-db",
  "router-hmm",
  "router-providers",
+ "router-serving",
  "router-sse",
+ "router-telemetry",
  "router-translate",
  "serde",
  "serde_json",
@@ -1721,6 +1723,7 @@ dependencies = [
  "moka",
  "router-auth",
  "router-core",
+ "router-telemetry",
  "sqlx",
  "thiserror",
  "tokio",
@@ -1792,8 +1795,14 @@ name = "router-telemetry"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "chrono",
+ "serde",
+ "thiserror",
+ "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ chrono.workspace = true
 moka.workspace = true
 router-auth = { path = "../router-auth" }
 router-core = { path = "../router-core" }
+router-telemetry = { path = "../router-telemetry" }
 sqlx.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
