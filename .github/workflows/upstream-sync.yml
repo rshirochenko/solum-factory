@@ -1,0 +1,118 @@
+# Daily + manual check for weave-os/router releases to mirror into Solum.
+# Gate: zero Node.js in product scripts — actions/checkout + Python stdlib + gh CLI only.
+name: upstream-sync
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/check_upstream_releases.py"
+      - "scripts/test_upstream_sync.py"
+      - "scripts/fixtures/**"
+      - ".factory/upstream-sync.json"
+      - ".github/workflows/upstream-sync.yml"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  test-offline:
+    name: Offline upstream-sync unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run unittest (stdlib only)
+        run: python3 -m unittest scripts/test_upstream_sync.py -v
+
+  detect-and-track:
+    name: Detect upstream updates and open tracking issue
+    runs-on: ubuntu-latest
+    needs: test-offline
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream releases
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/upstream-sync
+          REPORT=/tmp/upstream-sync/report.md
+          JSON=/tmp/upstream-sync/report.json
+          set +e
+          python3 scripts/check_upstream_releases.py --markdown --check-only > "$REPORT"
+          CODE=$?
+          set -e
+          python3 scripts/check_upstream_releases.py --json --always-ok > "$JSON"
+          echo "checker_exit=${CODE}" >> "$GITHUB_OUTPUT"
+          if [ "$CODE" -eq 0 ]; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+            echo "Upstream watermark is current."
+            cat "$REPORT"
+          elif [ "$CODE" -eq 2 ]; then
+            echo "up_to_date=false" >> "$GITHUB_OUTPUT"
+            echo "Updates found."
+            cat "$REPORT"
+          else
+            echo "Upstream checker failed with exit ${CODE}" >&2
+            cat "$REPORT" >&2 || true
+            exit "${CODE}"
+          fi
+          cp "$REPORT" upstream-sync-report.md
+          cp "$JSON" upstream-sync-report.json
+
+      - name: Ensure labels exist
+        if: steps.check.outputs.up_to_date == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for label in upstream-sync factory:router factory:solum; do
+            gh label create "$label" -c "0E8A16" -d "Solum factory label" 2>/dev/null || true
+          done
+
+      - name: Open tracking issue if needed
+        if: steps.check.outputs.up_to_date == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          EXISTING="$(gh issue list --label upstream-sync --state open --json number,title --jq 'length')"
+          if [ "$EXISTING" != "0" ]; then
+            echo "Open upstream-sync issue(s) already exist; skipping create."
+            gh issue list --label upstream-sync --state open
+            exit 0
+          fi
+
+          HEAD="$(python3 -c 'import json; print(json.load(open("upstream-sync-report.json"))["head_sha"][:12])')"
+          TITLE="[Upstream sync] weave-os/router updates available (${HEAD})"
+
+          {
+            echo "## Upstream release delta"
+            echo
+            echo "Automated check found new \`weave-os/router\` activity since \`.factory/upstream-sync.json\`."
+            echo
+            echo "### Instructions"
+            echo
+            echo "Run the \`upstream-sync\` skill:"
+            echo
+            echo "1. **Spec** — draft \`docs/specs/upstream-<version>.md\`"
+            echo "2. **Gate** — confirm pure Rust / zero Node / zero Python runtime / clean sqlx"
+            echo "3. **Breakdown** — file \`[Upstream <version> NN] …\` issues (labels: \`factory:solum\`, \`factory:router\`, \`upstream-sync\`)"
+            echo "4. **Mirror implement** — parallelism ≤ 3, verify with \`router-verify\`, review, auto-merge"
+            echo "5. **Advance watermark** — final ticket updates \`.factory/upstream-sync.json\`"
+            echo
+            echo "Docs: \`docs/UPSTREAM_SYNC.md\` · Skill: \`skills/upstream-sync/SKILL.md\`"
+            echo
+            echo "---"
+            echo
+            cat upstream-sync-report.md
+          } > /tmp/issue-body.md
+
+          gh issue create \
+            --title "$TITLE" \
+            --label "upstream-sync,factory:router,factory:solum" \
+            --body-file /tmp/issue-body.md
