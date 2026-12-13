@@ -4,7 +4,7 @@ use axum::{
 };
 
 use crate::health::{healthz, livez, startupz, AppState};
-use crate::inference::messages_stub;
+use crate::proxy::{chat_completions, messages};
 use crate::route::{list_strategies, route};
 use crate::validate::validate;
 
@@ -15,7 +15,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/livez", get(livez))
         .route("/startupz", get(startupz))
         .route("/validate", get(validate))
-        .route("/v1/messages", post(messages_stub))
+        .route("/v1/messages", post(messages))
+        .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/route", post(route))
         .route("/v1/route/strategies", get(list_strategies))
         .with_state(state)
