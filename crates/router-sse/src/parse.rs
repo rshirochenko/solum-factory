@@ -1,0 +1,271 @@
+//! Chunk-boundary-safe SSE frame parser.
+
+use bytes::Bytes;
+
+use crate::error::SseError;
+
+/// One complete SSE frame (event + data lines joined per the SSE spec).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SseFrame {
+    /// Optional `event:` field.
+    pub event: Option<String>,
+    /// Joined `data:` lines (`\n`-separated when multi-line).
+    pub data: String,
+    /// Comment lines (`:` …) in order.
+    pub comments: Vec<String>,
+    /// Raw frame bytes without the trailing blank-line delimiter.
+    pub raw: Bytes,
+}
+
+impl SseFrame {
+    /// Whether this frame is the OpenAI stream terminator `data: [DONE]`.
+    pub fn is_done(&self) -> bool {
+        self.data.trim() == "[DONE]"
+    }
+
+    /// Whether the frame is comment-only (keepalive / padding).
+    pub fn is_comment_only(&self) -> bool {
+        self.event.is_none() && self.data.is_empty() && !self.comments.is_empty()
+    }
+}
+
+/// Incremental SSE parser that tolerates `\n` / `\r\n`, split frames, and
+/// incomplete UTF-8 across TCP chunks.
+#[derive(Debug, Default)]
+pub struct SseParser {
+    buf: Vec<u8>,
+}
+
+impl SseParser {
+    /// Create an empty parser.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Push a TCP/HTTP body chunk and return any complete frames.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<SseFrame>, SseError> {
+        self.buf.extend_from_slice(chunk);
+        let mut frames = Vec::new();
+        while let Some((frame_end, consumed)) = split_next(&self.buf) {
+            let frame = parse_frame(&self.buf[..frame_end])?;
+            frames.push(frame);
+            self.buf.drain(..consumed);
+        }
+        Ok(frames)
+    }
+
+    /// Flush a trailing incomplete frame at clean EOF when it already holds a
+    /// complete payload (e.g. final `[DONE]` without a blank line).
+    pub fn finish(&mut self) -> Result<Option<SseFrame>, SseError> {
+        if self.buf.is_empty() {
+            return Ok(None);
+        }
+        let trimmed = trim_trailing_newlines(&self.buf);
+        if trimmed.is_empty() {
+            self.buf.clear();
+            return Ok(None);
+        }
+        let frame = parse_frame(trimmed)?;
+        if frame.is_done() || looks_complete_json(frame.data.trim()) {
+            self.buf.clear();
+            Ok(Some(frame))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Bytes still buffered (incomplete frame).
+    pub fn pending_len(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// Clear buffered state (e.g. after an oversized frame).
+    pub fn reset(&mut self) {
+        self.buf.clear();
+    }
+}
+
+/// Split the next SSE record. Returns `(frame_end, consumed)` where
+/// `buf[..frame_end]` is the frame body and `consumed` includes the blank line.
+fn split_next(buf: &[u8]) -> Option<(usize, usize)> {
+    let mut i = 0;
+    while i < buf.len() {
+        let rest = &buf[i..];
+        let offset = rest.iter().position(|&b| b == b'\n')?;
+        i += offset;
+        // `\n\n`
+        if i + 1 < buf.len() && buf[i + 1] == b'\n' {
+            return Some((i, i + 2));
+        }
+        // `\r\n\r\n`
+        if i > 0
+            && buf[i - 1] == b'\r'
+            && i + 2 < buf.len()
+            && buf[i + 1] == b'\r'
+            && buf[i + 2] == b'\n'
+        {
+            return Some((i - 1, i + 3));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_frame(raw: &[u8]) -> Result<SseFrame, SseError> {
+    let text = std::str::from_utf8(raw)
+        .map_err(|err| SseError::Parse(format!("invalid utf-8 in sse frame: {err}")))?;
+
+    let mut event = None;
+    let mut data_parts: Vec<String> = Vec::new();
+    let mut comments = Vec::new();
+
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix(':') {
+            comments.push(rest.trim_start().to_string());
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("event:") {
+            event = Some(rest.trim_start().to_string());
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("data:") {
+            let value = rest.strip_prefix(' ').unwrap_or(rest);
+            data_parts.push(value.to_string());
+            continue;
+        }
+        // `id:` / `retry:` ignored for MVP.
+        if line.starts_with("id:") || line.starts_with("retry:") {
+            continue;
+        }
+    }
+
+    Ok(SseFrame {
+        event,
+        data: data_parts.join("\n"),
+        comments,
+        raw: Bytes::copy_from_slice(raw),
+    })
+}
+
+fn trim_trailing_newlines(buf: &[u8]) -> &[u8] {
+    let mut end = buf.len();
+    while end > 0 && (buf[end - 1] == b'\n' || buf[end - 1] == b'\r') {
+        end -= 1;
+    }
+    &buf[..end]
+}
+
+fn looks_complete_json(s: &str) -> bool {
+    let s = s.trim();
+    (s.starts_with('{') && s.ends_with('}')) || (s.starts_with('[') && s.ends_with(']'))
+}
+
+/// Encode an SSE frame (`event` + `data`) with `\n\n` terminator.
+pub fn encode_frame(event: Option<&str>, data: &str) -> Bytes {
+    let mut out = String::new();
+    if let Some(event) = event {
+        out.push_str("event: ");
+        out.push_str(event);
+        out.push('\n');
+    }
+    if data.is_empty() {
+        out.push_str("data:\n");
+    } else {
+        for line in data.split('\n') {
+            out.push_str("data: ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.push('\n');
+    Bytes::from(out)
+}
+
+/// Encode a comment-only keepalive frame.
+pub fn encode_comment(comment: &str) -> Bytes {
+    Bytes::from(format!(": {comment}\n\n"))
+}
+
+/// Encode the OpenAI stream terminator.
+pub fn encode_done() -> Bytes {
+    Bytes::from_static(b"data: [DONE]\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_lf_and_crlf_frames() {
+        let mut p = SseParser::new();
+        let frames = p
+            .push(b"event: message_start\ndata: {\"a\":1}\n\n")
+            .unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].event.as_deref(), Some("message_start"));
+        assert_eq!(frames[0].data, "{\"a\":1}");
+
+        let frames = p.push(b"data: hello\r\n\r\ndata: [DONE]\r\n\r\n").unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].data, "hello");
+        assert!(frames[1].is_done());
+    }
+
+    #[test]
+    fn splits_across_chunk_boundaries() {
+        let mut p = SseParser::new();
+        assert!(p.push(b"data: hel").unwrap().is_empty());
+        assert!(p.push(b"lo\n").unwrap().is_empty());
+        let frames = p.push(b"\ndata: [DO").unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].data, "hello");
+        let frames = p.push(b"NE]\n\n").unwrap();
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].is_done());
+    }
+
+    #[test]
+    fn joins_multiline_data() {
+        let mut p = SseParser::new();
+        let frames = p.push(b"data: {\"a\":\ndata: 1}\n\n").unwrap();
+        assert_eq!(frames[0].data, "{\"a\":\n1}");
+    }
+
+    #[test]
+    fn preserves_comments() {
+        let mut p = SseParser::new();
+        let frames = p.push(b": keepalive\n\n").unwrap();
+        assert!(frames[0].is_comment_only());
+        assert_eq!(frames[0].comments, vec!["keepalive".to_string()]);
+    }
+
+    #[test]
+    fn utf8_split_across_chunks() {
+        let mut p = SseParser::new();
+        // "é" is c3 a9
+        assert!(p.push(b"data: caf\xc3").unwrap().is_empty());
+        let frames = p.push(b"\xa9\n\n").unwrap();
+        assert_eq!(frames[0].data, "café");
+    }
+
+    #[test]
+    fn finish_accepts_done_without_blank_line() {
+        let mut p = SseParser::new();
+        assert!(p.push(b"data: [DONE]").unwrap().is_empty());
+        let frame = p.finish().unwrap().expect("done");
+        assert!(frame.is_done());
+    }
+
+    #[test]
+    fn encode_roundtrip_event() {
+        let bytes = encode_frame(Some("message_stop"), "{\"type\":\"message_stop\"}");
+        let mut p = SseParser::new();
+        let frames = p.push(&bytes).unwrap();
+        assert_eq!(frames[0].event.as_deref(), Some("message_stop"));
+        assert_eq!(frames[0].data, "{\"type\":\"message_stop\"}");
+    }
+}
