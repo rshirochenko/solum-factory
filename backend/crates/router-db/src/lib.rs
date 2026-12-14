@@ -95,7 +95,7 @@ mod tests {
             up.description
         );
         assert!(
-            !down.sql.trim().is_empty(),
+            !down.sql.as_str().trim().is_empty(),
             "down migration SQL must not be empty"
         );
     }

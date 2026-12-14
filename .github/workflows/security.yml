@@ -1,0 +1,297 @@
+name: Security
+
+on:
+  pull_request:
+  schedule:
+    # Daily advisory scan (UTC).
+    - cron: "20 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pin scanners for reproducible CI (bump deliberately with deny.toml / docs).
+  CARGO_DENY_VERSION: "0.22.3"
+  CARGO_AUDIT_VERSION: "0.23.0"
+
+jobs:
+  cargo-deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: security-deny
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install cargo-deny (pinned)
+        run: |
+          set -euo pipefail
+          cargo binstall -y "cargo-deny@${CARGO_DENY_VERSION}"
+          cargo deny --version
+
+      - name: cargo deny check
+        id: deny
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        run: cargo deny check advisories bans licenses sources
+
+      - name: Open/update security-finding issues (schedule)
+        if: github.event_name == 'schedule' && steps.deny.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for label in security-finding factory:solum factory:router; do
+            gh label create "$label" -c "B60205" -d "Security advisory / policy finding" 2>/dev/null || true
+          done
+
+          # cargo-deny JSON: one diagnostic per finding; prefer advisory IDs when present.
+          cargo deny check advisories bans licenses sources --format json > /tmp/deny.json || true
+          python3 <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+
+          data = Path("/tmp/deny.json").read_text(encoding="utf-8")
+          # cargo-deny emits NDJSON or a single JSON blob depending on version; accept both.
+          records = []
+          stripped = data.strip()
+          if not stripped:
+              records = []
+          elif stripped.startswith("{"):
+              try:
+                  obj = json.loads(stripped)
+                  if isinstance(obj, dict) and "alerts" in obj:
+                      records = obj["alerts"]
+                  else:
+                      records = [obj]
+              except json.JSONDecodeError:
+                  for line in stripped.splitlines():
+                      line = line.strip()
+                      if line.startswith("{"):
+                          try:
+                              records.append(json.loads(line))
+                          except json.JSONDecodeError:
+                              pass
+          else:
+              for line in stripped.splitlines():
+                  line = line.strip()
+                  if line.startswith("{"):
+                      try:
+                          records.append(json.loads(line))
+                      except json.JSONDecodeError:
+                          pass
+
+          advisories = []
+          seen = set()
+          for rec in records:
+              # Walk nested structures for RUSTSEC / GHSA ids.
+              blob = json.dumps(rec)
+              for mid in re.findall(r"RUSTSEC-\d{4}-\d+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}", blob):
+                  if mid not in seen:
+                      seen.add(mid)
+                      advisories.append(mid)
+
+          run_url = os.environ["RUN_URL"]
+          sha = os.environ["SHA"]
+
+          if not advisories:
+              # Non-advisory deny failure (license/ban/source) — single deduped issue.
+              title = "[security-finding] cargo-deny policy failure"
+              body = "\n".join([
+                  "Scheduled `cargo deny check` failed (licenses/bans/sources or unparsed advisory).",
+                  "",
+                  f"- Workflow run: {run_url}",
+                  f"- Commit: `{sha}`",
+                  "",
+                  "See `deny.toml` and `factory/docs/SECURITY_SCANNING.md`.",
+                  "Labels: `security-finding`, `factory:solum`, `factory:router`.",
+              ])
+              existing = subprocess.check_output(
+                  ["gh", "issue", "list", "--label", "security-finding", "--state", "open",
+                   "--json", "number,title", "--limit", "100"],
+                  text=True,
+              )
+              issues = json.loads(existing)
+              hit = next((i for i in issues if i["title"] == title), None)
+              if hit:
+                  subprocess.check_call(
+                      ["gh", "issue", "comment", str(hit["number"]), "--body", body]
+                  )
+                  print(f"Updated issue #{hit['number']}")
+              else:
+                  subprocess.check_call(
+                      ["gh", "issue", "create", "--title", title,
+                       "--label", "security-finding,factory:solum,factory:router",
+                       "--body", body]
+                  )
+              sys.exit(0)
+
+          existing = subprocess.check_output(
+              ["gh", "issue", "list", "--label", "security-finding", "--state", "open",
+               "--json", "number,title", "--limit", "100"],
+              text=True,
+          )
+          issues = json.loads(existing)
+
+          for adv in advisories:
+              title = f"[security-finding] {adv}"
+              body = "\n".join([
+                  f"Automated security scan found advisory `{adv}`.",
+                  "",
+                  f"- Tool: `cargo-deny`",
+                  f"- Workflow run: {run_url}",
+                  f"- Commit: `{sha}`",
+                  "",
+                  "Fix by upgrading the affected crate (preferred).",
+                  "Do **not** ignore in `deny.toml` without a documented reason.",
+                  "",
+                  "Docs: `factory/docs/SECURITY_SCANNING.md`",
+                  "Labels: `security-finding`, `factory:solum`, `factory:router`.",
+              ])
+              hit = next((i for i in issues if adv in i["title"]), None)
+              if hit:
+                  subprocess.check_call(
+                      ["gh", "issue", "comment", str(hit["number"]), "--body", body]
+                  )
+                  print(f"Updated issue #{hit['number']} for {adv}")
+              else:
+                  subprocess.check_call(
+                      ["gh", "issue", "create", "--title", title,
+                       "--label", "security-finding,factory:solum,factory:router",
+                       "--body", body]
+                  )
+                  print(f"Opened issue for {adv}")
+          PY
+
+      - name: Fail job on deny failure
+        if: steps.deny.outcome == 'failure'
+        run: |
+          echo "cargo deny check failed" >&2
+          exit 1
+
+  cargo-audit:
+    name: cargo-audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: security-audit
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install cargo-audit (pinned)
+        run: |
+          set -euo pipefail
+          cargo binstall -y "cargo-audit@${CARGO_AUDIT_VERSION}"
+          cargo audit --version
+
+      - name: cargo audit
+        id: audit
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        run: cargo audit
+
+      - name: Open/update security-finding issues (schedule)
+        if: github.event_name == 'schedule' && steps.audit.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for label in security-finding factory:solum factory:router; do
+            gh label create "$label" -c "B60205" -d "Security advisory / policy finding" 2>/dev/null || true
+          done
+
+          cargo audit --json > /tmp/audit.json || true
+          python3 <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          raw = Path("/tmp/audit.json").read_text(encoding="utf-8")
+          try:
+              report = json.loads(raw)
+          except json.JSONDecodeError:
+              report = {}
+
+          vulns = (report.get("vulnerabilities") or {}).get("list") or []
+          run_url = os.environ["RUN_URL"]
+          sha = os.environ["SHA"]
+
+          if not vulns:
+              print("No vulnerability list in audit JSON; nothing to file.")
+              sys.exit(0)
+
+          existing = subprocess.check_output(
+              ["gh", "issue", "list", "--label", "security-finding", "--state", "open",
+               "--json", "number,title", "--limit", "100"],
+              text=True,
+          )
+          issues = json.loads(existing)
+
+          for item in vulns:
+              adv = (item.get("advisory") or {})
+              adv_id = adv.get("id") or "UNKNOWN"
+              pkg = (item.get("package") or {}).get("name", "?")
+              ver = (item.get("package") or {}).get("version", "?")
+              title = f"[security-finding] {adv_id}"
+              body = "\n".join([
+                  f"Automated `cargo audit` found advisory `{adv_id}`.",
+                  "",
+                  f"- Package: `{pkg} {ver}`",
+                  f"- Title: {adv.get('title', '')}",
+                  f"- URL: {adv.get('url') or adv.get('id')}",
+                  f"- Workflow run: {run_url}",
+                  f"- Commit: `{sha}`",
+                  "",
+                  "Fix by upgrading the affected crate (preferred).",
+                  "Do **not** ignore without a documented reason in `deny.toml` `[advisories].ignore`.",
+                  "",
+                  "Docs: `factory/docs/SECURITY_SCANNING.md`",
+                  "Labels: `security-finding`, `factory:solum`, `factory:router`.",
+              ])
+              hit = next((i for i in issues if adv_id in i["title"]), None)
+              if hit:
+                  subprocess.check_call(
+                      ["gh", "issue", "comment", str(hit["number"]), "--body", body]
+                  )
+                  print(f"Updated issue #{hit['number']} for {adv_id}")
+              else:
+                  subprocess.check_call(
+                      ["gh", "issue", "create", "--title", title,
+                       "--label", "security-finding,factory:solum,factory:router",
+                       "--body", body]
+                  )
+                  print(f"Opened issue for {adv_id}")
+          PY
+
+      - name: Fail job on audit failure
+        if: steps.audit.outcome == 'failure'
+        run: |
+          echo "cargo audit failed" >&2
+          exit 1

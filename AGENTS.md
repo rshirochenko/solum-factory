@@ -47,6 +47,9 @@ cargo clippy --workspace -- -D warnings
 cargo test --workspace
 ./factory/scripts/smoke.sh
 python3 factory/scripts/validate_factory.py
+cargo deny check advisories bans licenses sources
+cargo audit
 ```
 
 No `npm` / Node. No Python HMM sidecars. Smoke uses wiremock (no live provider keys).
+Security: `deny.toml` + `.github/workflows/security.yml` (see `factory/docs/SECURITY_SCANNING.md`).

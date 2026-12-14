@@ -1,0 +1,38 @@
+# Dependabot security + version updates for Cargo and GitHub Actions.
+# Alerts: enable vulnerability alerts + automated security updates on the repo
+# (Settings → Code security, or API — see factory/docs/SECURITY_SCANNING.md).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    labels:
+      - dependencies
+      - security
+      - factory:solum
+    commit-message:
+      prefix: "deps(cargo)"
+    groups:
+      cargo-patch:
+        update-types:
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:15"
+      timezone: UTC
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - github-actions
+      - factory:solum
+    commit-message:
+      prefix: "deps(actions)"
