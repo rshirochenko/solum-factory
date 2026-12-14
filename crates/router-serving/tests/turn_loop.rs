@@ -525,3 +525,48 @@ async fn sticky_cas_does_not_resurrect_deleted_pin() {
         "deleted pin must stay gone"
     );
 }
+
+/// Stale CAS after delete→strategy recreate must not rewrite the new incarnation.
+#[tokio::test]
+async fn sticky_cas_does_not_overwrite_recreated_pin() {
+    let (router, strategy, pins) = router_with(CountingStrategy::fixed("gpt-4.1-mini"));
+    let key = [11u8; 16];
+    seed_pin(&pins, key, "claude-haiku-4-5", "anthropic").await;
+
+    let mut stale = pins
+        .get(&key, SessionPin::DEFAULT_ROLE)
+        .await
+        .unwrap()
+        .expect("seeded");
+    let seen = stale.turn_count;
+    stale.touch(Utc::now(), DEFAULT_PIN_TTL);
+
+    // Drop ineligible pin and let strategy persist a replacement.
+    let mut candidates = all_candidates();
+    candidates.excluded_models.insert("claude-haiku-4-5".into());
+    candidates.models.retain(|m| m != "claude-haiku-4-5");
+    let mut turn = base_turn(Some(key));
+    turn.request.candidates = candidates;
+    let decision = router.route_turn(turn).await.unwrap();
+    assert!(decision.pin_dropped);
+    assert_eq!(strategy.call_count(), 1);
+
+    let replacement = pins
+        .get(&key, SessionPin::DEFAULT_ROLE)
+        .await
+        .unwrap()
+        .expect("strategy pin");
+    assert_eq!(replacement.model, "gpt-4.1-mini");
+
+    assert!(
+        !pins.compare_and_swap(stale, seen).await.unwrap(),
+        "stale incarnation CAS must fail against recreated pin"
+    );
+    let after = pins
+        .get(&key, SessionPin::DEFAULT_ROLE)
+        .await
+        .unwrap()
+        .expect("still present");
+    assert_eq!(after.model, "gpt-4.1-mini");
+    assert_eq!(after.first_pinned_at, replacement.first_pinned_at);
+}

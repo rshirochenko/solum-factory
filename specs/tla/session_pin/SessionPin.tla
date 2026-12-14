@@ -10,8 +10,10 @@
  *                                     — crates/router-db/src/pins.rs
  *
  * Atomicity matches the code: get, local touch, and CAS refresh are separate
- * steps. Sticky refresh uses UPDATE … WHERE turn_count = expected (no INSERT),
- * so a lost race retries and a deleted pin cannot be resurrected.
+ * steps. Sticky refresh uses UPDATE … WHERE turn_count = expected AND
+ * first_pinned_at = incarnation (no INSERT), so a lost race retries, a deleted
+ * pin cannot be resurrected, and delete→recreate ABA on turn_count is rejected
+ * in Rust (incarnation not modeled here; pinPresent stays false after DeletePin).
  *
  * UseCompareAndSwap = TRUE  → current code (CAS sticky refresh, issue #41 fix)
  * UseCompareAndSwap = FALSE → historical LWW upsert (SessionPin_Buggy.cfg)

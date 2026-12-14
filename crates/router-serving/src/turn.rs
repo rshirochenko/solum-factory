@@ -167,8 +167,9 @@ impl<S: Strategy> TurnRouter<S> {
 
         // Compare-and-swap refresh (TLA SessionPin UseCompareAndSwap): on a lost race,
         // retry get→decide→CAS so turn_count increments are not lost to LWW upsert.
-        const MAX_CAS_ATTEMPTS: u32 = 32;
-        for _ in 0..MAX_CAS_ATTEMPTS {
+        // Do not fall through to strategy on contention — that would blind-upsert and
+        // clobber concurrent sticky CAS winners.
+        loop {
             let loaded = self.pin_store.get(session_key, &turn.pin_role).await?;
             tla_pin_event(
                 "Load",
@@ -231,9 +232,6 @@ impl<S: Strategy> TurnRouter<S> {
                 after.is_some(),
             );
         }
-
-        debug!("sticky pin CAS exhausted; falling through to strategy");
-        Ok(None)
     }
 
     fn pin_still_servable(&self, turn: &TurnRequest, pin: &SessionPin) -> bool {
@@ -286,7 +284,11 @@ impl<S: Strategy> TurnRouter<S> {
         });
         pin.role = turn.pin_role.clone();
         pin.effort = decision.effort.clone();
-        self.pin_store.upsert(pin).await?;
+        // Never LWW-clobber a fresh sticky pin held by concurrent CAS refreshers.
+        let _ = self
+            .pin_store
+            .upsert_absent_or_expired(pin, turn.now)
+            .await?;
         Ok(())
     }
 }

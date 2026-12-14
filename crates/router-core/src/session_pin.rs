@@ -112,15 +112,28 @@ pub trait SessionPinStore: Send + Sync {
     async fn upsert(&self, pin: SessionPin) -> Result<(), CoreError>;
 
     /// Conditionally replace an existing pin only when its stored `turn_count` still equals
-    /// `expected_turn_count`.
+    /// `expected_turn_count` **and** `first_pinned_at` still equals `pin.first_pinned_at`.
+    ///
+    /// The `first_pinned_at` match is the pin incarnation: after delete→recreate a new pin
+    /// starts at `turn_count = 1` again, so turn_count alone is not an ABA-safe version.
     ///
     /// Returns `true` when the row was updated. Returns `false` when the pin is missing
-    /// (deleted) or another writer already advanced `turn_count` — never inserts, so a
-    /// racing refresh cannot resurrect a deleted pin.
+    /// (deleted), another writer advanced `turn_count`, or a newer incarnation replaced it —
+    /// never inserts, so a racing refresh cannot resurrect a deleted pin.
     async fn compare_and_swap(
         &self,
         pin: SessionPin,
         expected_turn_count: i32,
+    ) -> Result<bool, CoreError>;
+
+    /// Insert a pin when absent, or replace only an **expired** pin.
+    ///
+    /// Never overwrites a fresh sticky pin (avoids strategy `upsert` clobbering concurrent
+    /// CAS refreshes). Returns `true` when a row was written.
+    async fn upsert_absent_or_expired(
+        &self,
+        pin: SessionPin,
+        now: DateTime<Utc>,
     ) -> Result<bool, CoreError>;
 
     /// Delete a pin row if present.
@@ -172,11 +185,30 @@ impl SessionPinStore for MemorySessionPinStore {
         let mut guard = self.inner.write().await;
         let key = Self::key(&pin.session_key, &pin.role);
         match guard.get(&key) {
-            Some(existing) if existing.turn_count == expected_turn_count => {
+            Some(existing)
+                if existing.turn_count == expected_turn_count
+                    && existing.first_pinned_at == pin.first_pinned_at =>
+            {
                 guard.insert(key, pin);
                 Ok(true)
             }
             _ => Ok(false),
+        }
+    }
+
+    async fn upsert_absent_or_expired(
+        &self,
+        pin: SessionPin,
+        now: DateTime<Utc>,
+    ) -> Result<bool, CoreError> {
+        let mut guard = self.inner.write().await;
+        let key = Self::key(&pin.session_key, &pin.role);
+        match guard.get(&key) {
+            Some(existing) if existing.is_fresh(now) => Ok(false),
+            _ => {
+                guard.insert(key, pin);
+                Ok(true)
+            }
         }
     }
 
@@ -285,7 +317,7 @@ mod tests {
         );
 
         store.delete(&key, SessionPin::DEFAULT_ROLE).await.unwrap();
-        let mut resurrect = pin;
+        let mut resurrect = pin.clone();
         resurrect.touch(now, DEFAULT_PIN_TTL);
         assert!(
             !store.compare_and_swap(resurrect, 1).await.unwrap(),
@@ -296,6 +328,90 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    /// Stale sticky refresh must not win CAS against a delete→recreate pin that
+    /// reused `turn_count = 1` (ABA via incarnation / first_pinned_at).
+    #[tokio::test]
+    async fn compare_and_swap_rejects_recreated_incarnation() {
+        let store = MemorySessionPinStore::new();
+        let key = [14u8; 16];
+        let t0 = Utc::now();
+        let original = sample_pin(key, "claude-haiku-4-5", "anthropic", t0, DEFAULT_PIN_TTL);
+        store.upsert(original.clone()).await.unwrap();
+
+        let mut in_flight = original.clone();
+        let seen = in_flight.turn_count;
+        in_flight.touch(t0, DEFAULT_PIN_TTL);
+
+        store.delete(&key, SessionPin::DEFAULT_ROLE).await.unwrap();
+        let replacement = sample_pin(
+            key,
+            "gpt-4.1-mini",
+            "openai",
+            t0 + Duration::seconds(1),
+            DEFAULT_PIN_TTL,
+        );
+        store.upsert(replacement.clone()).await.unwrap();
+
+        assert!(
+            !store.compare_and_swap(in_flight, seen).await.unwrap(),
+            "stale CAS must not overwrite a recreated pin"
+        );
+        let loaded = store
+            .get(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .unwrap()
+            .expect("replacement present");
+        assert_eq!(loaded.model, "gpt-4.1-mini");
+        assert_eq!(loaded.first_pinned_at, replacement.first_pinned_at);
+        assert_eq!(loaded.turn_count, 1);
+    }
+
+    #[tokio::test]
+    async fn upsert_absent_or_expired_preserves_fresh_pin() {
+        let store = MemorySessionPinStore::new();
+        let key = [15u8; 16];
+        let now = Utc::now();
+        let fresh = sample_pin(key, "claude-haiku-4-5", "anthropic", now, DEFAULT_PIN_TTL);
+        store.upsert(fresh).await.unwrap();
+
+        let challenger = sample_pin(key, "gpt-4.1-mini", "openai", now, DEFAULT_PIN_TTL);
+        assert!(!store
+            .upsert_absent_or_expired(challenger, now)
+            .await
+            .unwrap());
+        assert_eq!(
+            store
+                .get(&key, SessionPin::DEFAULT_ROLE)
+                .await
+                .unwrap()
+                .unwrap()
+                .model,
+            "claude-haiku-4-5"
+        );
+
+        let mut expired = store
+            .get(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .unwrap()
+            .unwrap();
+        expired.pinned_until = now - Duration::seconds(1);
+        store.upsert(expired).await.unwrap();
+        let replacement = sample_pin(key, "gpt-5-mini", "openai", now, DEFAULT_PIN_TTL);
+        assert!(store
+            .upsert_absent_or_expired(replacement, now)
+            .await
+            .unwrap());
+        assert_eq!(
+            store
+                .get(&key, SessionPin::DEFAULT_ROLE)
+                .await
+                .unwrap()
+                .unwrap()
+                .model,
+            "gpt-5-mini"
+        );
     }
 
     /// Regression for TLA finding #41: concurrent get→touch→LWW upsert loses increments;

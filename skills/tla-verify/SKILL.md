@@ -29,7 +29,7 @@ CommunityModules-deps `202612012002` (SHA256 in the scripts / `factory.yaml`).
 Specs + instrumentation last confirmed at:
 
 ```
-SYNC_COMMIT: cf943768d5f10d8d97b55e8f44915af4fda1ca30
+SYNC_COMMIT: 6d1627a9d94db7ed832286e426a390384d7d7bb1
 ```
 
 Move `SYNC_COMMIT` forward **only after** covered functions, emit sites, and
