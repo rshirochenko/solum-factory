@@ -148,9 +148,14 @@ fn field_has_token(normalized: &str, token: &str) -> bool {
     if normalized == token {
         return true;
     }
-    // `*_token` but not `*_tokens` (metrics).
+    // `*_token` / `token_*` but not `*_tokens` (metric counts).
     if token == "token" {
-        return normalized.ends_with("_token") && !normalized.ends_with("_tokens");
+        if normalized.ends_with("_tokens") {
+            return false;
+        }
+        return normalized.ends_with("_token")
+            || normalized.starts_with("token_")
+            || normalized.contains("_token_");
     }
     normalized.starts_with(&format!("{token}_"))
         || normalized.ends_with(&format!("_{token}"))
@@ -210,5 +215,23 @@ mod tests {
         assert!(!is_forbidden_field("prompt_tokens")); // metric name, not body
         assert!(!is_forbidden_field("completion_tokens"));
         assert!(!is_forbidden_field("content_type"));
+    }
+
+    #[test]
+    fn body_token_patterns_and_token_suffix_rules() {
+        // Goes through field_has_token (not only FORBIDDEN_EXACT).
+        assert!(is_forbidden_field("foo_prompt"));
+        assert!(is_forbidden_field("prompt_foo"));
+        assert!(is_forbidden_field("x_prompt_y"));
+        assert!(is_forbidden_field("auth_token"));
+        assert!(is_forbidden_field("token_header"));
+        assert!(is_forbidden_field("pre_token_post"));
+        assert!(!is_forbidden_field("auth_tokens"));
+        assert!(!field_has_token("auth_tokens", "token"));
+        assert!(field_has_token("auth_token", "token"));
+        assert!(field_has_token("token_header", "token"));
+        assert!(!field_has_token("auth_tokens", "token"));
+        assert!(field_has_token("foo_prompt", "prompt"));
+        assert!(!field_has_token("status", "prompt"));
     }
 }

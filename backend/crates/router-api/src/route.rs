@@ -374,6 +374,22 @@ mod tests {
     use tower::ServiceExt;
     use uuid::Uuid;
 
+    #[test]
+    fn correlation_id_prefers_cf_ray_then_x_request_id() {
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-ray", HeaderValue::from_static("ray-abc"));
+        headers.insert("x-request-id", HeaderValue::from_static("xid-1"));
+        assert_eq!(correlation_id(&headers), "ray-abc");
+
+        let mut headers = HeaderMap::new();
+        headers.insert("x-request-id", HeaderValue::from_static("xid-2"));
+        assert_eq!(correlation_id(&headers), "xid-2");
+
+        let generated = correlation_id(&HeaderMap::new());
+        assert!(!generated.is_empty());
+        assert_ne!(generated, "xyzzy");
+    }
+
     fn state_with_key() -> (AppState, String) {
         let store = Arc::new(MemoryAuthStore::new());
         let raw = store

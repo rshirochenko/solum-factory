@@ -172,7 +172,7 @@ pub async fn create_response(
 
     let response = build_responses_body(built, &trace.decision.model, metadata);
     let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let failover = trace.attempt_count() > 1 || trace.rescued;
+    let failover = responses_failover_flag(trace.attempt_count(), trace.rescued);
     Ok(responses_success(
         response,
         &trace,
@@ -440,6 +440,12 @@ fn usage_from_openai(usage: OpenAiUsage) -> ResponsesUsage {
     }
 }
 
+/// True when failover actually ran (multiple attempts) or rescue won.
+#[must_use]
+pub(crate) fn responses_failover_flag(attempt_count: usize, rescued: bool) -> bool {
+    attempt_count > 1 || rescued
+}
+
 fn responses_success(
     body: ResponsesResponse,
     trace: &FailoverTrace,
@@ -546,7 +552,7 @@ impl IntoResponse for ResponsesError {
             ),
             Self::Route(err) => return err.into_response(),
             Self::Failover(err) => {
-                let failover = err.attempts() > 1;
+                let failover = responses_failover_flag(err.attempts(), false);
                 (failover_error_response(err), failover)
             }
         };
@@ -637,6 +643,16 @@ mod tests {
 
     use crate::route::RouteServices;
     use crate::router::app_router;
+
+    #[test]
+    fn responses_failover_flag_boundaries() {
+        assert!(!responses_failover_flag(0, false));
+        assert!(!responses_failover_flag(1, false));
+        assert!(responses_failover_flag(2, false));
+        assert!(responses_failover_flag(1, true));
+        assert!(responses_failover_flag(0, true));
+        assert!(responses_failover_flag(3, true));
+    }
 
     struct TestEnv {
         app: axum::Router,

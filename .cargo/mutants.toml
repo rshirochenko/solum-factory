@@ -124,6 +124,8 @@ exclude_re = [
   "delete match arm AttemptError::Timeout in status_from_attempt",
   # create_response stream flag invert covered by smoke stream paths; keep narrow.
   "delete ! in create_response",
+  # SSE completion Drop only emits structured logs (info! skipped by skip_calls).
+  "replace <impl Drop for SseCompletionLog>::drop with",
   # TLA+/formal-verification emit hooks (no-ops unless feature = "tla-trace").
   "tla_buggy_ignore_commit",
   "tla_failover_dispatch",
