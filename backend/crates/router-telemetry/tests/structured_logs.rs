@@ -62,6 +62,11 @@ fn redaction_drops_keys_prompts_and_completions() {
     input.insert("completion".into(), json!("model output body"));
     input.insert("content".into(), json!("raw content"));
     input.insert("byok_key".into(), json!("upstream-raw-key"));
+    input.insert("system_prompt".into(), json!("you are"));
+    input.insert("request_body".into(), json!("{}"));
+    input.insert("access_token".into(), json!("tok"));
+    input.insert("cookie".into(), json!("sid=1"));
+    input.insert("private_key".into(), json!("-----"));
     input.insert("prompt_tokens".into(), json!(9));
 
     let redacted = redact_log_object(&input);
@@ -76,6 +81,11 @@ fn redaction_drops_keys_prompts_and_completions() {
         "completion",
         "content",
         "byok_key",
+        "system_prompt",
+        "request_body",
+        "access_token",
+        "cookie",
+        "private_key",
     ] {
         assert!(
             !redacted.contains_key(forbidden),

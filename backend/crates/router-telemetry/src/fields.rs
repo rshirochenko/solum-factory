@@ -69,6 +69,17 @@ const FORBIDDEN_EXACT: &[&str] = &[
     "raw_key",
     "byok",
     "byok_key",
+    "cookie",
+    "cookies",
+    "private_key",
+    "access_token",
+    "session_token",
+    "refresh_token",
+    "system_prompt",
+    "user_prompt",
+    "request_body",
+    "response_body",
+    "message_content",
 ];
 
 /// Substrings that always mark a field as secret-bearing.
@@ -79,6 +90,34 @@ const FORBIDDEN_SUBSTRINGS: &[&str] = &[
     "password",
     "secret",
     "byok",
+    "private_key",
+    "access_token",
+    "session_token",
+    "refresh_token",
+];
+
+/// Safe metric / status field names that contain otherwise-forbidden tokens.
+const ALLOWED_EXACT: &[&str] = &[
+    "prompt_tokens",
+    "completion_tokens",
+    "input_tokens",
+    "output_tokens",
+    "content_type",
+    "status",
+    "status_class",
+    "status_code",
+];
+
+/// Body-ish tokens: forbid as exact name, prefix (`foo_`), suffix (`_foo`), or
+/// infix (`_foo_`), unless the whole name is in [`ALLOWED_EXACT`].
+const BODY_TOKENS: &[&str] = &[
+    "prompt",
+    "completion",
+    "messages",
+    "content",
+    "body",
+    "cookie",
+    "token",
 ];
 
 /// Returns true when `name` must not be logged (secrets / prompt bodies).
@@ -88,12 +127,34 @@ pub fn is_forbidden_field(name: &str) -> bool {
     if normalized.is_empty() {
         return true;
     }
+    if ALLOWED_EXACT.iter().any(|ok| normalized == *ok) {
+        return false;
+    }
     if FORBIDDEN_EXACT.iter().any(|bad| normalized == *bad) {
         return true;
     }
-    FORBIDDEN_SUBSTRINGS
+    if FORBIDDEN_SUBSTRINGS
         .iter()
         .any(|bad| normalized.contains(bad))
+    {
+        return true;
+    }
+    BODY_TOKENS
+        .iter()
+        .any(|token| field_has_token(&normalized, token))
+}
+
+fn field_has_token(normalized: &str, token: &str) -> bool {
+    if normalized == token {
+        return true;
+    }
+    // `*_token` but not `*_tokens` (metrics).
+    if token == "token" {
+        return normalized.ends_with("_token") && !normalized.ends_with("_tokens");
+    }
+    normalized.starts_with(&format!("{token}_"))
+        || normalized.ends_with(&format!("_{token}"))
+        || normalized.contains(&format!("_{token}_"))
 }
 
 #[cfg(test)]
@@ -126,6 +187,15 @@ mod tests {
         assert!(is_forbidden_field("openai_api_key"));
         assert!(is_forbidden_field(""));
         assert!(is_forbidden_field("  "));
+        assert!(is_forbidden_field("system_prompt"));
+        assert!(is_forbidden_field("user_prompt"));
+        assert!(is_forbidden_field("request_body"));
+        assert!(is_forbidden_field("response_body"));
+        assert!(is_forbidden_field("message_content"));
+        assert!(is_forbidden_field("access_token"));
+        assert!(is_forbidden_field("session_token"));
+        assert!(is_forbidden_field("cookie"));
+        assert!(is_forbidden_field("private_key"));
     }
 
     #[test]
@@ -138,5 +208,7 @@ mod tests {
         assert!(!is_forbidden_field(LEVEL));
         assert!(!is_forbidden_field("status_class"));
         assert!(!is_forbidden_field("prompt_tokens")); // metric name, not body
+        assert!(!is_forbidden_field("completion_tokens"));
+        assert!(!is_forbidden_field("content_type"));
     }
 }

@@ -2,7 +2,8 @@
 //!
 //! Emit via [`emit_request_completed`] so native JSON subscribers and the Worker
 //! console layer share the same field names. Never attach raw keys, prompts, or
-//! completions — [`RequestLog::to_json_value`] drops forbidden keys if present.
+//! completions. Use [`redact_log_object`] / [`request_log_json_with_extra`] when
+//! merging untrusted extra fields.
 
 use std::collections::BTreeMap;
 
@@ -53,7 +54,10 @@ impl RequestLog {
         }
     }
 
-    /// JSON object with canonical field names (no secrets / bodies).
+    /// JSON object with the canonical request-completion field set.
+    ///
+    /// Builds a fixed schema only — it does not accept arbitrary keys. Use
+    /// [`redact_log_object`] when filtering untrusted maps.
     #[must_use]
     pub fn to_json_value(&self) -> Value {
         json!({
@@ -112,6 +116,19 @@ pub fn request_log_json_with_extra(
         map.insert(key.clone(), value.clone());
     }
     map
+}
+
+/// Prefer inbound correlation headers, else a fresh UUID.
+///
+/// Looks for `cf-ray`, then `x-request-id` (case-insensitive via exact names).
+#[must_use]
+pub fn resolve_request_id<'a>(cf_ray: Option<&'a str>, x_request_id: Option<&'a str>) -> String {
+    cf_ray
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| x_request_id.map(str::trim).filter(|s| !s.is_empty()))
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
 /// Emit a structured `tracing` event for a completed request.
@@ -251,5 +268,17 @@ mod tests {
         assert!(line.contains("\"request_id\":\"rid\""));
         assert!(line.contains("\"failover\":true"));
         assert!(!line.is_empty());
+    }
+
+    #[test]
+    fn resolve_request_id_prefers_cf_ray() {
+        assert_eq!(
+            resolve_request_id(Some("ray-1"), Some("x-2")),
+            "ray-1".to_string()
+        );
+        assert_eq!(resolve_request_id(None, Some("x-2")), "x-2".to_string());
+        let generated = resolve_request_id(None, Some("  "));
+        assert!(!generated.is_empty());
+        assert_ne!(generated, "  ");
     }
 }

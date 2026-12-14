@@ -13,16 +13,23 @@ use router_core::{
     RouteError, RoutingMetadata, StaticCatalog, Strategy,
 };
 use router_hmm::{HmmStrategy, StubStrategy, DEFAULT_BASELINE_MODEL};
-use router_telemetry::{emit_request_completed, RequestLog};
+use router_telemetry::{emit_request_completed, resolve_request_id, RequestLog};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use uuid::Uuid;
 
 /// Response header carrying the selected model id.
 pub const X_ROUTER_MODEL: HeaderName = HeaderName::from_static("x-router-model");
 
 /// Optional strategy override header.
 pub const X_ROUTER_STRATEGY: HeaderName = HeaderName::from_static("x-router-strategy");
+
+/// Correlation id from Cloudflare / client headers (falls back to a new UUID).
+pub(crate) fn correlation_id(headers: &HeaderMap) -> String {
+    resolve_request_id(
+        headers.get("cf-ray").and_then(|v| v.to_str().ok()),
+        headers.get("x-request-id").and_then(|v| v.to_str().ok()),
+    )
+}
 
 /// Shared routing stack held in [`crate::health::AppState`].
 #[derive(Clone)]
@@ -166,8 +173,9 @@ pub async fn route(
         .map_err(RouteApiError::from)?;
     let latency_ms = started.elapsed().as_millis() as u64;
     let response = RouteHttpResponse::from((decision, latency_ms));
+    // Decision-only route never failovers.
     let _ = emit_request_completed(&RequestLog::new(
-        Uuid::new_v4().to_string(),
+        correlation_id(&headers),
         "/v1/route",
         response.model.clone(),
         response.provider.clone(),
@@ -341,6 +349,16 @@ impl IntoResponse for RouteApiError {
                 msg.clone(),
             ),
         };
+        let _ = emit_request_completed(&RequestLog::new(
+            uuid::Uuid::new_v4().to_string(),
+            "/v1/route",
+            "",
+            "",
+            status.as_u16(),
+            0,
+            false,
+            false,
+        ));
         (status, Json(json!({ "error": code, "message": message }))).into_response()
     }
 }

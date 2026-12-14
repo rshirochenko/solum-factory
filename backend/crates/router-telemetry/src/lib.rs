@@ -22,7 +22,7 @@ pub use json_layer::{
 };
 pub use request_log::{
     emit_request_completed, level_is_error, level_label, redact_log_object,
-    request_log_json_with_extra, RequestLog,
+    request_log_json_with_extra, resolve_request_id, RequestLog,
 };
 pub use sink::{
     accumulate_cost_micros, cost_micros_to_usd, cost_usd_abs_parts, format_cost_usd_str,

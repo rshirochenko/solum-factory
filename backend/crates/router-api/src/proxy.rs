@@ -31,8 +31,8 @@ use uuid::Uuid;
 
 use crate::health::AppState;
 use crate::route::{
-    build_domain_request, resolve_strategy_name, select_strategy, RouteApiError, RouteHttpRequest,
-    X_ROUTER_MODEL, X_ROUTER_STRATEGY,
+    build_domain_request, correlation_id, resolve_strategy_name, select_strategy, RouteApiError,
+    RouteHttpRequest, X_ROUTER_MODEL, X_ROUTER_STRATEGY,
 };
 
 /// Response header carrying the selected upstream provider.
@@ -82,6 +82,7 @@ pub async fn chat_completions(
             client_model.as_deref(),
             byok,
             latency_ms,
+            started,
         )
         .await;
     }
@@ -139,6 +140,8 @@ pub async fn chat_completions(
         &decision.provider,
         &strategy_name,
         started.elapsed().as_millis() as u64,
+        correlation_id(&headers),
+        false,
     )
     .into_response())
 }
@@ -178,6 +181,7 @@ pub async fn messages(
             client_model.as_deref(),
             byok,
             latency_ms,
+            started,
         )
         .await;
     }
@@ -237,6 +241,8 @@ pub async fn messages(
         &decision.provider,
         &strategy_name,
         started.elapsed().as_millis() as u64,
+        correlation_id(&headers),
+        false,
     )
     .into_response())
 }
@@ -253,9 +259,11 @@ async fn stream_chat_completions(
     client_model: Option<&str>,
     byok: Option<&str>,
     latency_ms: u64,
+    request_started: Instant,
 ) -> Result<Response, ProxyError> {
     let idle = DEFAULT_SSE_IDLE_TIMEOUT;
     let persist = stream_persist_ctx(state, auth, headers, provider, model, strategy, latency_ms);
+    let request_id = correlation_id(headers);
     match provider {
         "openai" => {
             let mut upstream_req = body;
@@ -272,6 +280,9 @@ async fn stream_chat_completions(
                 provider,
                 strategy,
                 latency_ms,
+                request_id,
+                false,
+                request_started,
                 passthrough_byte_stream(upstream, idle, persist),
             ))
         }
@@ -306,6 +317,9 @@ async fn stream_chat_completions(
                 provider,
                 strategy,
                 latency_ms,
+                request_id,
+                false,
+                request_started,
                 translate_byte_stream(
                     upstream,
                     idle,
@@ -343,9 +357,11 @@ async fn stream_messages(
     client_model: Option<&str>,
     byok: Option<&str>,
     latency_ms: u64,
+    request_started: Instant,
 ) -> Result<Response, ProxyError> {
     let idle = DEFAULT_SSE_IDLE_TIMEOUT;
     let persist = stream_persist_ctx(state, auth, headers, provider, model, strategy, latency_ms);
+    let request_id = correlation_id(headers);
     match provider {
         "anthropic" => {
             let mut upstream_req = body;
@@ -365,6 +381,9 @@ async fn stream_messages(
                 provider,
                 strategy,
                 latency_ms,
+                request_id,
+                false,
+                request_started,
                 passthrough_byte_stream(upstream, idle, persist),
             ))
         }
@@ -396,6 +415,9 @@ async fn stream_messages(
                 provider,
                 strategy,
                 latency_ms,
+                request_id,
+                false,
+                request_started,
                 translate_byte_stream(
                     upstream,
                     idle,
@@ -579,27 +601,56 @@ fn sse_error_frame(err: &SseError) -> Vec<u8> {
     format!(": router-sse-error {err}\n\n").into_bytes()
 }
 
+/// Emits `request completed` when the SSE body is dropped (end or disconnect).
+struct SseCompletionLog {
+    log: RequestLog,
+    started: Instant,
+}
+
+impl Drop for SseCompletionLog {
+    fn drop(&mut self) {
+        self.log.latency_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let _ = emit_request_completed(&self.log);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sse_response<S>(
     route: &str,
     model: &str,
     provider: &str,
     strategy: &str,
-    latency_ms: u64,
+    header_latency_ms: u64,
+    request_id: String,
+    failover: bool,
+    request_started: Instant,
     stream: S,
 ) -> Response
 where
     S: Stream<Item = Result<Bytes, Infallible>> + Send + 'static,
 {
-    let _ = emit_request_completed(&RequestLog::new(
-        Uuid::new_v4().to_string(),
-        route,
-        model,
-        provider,
-        StatusCode::OK.as_u16(),
-        latency_ms,
-        false,
-        true,
-    ));
+    // Defer structured completion until the body finishes / is cancelled — do not
+    // claim "request completed" when only response headers are ready.
+    let completion = Arc::new(SseCompletionLog {
+        log: RequestLog::new(
+            request_id,
+            route,
+            model,
+            provider,
+            StatusCode::OK.as_u16(),
+            header_latency_ms,
+            failover,
+            true,
+        ),
+        started: request_started,
+    });
+    let stream = {
+        let hold = completion;
+        stream.map(move |item| {
+            let _keep_alive = &hold;
+            item
+        })
+    };
     let mut response = Response::new(Body::from_stream(stream));
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
@@ -615,7 +666,7 @@ where
     if let Ok(value) = HeaderValue::from_str(provider) {
         headers.insert(X_ROUTER_PROVIDER, value);
     }
-    if let Ok(value) = HeaderValue::from_str(&latency_ms.to_string()) {
+    if let Ok(value) = HeaderValue::from_str(&header_latency_ms.to_string()) {
         headers.insert(X_ROUTER_LATENCY_MS, value);
     }
     if let Ok(value) = HeaderValue::from_str(strategy) {
@@ -631,6 +682,7 @@ fn chrono_now() -> i64 {
         .unwrap_or(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn proxy_success(
     route: &str,
     body: Value,
@@ -638,15 +690,17 @@ fn proxy_success(
     provider: &str,
     strategy: &str,
     latency_ms: u64,
+    request_id: String,
+    failover: bool,
 ) -> impl IntoResponse {
     let _ = emit_request_completed(&RequestLog::new(
-        Uuid::new_v4().to_string(),
+        request_id,
         route,
         model,
         provider,
         StatusCode::OK.as_u16(),
         latency_ms,
-        false,
+        failover,
         false,
     ));
     let mut header_map = HeaderMap::new();
@@ -750,8 +804,8 @@ impl From<ProviderError> for ProxyError {
 
 impl IntoResponse for ProxyError {
     fn into_response(self) -> axum::response::Response {
-        match self {
-            Self::Route(err) => err.into_response(),
+        let response = match self {
+            Self::Route(err) => return err.into_response(),
             Self::Translate(message) => (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": "translate_error", "message": message })),
@@ -763,7 +817,18 @@ impl IntoResponse for ProxyError {
                 Json(json!({ "error": "bad_gateway", "message": message })),
             )
                 .into_response(),
-        }
+        };
+        let _ = emit_request_completed(&RequestLog::new(
+            Uuid::new_v4().to_string(),
+            "/v1/proxy",
+            "",
+            "",
+            response.status().as_u16(),
+            0,
+            false,
+            false,
+        ));
+        response
     }
 }
 
