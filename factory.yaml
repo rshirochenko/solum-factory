@@ -90,6 +90,24 @@ x-pstack:
     approach: faithful-models
     noMathlib: true
     noSorry: true
+  # Kani bounded model checking of real Rust helpers — pinned verifier, no Node.
+  kaniVerification:
+    skill: skills/kani-verify
+    checker: scripts/kani.sh
+    docs: docs/KANI_VERIFICATION.md
+    tool:
+      name: kani-verifier
+      version: "0.68.0"
+    functionContracts: true
+    defaultUnwind: 32
+    packages:
+      - router-core
+      - router-auth
+      - router-sse
+      - router-serving
+      - router-hmm
+      - router-classifier
+      - router-telemetry
   # Property + fuzz verification skill (proptest in cargo test; cargo-fuzz via scripts/fuzz.sh).
   fuzzVerifySkill: skills/fuzz-verify
   # Mutation testing gate (cargo-mutants). Diff on PRs; full+threshold on schedule.
@@ -145,6 +163,10 @@ x-pstack:
     - id: lean-check
       description: Lean 4 unbounded proofs (see skills/lean-verify).
       command: ./scripts/lean_check.sh
+      workflow: .github/workflows/ci.yml
+    - id: kani-check
+      description: Kani bounded model checks of real Rust helpers (see skills/kani-verify).
+      command: ./scripts/kani.sh
       workflow: .github/workflows/ci.yml
   # Mirror weave-os/router ("os-weave") releases into Solum ticket-by-ticket.
   upstreamSync:

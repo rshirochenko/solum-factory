@@ -77,19 +77,26 @@ pub fn hash_api_key_sha256(key: &str) -> String {
     hex::encode(digest)
 }
 
-/// Hash + 8-byte prefix + 4-byte suffix for `model_router_api_keys`.
+/// Dashboard prefix/suffix for `model_router_api_keys` display columns.
 ///
 /// Slices are UTF-8 safe (floor/ceil at char boundaries) so non-ASCII tokens
 /// never panic. Routing keys are ASCII; BYOK material may be wider.
-pub fn api_token_fingerprint(token: &str) -> (String, String, String) {
-    let hash = hash_api_key_sha256(token);
+pub fn api_token_display_affixes(token: &str) -> (String, String) {
     if token.len() <= API_TOKEN_PREFIX_LEN + API_TOKEN_SUFFIX_LEN {
-        return (hash, token.to_string(), String::new());
+        return (token.to_string(), String::new());
     }
     let prefix_end = token.floor_char_boundary(API_TOKEN_PREFIX_LEN);
     let suffix_start = token.ceil_char_boundary(token.len() - API_TOKEN_SUFFIX_LEN);
-    let prefix = token[..prefix_end].to_string();
-    let suffix = token[suffix_start..].to_string();
+    (
+        token[..prefix_end].to_string(),
+        token[suffix_start..].to_string(),
+    )
+}
+
+/// Hash + 8-byte prefix + 4-byte suffix for `model_router_api_keys`.
+pub fn api_token_fingerprint(token: &str) -> (String, String, String) {
+    let hash = hash_api_key_sha256(token);
+    let (prefix, suffix) = api_token_display_affixes(token);
     (hash, prefix, suffix)
 }
 
@@ -203,5 +210,49 @@ mod tests {
         assert_eq!(prefix, short);
         assert!(suffix.is_empty());
         assert!(verify_api_key_hash(short, &hash));
+    }
+
+    #[test]
+    fn fingerprint_affixes_survive_multibyte_utf8() {
+        // "é" is 2 bytes; a fixed byte index of 8 lands mid-codepoint without
+        // floor_char_boundary and used to panic (fuzz/Kani finding).
+        let token = "rk_café_abc123XYZ"; // longer than prefix+suffix
+        assert!(token.len() > API_TOKEN_PREFIX_LEN + API_TOKEN_SUFFIX_LEN);
+        let (prefix, suffix) = api_token_display_affixes(token);
+        assert!(!prefix.is_empty());
+        assert!(token.starts_with(&prefix));
+        assert!(token.ends_with(&suffix));
+        let _ = api_token_fingerprint(token);
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Bound: compile-time UTF-8 token with `é` straddling byte 8 (PREFIX_LEN).
+    /// Symbolic slice index `0..=len` — proves floor/ceil + indexing never
+    /// panic (the pre-fix bug used raw `token[..8]`). Unwind 16 for
+    /// `ceil_char_boundary`'s forward scan.
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn api_token_affix_indices_are_char_boundaries() {
+        // 7 ASCII + U+00E9 (2 bytes) + 7 ASCII = 16 bytes; index 8 is mid-é.
+        let token = "rk_cafe\u{e9}XXXXXXX";
+        assert_eq!(token.len(), 16);
+        let idx: usize = kani::any();
+        kani::assume(idx <= token.len());
+        let floor = token.floor_char_boundary(idx);
+        let ceil = token.ceil_char_boundary(idx);
+        assert!(token.is_char_boundary(floor));
+        assert!(token.is_char_boundary(ceil));
+        let _ = &token[..floor];
+        let _ = &token[ceil..];
+        // The fingerprint prefix index specifically must not land mid-codepoint.
+        let prefix_end = token.floor_char_boundary(API_TOKEN_PREFIX_LEN);
+        assert!(prefix_end < API_TOKEN_PREFIX_LEN);
+        let _ = &token[..prefix_end];
+        let suffix_start = token.ceil_char_boundary(token.len() - API_TOKEN_SUFFIX_LEN);
+        let _ = &token[suffix_start..];
     }
 }

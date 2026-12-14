@@ -60,12 +60,31 @@ impl Pricing {
 }
 
 /// Convert a USD amount to integer micros (1 USD = 1_000_000 micros).
+///
+/// Non-finite and negative inputs clamp to `0`. Out-of-range finite values
+/// saturate at `i64` bounds via the float→int cast rules (still non-negative
+/// for non-negative inputs).
+///
+/// Note for Kani: full IEEE-754 coverage of `f64` multiply/round is limited;
+/// harnesses assume finite inputs or assert only sign/NaN clamps.
+#[cfg_attr(kani, kani::requires(true))]
+#[cfg_attr(kani, kani::ensures(|result| *result >= 0))]
 pub fn usd_to_micros(usd: f64) -> i64 {
     if !usd.is_finite() || usd < 0.0 {
         0
     } else {
         (usd * 1_000_000.0).round() as i64
     }
+}
+
+/// Saturating sum of two USD-micros quantities used by cost gates / telemetry.
+///
+/// Both sides are expected to be non-negative; the result never wraps to a
+/// negative value (debug overflow panics are also avoided).
+#[cfg_attr(kani, kani::requires(a >= 0 && b >= 0))]
+#[cfg_attr(kani, kani::ensures(|result| *result >= 0))]
+pub fn add_cost_micros(a: i64, b: i64) -> i64 {
+    a.saturating_add(b)
 }
 
 /// One upstream binding for a catalog model.
@@ -387,6 +406,12 @@ mod tests {
     }
 
     #[test]
+    fn add_cost_micros_saturates_instead_of_wrapping() {
+        assert_eq!(add_cost_micros(i64::MAX, 1), i64::MAX);
+        assert_eq!(add_cost_micros(1_000, 2_000), 3_000);
+    }
+
+    #[test]
     fn preferred_provider_binding() {
         let model = Model {
             id: "multi".into(),
@@ -527,5 +552,44 @@ mod tests {
         assert!(!ids.is_empty());
         assert!(ids.iter().any(|id| id == "claude-haiku-4-5"));
         assert!(ids.iter().any(|id| id == "gpt-5"));
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn usd_to_micros_never_negative() {
+        let usd: f64 = kani::any();
+        // f64 multiply/round is only partially modeled; the clamp still holds
+        // for every bit-pattern Kani explores.
+        let micros = usd_to_micros(usd);
+        assert!(micros >= 0);
+    }
+
+    #[kani::proof_for_contract(usd_to_micros)]
+    fn check_usd_to_micros_contract() {
+        let usd: f64 = kani::any();
+        let _ = usd_to_micros(usd);
+    }
+
+    #[kani::proof]
+    fn add_cost_micros_nonneg_when_inputs_nonneg() {
+        let a: i64 = kani::any();
+        let b: i64 = kani::any();
+        kani::assume(a >= 0);
+        kani::assume(b >= 0);
+        let sum = add_cost_micros(a, b);
+        assert!(sum >= 0);
+        assert!(sum >= a);
+        assert!(sum >= b);
+    }
+
+    #[kani::proof_for_contract(add_cost_micros)]
+    fn check_add_cost_micros_contract() {
+        let a: i64 = kani::any();
+        let b: i64 = kani::any();
+        let _ = add_cost_micros(a, b);
     }
 }

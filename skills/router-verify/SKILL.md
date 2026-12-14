@@ -32,6 +32,9 @@ python3 scripts/validate_factory.py
 # When proofs/lean or covered pure helpers changed (see skills/lean-verify):
 ./scripts/lean_check.sh
 
+# When Kani-covered helpers changed (see skills/kani-verify):
+./scripts/kani.sh
+
 # When parsers / scoring / auth / cost math change, also:
 #   ./scripts/fuzz.sh smoke
 # See skills/fuzz-verify and docs/FUZZ_AND_PROPERTY_TESTING.md
@@ -57,8 +60,9 @@ No live OpenAI / Anthropic keys are required — upstreams are `wiremock`.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same set on Linux with
 Rust stable + Python3 for `validate_factory.py` only. Property tests ride
-along in `cargo test`. A `tla` job (`./scripts/tla_check.sh`, Java) and a
-`lean` job (`./scripts/lean_check.sh`, elan/lake) run on main and on PRs that
+along in `cargo test`. A `tla` job (`./scripts/tla_check.sh`, Java), a
+`lean` job (`./scripts/lean_check.sh`, elan/lake), and a `kani` job
+(`./scripts/kani.sh`, pinned kani-verifier) run on main and on PRs that
 touch covered paths. Fuzz smoke/nightly lives in `.github/workflows/fuzz.yml`
 (nightly toolchain + `cargo-fuzz` only there).
 Workflows must not invoke `npm` / `node` / `pnpm` / `yarn`.

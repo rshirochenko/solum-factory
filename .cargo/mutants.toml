@@ -68,8 +68,12 @@ exclude_re = [
   # usd_to_micros: `< 0.0` vs `<= 0.0` is equivalent (zero maps to 0 micros either way).
   "replace < with <= in usd_to_micros",
   # Failover status arms that already return NonRetryable — deleting them hits `_ => NonRetryable`.
-  "delete match arm 400 \\| 401 \\| 403 in FailoverPolicy::classify_status",
+  # Covers both FailoverPolicy::classify_status and the free-function extract.
+  "delete match arm 400 \\| 401 \\| 403 in .*classify_status",
   "delete match arm 402 \\| 404",
+  # Kani harnesses live under #[cfg(kani)] and are never compiled by cargo test;
+  # cargo-mutants therefore always "misses" them. Verified by the Kani CI job.
+  "kani_proofs::",
   # generate_id write counter: `+=`→`*=` hangs / never fills ID_LENGTH.
   "replace \\+= with \\*= in generate_id",
   # SSE splitter hang-prone / equivalent index arithmetic (not whole-function).

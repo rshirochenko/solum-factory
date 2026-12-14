@@ -329,6 +329,53 @@ def main() -> int:
                     f"x-pstack.leanVerification.toolchainFile: missing {toolchain}"
                 )
 
+    # Kani bounded model checking gate (shell + Rust; no Node).
+    kani = x_pstack.get("kaniVerification")
+    if kani is not None:
+        if not isinstance(kani, dict):
+            errors.append("x-pstack.kaniVerification: must be a mapping")
+        else:
+            skill = kani.get("skill")
+            if not skill or not (ROOT / skill / "SKILL.md").is_file():
+                errors.append(
+                    f"x-pstack.kaniVerification.skill: missing {skill}/SKILL.md"
+                    if skill
+                    else "x-pstack.kaniVerification.skill: required"
+                )
+            checker = kani.get("checker")
+            if not checker or not (ROOT / checker).is_file():
+                errors.append(
+                    f"x-pstack.kaniVerification.checker: missing {checker}"
+                    if checker
+                    else "x-pstack.kaniVerification.checker: required"
+                )
+            docs = kani.get("docs")
+            if docs and not (ROOT / docs).is_file():
+                errors.append(f"x-pstack.kaniVerification.docs: missing {docs}")
+            tool = kani.get("tool") or {}
+            if not isinstance(tool, dict):
+                errors.append("x-pstack.kaniVerification.tool: must be a mapping")
+            else:
+                if tool.get("name") and tool["name"] != "kani-verifier":
+                    errors.append(
+                        "x-pstack.kaniVerification.tool.name: must be kani-verifier"
+                    )
+                if not tool.get("version"):
+                    errors.append("x-pstack.kaniVerification.tool.version: required")
+            packages = kani.get("packages")
+            if packages is not None:
+                if not isinstance(packages, list) or not packages:
+                    errors.append(
+                        "x-pstack.kaniVerification.packages: non-empty list required"
+                    )
+                else:
+                    for pkg in packages:
+                        crate = ROOT / "crates" / str(pkg)
+                        if not crate.is_dir():
+                            errors.append(
+                                f"x-pstack.kaniVerification.packages: missing crate {pkg}"
+                            )
+
     # TLA+/TLC formal verification gate (shell + Java; no Node).
     formal = x_pstack.get("formalVerification")
     if formal is not None:

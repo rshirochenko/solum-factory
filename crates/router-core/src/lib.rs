@@ -10,8 +10,8 @@ pub mod types;
 
 pub use candidates::{filter_candidates, CandidateViolation, Candidates, FilterRequest};
 pub use catalog::{
-    usd_to_micros, Capabilities, Catalog, Model, Pricing, ProviderBinding, Source, StaticCatalog,
-    Tier,
+    add_cost_micros, usd_to_micros, Capabilities, Catalog, Model, Pricing, ProviderBinding, Source,
+    StaticCatalog, Tier,
 };
 pub use error::{CoreError, RouteError};
 pub use invalidation::{InvalidationBus, NoopInvalidationBus};
