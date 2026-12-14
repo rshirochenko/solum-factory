@@ -453,9 +453,11 @@ jobs:
           path: ~/.cache/solum-tla
           key: tla-1.8.0-cm-202612012002-a44d1d01-8271a0f6
 
-      - name: Install Rust toolchain (trace scenarios)
+      - name: Install Rust toolchain (trace scenarios, pinned)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Cache cargo (trace)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
@@ -601,9 +603,11 @@ jobs:
             --tool kani-verifier \
             --version "0.68.0"
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (pinned)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Cache cargo
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
@@ -619,14 +623,16 @@ jobs:
             ~/.kani
             ~/.cargo/bin/kani
             ~/.cargo/bin/cargo-kani
-          key: kani-verifier-0.68.0-${{ runner.os }}
+          key: kani-verifier-0.68.0-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}
 
       - name: Install pinned Kani
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         run: |
           set -euo pipefail
+          # Cache may restore binaries that do not report the pin (or are broken
+          # against the current toolchain). --force overwrites without failing.
           if ! cargo kani --version 2>/dev/null | grep -q '0.68.0'; then
-            cargo install --locked kani-verifier --version 0.68.0
+            cargo install --locked --force kani-verifier --version 0.68.0
           fi
           cargo kani setup
 
