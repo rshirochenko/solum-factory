@@ -52,3 +52,6 @@ factory/proofs/lean/.lake/
 # Proof report local scratch (CI uploads proof-report / proof-fragment-* artifacts)
 /proof-fragments/
 /proof-report/
+
+# Standalone factory tool build artifacts
+factory/tools/**/target/

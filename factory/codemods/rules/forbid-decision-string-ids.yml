@@ -1,0 +1,26 @@
+id: forbid-decision-provider-string
+language: Rust
+severity: error
+message: Decision.provider must be ProviderId, not String (use ids::ProviderId).
+rule:
+  kind: struct_item
+  pattern: |
+    pub struct Decision {
+      $$$BEFORE
+      pub provider: String,
+      $$$REST
+    }
+
+---
+id: forbid-decision-model-string
+language: Rust
+severity: error
+message: Decision.model must be ModelId, not String (use ids::ModelId).
+rule:
+  kind: struct_item
+  pattern: |
+    pub struct Decision {
+      $$$BEFORE
+      pub model: String,
+      $$$REST
+    }

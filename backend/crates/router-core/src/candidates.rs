@@ -68,7 +68,8 @@ impl Candidates {
         pin: &SessionPin,
         enabled_providers: Option<&HashSet<String>>,
     ) -> bool {
-        pin_eligible(pin, self, enabled_providers) && !self.automatically_excludes(&pin.model)
+        pin_eligible(pin, self, enabled_providers)
+            && !self.automatically_excludes(pin.model.as_str())
     }
 }
 
@@ -163,7 +164,9 @@ fn model_ineligible(
     }
     if let Some(enabled) = &req.enabled_providers {
         let ok = model.providers.iter().any(|b| {
-            !b.force_model_only && !b.subscription_overflow_only && enabled.contains(&b.provider)
+            !b.force_model_only
+                && !b.subscription_overflow_only
+                && enabled.contains(b.provider.as_str())
         });
         if !ok {
             return Some(CandidateViolation::Provider);
@@ -180,11 +183,14 @@ fn pin_eligible(
     if pin.model.is_empty() || pin.provider.is_empty() {
         return false;
     }
-    if candidates.hard_filter_violation(&pin.model).is_some() {
+    if candidates
+        .hard_filter_violation(pin.model.as_str())
+        .is_some()
+    {
         return false;
     }
     if let Some(enabled) = enabled_providers {
-        if !enabled.contains(&pin.provider) {
+        if !enabled.contains(pin.provider.as_str()) {
             return false;
         }
     }
@@ -217,8 +223,8 @@ mod tests {
             last_output_tokens: 0,
             last_served_model: model.into(),
             has_ever_switched: false,
-            paired_provider: String::new(),
-            paired_model: String::new(),
+            paired_provider: crate::ids::ProviderId::default(),
+            paired_model: crate::ids::ModelId::default(),
         }
     }
 

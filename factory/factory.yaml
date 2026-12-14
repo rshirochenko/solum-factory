@@ -161,6 +161,18 @@ x-pstack:
       - ast-grep
       - dag
       - machete
+  # Domain shape: newtypes (ProviderId/ModelId/UsdMicros), typestate, codemod guards (Issue #64).
+  codebaseShape:
+    docs: docs/CODEBASE_SHAPE.md
+    skill: skills/codemod
+    codemod:
+      astGrepConfig: codemods/sgconfig.yml
+      synTool: tools/router-codemod
+      astGrepVersion: "0.39.7"
+    checks:
+      - scripts/check_codebase_shape.sh
+      - scripts/check_prose_rules.sh
+      - scripts/check_no_python_runtime.sh
   # Dependency security: cargo-deny + cargo-audit on PRs; daily cron opens security-finding issues.
   securityScan:
     docs: docs/SECURITY_SCANNING.md
@@ -268,6 +280,12 @@ x-pstack:
     - id: check-no-node
       description: Zero Node.js in product tree / workflows.
       command: bash factory/scripts/check_no_node.sh
+    - id: codebase-shape
+      description: Newtypes/typestate + codemod id checks (ProviderId/ModelId on Decision).
+      command: bash factory/scripts/check_codebase_shape.sh
+    - id: prose-rules
+      description: Prose-to-checks audit gates (no Node, no Python runtime, audit doc present).
+      command: bash factory/scripts/check_prose_rules.sh
     - id: validate-factory
       description: Factory YAML/schema validation (Python OK here only).
       command: python3 factory/scripts/validate_factory.py

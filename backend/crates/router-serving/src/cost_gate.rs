@@ -1,6 +1,8 @@
 //! Basic cost gate: prefer/cap cheaper eligible arms with an escalation floor.
 
-use router_core::{Candidates, Catalog, Decision, Model, Pricing, RoutingMetadata, Tier};
+use router_core::{
+    Candidates, Catalog, Decision, Model, Pricing, RoutingMetadata, Tier, UsdMicros,
+};
 
 use crate::types::{CostGatePolicy, TurnRequest};
 
@@ -66,7 +68,7 @@ pub fn apply_cost_gate(
                 continue;
             }
         }
-        let estimate = estimate_turn_cost_micros(&binding.price, policy);
+        let estimate = estimate_turn_cost(&binding.price, policy);
         if let Some(budget) = policy.budget_micros {
             if estimate > budget {
                 continue;
@@ -75,7 +77,7 @@ pub fn apply_cost_gate(
         priced.push(PricedArm {
             model,
             provider: binding.provider.as_str(),
-            cost_micros: estimate,
+            cost: estimate,
         });
     }
 
@@ -94,8 +96,8 @@ pub fn apply_cost_gate(
     }
 
     priced.sort_by(|a, b| {
-        a.cost_micros
-            .cmp(&b.cost_micros)
+        a.cost
+            .cmp(&b.cost)
             .then_with(|| a.model.id.cmp(&b.model.id))
     });
 
@@ -104,10 +106,10 @@ pub fn apply_cost_gate(
 
     let kept: Vec<PricedArm<'_>> = if prefer_cheap {
         // Cap to the cheapest cost band (exact micros match of the cheapest arm).
-        let cheapest = priced[0].cost_micros;
+        let cheapest = priced[0].cost;
         priced
             .into_iter()
-            .filter(|arm| arm.cost_micros == cheapest)
+            .filter(|arm| arm.cost == cheapest)
             .collect()
     } else {
         // Floor-only (or mild sensitivity): keep all floor-eligible arms.
@@ -149,7 +151,7 @@ pub fn apply_cost_gate(
 struct PricedArm<'a> {
     model: &'a Model,
     provider: &'a str,
-    cost_micros: i64,
+    cost: UsdMicros,
 }
 
 fn meets_escalation_floor(model_tier: Tier, floor: Tier) -> bool {
@@ -168,11 +170,10 @@ fn tier_rank(tier: Tier) -> i32 {
     }
 }
 
-fn estimate_turn_cost_micros(price: &Pricing, policy: &CostGatePolicy) -> i64 {
-    router_core::add_cost_micros(
-        price.input_cost_micros(policy.estimated_input_tokens),
-        price.output_cost_micros(policy.estimated_output_tokens),
-    )
+fn estimate_turn_cost(price: &Pricing, policy: &CostGatePolicy) -> UsdMicros {
+    price
+        .input_cost(policy.estimated_input_tokens)
+        .saturating_add(price.output_cost(policy.estimated_output_tokens))
 }
 
 fn cost_gate_reason(policy: &CostGatePolicy) -> String {
@@ -272,7 +273,7 @@ mod tests {
         // gpt-4.1-nano @ 0.10/0.40 for 1k in + 500 out => 300 micros.
         let nano = StaticCatalog.by_id("gpt-4.1-nano").unwrap();
         let price = &nano.primary_binding().unwrap().price;
-        let estimate = estimate_turn_cost_micros(
+        let estimate = estimate_turn_cost(
             price,
             &CostGatePolicy {
                 estimated_input_tokens: 1_000,
@@ -280,7 +281,7 @@ mod tests {
                 ..CostGatePolicy::default()
             },
         );
-        assert_eq!(estimate, 300);
+        assert_eq!(estimate.as_i64(), 300);
 
         let candidates = Candidates {
             models: vec!["gpt-4.1-nano".into(), "claude-haiku-4-5".into()],
@@ -305,7 +306,7 @@ mod tests {
             Some("cost_gate:budget")
         );
 
-        turn.cost.budget_micros = Some(estimate - 1);
+        turn.cost.budget_micros = Some(UsdMicros::from_raw(estimate.as_i64() - 1));
         let over = apply_cost_gate(&StaticCatalog, &turn, &candidates);
         assert!(
             !over.candidates.models.contains(&"gpt-4.1-nano".into()),
@@ -397,7 +398,7 @@ mod tests {
     #[test]
     fn cost_gate_reason_distinguishes_budget_floor_and_prefer() {
         let budget = CostGatePolicy {
-            budget_micros: Some(1_000),
+            budget_micros: Some(UsdMicros::from_raw(1_000)),
             cost_sensitivity: 0.9,
             escalation_floor: Tier::Mid,
             ..CostGatePolicy::default()

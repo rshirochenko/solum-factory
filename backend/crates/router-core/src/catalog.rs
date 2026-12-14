@@ -5,6 +5,9 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ids::ProviderId;
+use crate::money::UsdMicros;
+
 /// Closed vs open-source catalog provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -50,12 +53,26 @@ impl Pricing {
 
     /// Estimate input cost in USD micros for `tokens` fresh input tokens.
     pub fn input_cost_micros(&self, tokens: i64) -> i64 {
-        usd_to_micros(tokens as f64 / 1_000_000.0 * self.input_usd_per_1m)
+        self.input_cost(tokens).as_i64()
     }
 
     /// Estimate output cost in USD micros for `tokens` output tokens.
     pub fn output_cost_micros(&self, tokens: i64) -> i64 {
-        usd_to_micros(tokens as f64 / 1_000_000.0 * self.output_usd_per_1m)
+        self.output_cost(tokens).as_i64()
+    }
+
+    /// Typed input cost in [`UsdMicros`].
+    pub fn input_cost(&self, tokens: i64) -> UsdMicros {
+        UsdMicros::from_raw(usd_to_micros(
+            tokens as f64 / 1_000_000.0 * self.input_usd_per_1m,
+        ))
+    }
+
+    /// Typed output cost in [`UsdMicros`].
+    pub fn output_cost(&self, tokens: i64) -> UsdMicros {
+        UsdMicros::from_raw(usd_to_micros(
+            tokens as f64 / 1_000_000.0 * self.output_usd_per_1m,
+        ))
     }
 }
 
@@ -90,7 +107,7 @@ pub fn add_cost_micros(a: i64, b: i64) -> i64 {
 /// One upstream binding for a catalog model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderBinding {
-    pub provider: String,
+    pub provider: ProviderId,
     pub upstream_id: Option<String>,
     pub price: Pricing,
     pub context_window: Option<u32>,
@@ -100,9 +117,9 @@ pub struct ProviderBinding {
 }
 
 impl ProviderBinding {
-    pub fn primary(provider: &str, price: Pricing) -> Self {
+    pub fn primary(provider: impl Into<ProviderId>, price: Pricing) -> Self {
         Self {
-            provider: provider.to_string(),
+            provider: provider.into(),
             upstream_id: None,
             price,
             context_window: None,

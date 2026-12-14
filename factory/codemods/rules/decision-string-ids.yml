@@ -1,0 +1,45 @@
+id: decision-provider-string-field
+language: Rust
+severity: error
+message: Struct field provider should be ProviderId on Decision (not String).
+rule:
+  kind: field_declaration
+  regex: "^pub provider: String$"
+  inside:
+    kind: struct_item
+    has:
+      kind: type_identifier
+      regex: ^Decision$
+
+---
+id: decision-model-string-field
+language: Rust
+severity: error
+message: Struct field model should be ModelId on Decision (not String).
+rule:
+  kind: field_declaration
+  regex: "^pub model: String$"
+  inside:
+    kind: struct_item
+    has:
+      kind: type_identifier
+      regex: ^Decision$
+
+---
+# Lint remaining bare String id fields in product crates (wire DTOs may still match).
+id: bare-provider-string-field
+language: Rust
+severity: warning
+message: Prefer ProviderId for domain provider fields where possible.
+rule:
+  kind: field_declaration
+  regex: "^pub provider: String$"
+
+---
+id: bare-model-string-field
+language: Rust
+severity: warning
+message: Prefer ModelId for domain model fields where possible.
+rule:
+  kind: field_declaration
+  regex: "^pub model: String$"

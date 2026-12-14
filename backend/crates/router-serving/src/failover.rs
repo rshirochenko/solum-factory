@@ -709,6 +709,14 @@ mod tests {
     }
 
     #[test]
+    fn failover_gate_typestate_blocks_after_commit() {
+        let pre = FailoverGate::<PreCommit>::new();
+        assert!(pre.may_failover());
+        let committed = pre.commit();
+        assert!(!committed.may_failover());
+    }
+
+    #[test]
     fn classifies_retryable_and_non_retryable_statuses() {
         let policy = FailoverPolicy::default();
         assert!(policy.is_retryable_status(429));

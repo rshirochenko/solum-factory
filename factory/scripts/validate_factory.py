@@ -596,6 +596,46 @@ def main() -> int:
                     f"x-pstack.verificationGates: missing required gate id {gid}"
                 )
 
+    # Codebase shape: codemod paths, audit doc, and check scripts.
+    codebase_shape = x_pstack.get("codebaseShape")
+    if codebase_shape is not None:
+        if not isinstance(codebase_shape, dict):
+            errors.append("x-pstack.codebaseShape: must be a mapping")
+        else:
+            docs = codebase_shape.get("docs")
+            if not docs or not (ROOT / docs).is_file():
+                errors.append(
+                    f"x-pstack.codebaseShape.docs: missing {docs}"
+                    if docs
+                    else "x-pstack.codebaseShape.docs: required"
+                )
+            skill = codebase_shape.get("skill")
+            if not skill or not (ROOT / skill / "SKILL.md").is_file():
+                errors.append(
+                    f"x-pstack.codebaseShape.skill: missing {skill}/SKILL.md"
+                    if skill
+                    else "x-pstack.codebaseShape.skill: required"
+                )
+            codemod = codebase_shape.get("codemod")
+            if not isinstance(codemod, dict):
+                errors.append("x-pstack.codebaseShape.codemod: must be a mapping")
+            else:
+                for key in ("astGrepConfig", "synTool", "astGrepVersion"):
+                    if not codemod.get(key):
+                        errors.append(f"x-pstack.codebaseShape.codemod.{key}: required")
+                cfg = codemod.get("astGrepConfig")
+                if cfg and not (ROOT / cfg).is_file():
+                    errors.append(f"x-pstack.codebaseShape.codemod.astGrepConfig: missing {cfg}")
+                syn_tool = codemod.get("synTool")
+                if syn_tool and not (ROOT / syn_tool / "Cargo.toml").is_file():
+                    errors.append(f"x-pstack.codebaseShape.codemod.synTool: missing {syn_tool}/Cargo.toml")
+            for script in codebase_shape.get("checks") or []:
+                if not script:
+                    errors.append("x-pstack.codebaseShape.checks: empty entry")
+                    continue
+                if not (ROOT / script).is_file():
+                    errors.append(f"x-pstack.codebaseShape.checks: missing {script}")
+
     # Security scanning: cargo-deny policy + GitHub workflow/dependabot must exist.
     security = x_pstack.get("securityScan")
     if security is not None:

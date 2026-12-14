@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::CoreError;
+use crate::ids::{ModelId, ProviderId};
 
 /// Truncated sha256 session key length (matches upstream).
 pub const SESSION_KEY_LEN: usize = 16;
@@ -19,8 +20,8 @@ pub struct SessionPin {
     pub session_key: [u8; SESSION_KEY_LEN],
     pub role: String,
     pub installation_id: Uuid,
-    pub provider: String,
-    pub model: String,
+    pub provider: ProviderId,
+    pub model: ModelId,
     pub effort: String,
     pub reason: String,
     pub strategy: String,
@@ -30,10 +31,10 @@ pub struct SessionPin {
     pub first_pinned_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
     pub last_output_tokens: i32,
-    pub last_served_model: String,
+    pub last_served_model: ModelId,
     pub has_ever_switched: bool,
-    pub paired_provider: String,
-    pub paired_model: String,
+    pub paired_provider: ProviderId,
+    pub paired_model: ModelId,
 }
 
 /// Inputs for constructing a fresh [`SessionPin`].
@@ -41,8 +42,8 @@ pub struct SessionPin {
 pub struct NewSessionPin {
     pub session_key: [u8; SESSION_KEY_LEN],
     pub installation_id: Uuid,
-    pub provider: String,
-    pub model: String,
+    pub provider: ProviderId,
+    pub model: ModelId,
     pub reason: String,
     pub strategy: String,
     pub now: DateTime<Utc>,
@@ -72,8 +73,8 @@ impl SessionPin {
             last_output_tokens: 0,
             last_served_model: model,
             has_ever_switched: false,
-            paired_provider: String::new(),
-            paired_model: String::new(),
+            paired_provider: ProviderId::default(),
+            paired_model: ModelId::default(),
         }
     }
 
