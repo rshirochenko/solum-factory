@@ -1,7 +1,7 @@
 -------------------------- MODULE SessionPinTrace --------------------------
 (***************************************************************************
  * Trace validation for sticky-pin Load/Decide/Upsert/DeletePin events.
- * Uses the current-code model (UseCompareAndSwap must be FALSE in the cfg).
+ * Uses the current-code CAS model (UseCompareAndSwap must be TRUE in the cfg).
  * Worker id comes from the NDJSON "worker" field.
  ***************************************************************************)
 

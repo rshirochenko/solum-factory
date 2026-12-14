@@ -105,8 +105,23 @@ pub trait SessionPinStore: Send + Sync {
         role: &str,
     ) -> Result<Option<SessionPin>, CoreError>;
 
-    /// Insert or refresh sticky fields for a pin.
+    /// Insert or replace a pin (used when creating a fresh sticky pin after strategy route).
+    ///
+    /// Sticky **refresh** must use [`Self::compare_and_swap`] instead: a blind upsert is
+    /// last-write-wins and can lose `turn_count` increments or resurrect a deleted pin.
     async fn upsert(&self, pin: SessionPin) -> Result<(), CoreError>;
+
+    /// Conditionally replace an existing pin only when its stored `turn_count` still equals
+    /// `expected_turn_count`.
+    ///
+    /// Returns `true` when the row was updated. Returns `false` when the pin is missing
+    /// (deleted) or another writer already advanced `turn_count` — never inserts, so a
+    /// racing refresh cannot resurrect a deleted pin.
+    async fn compare_and_swap(
+        &self,
+        pin: SessionPin,
+        expected_turn_count: i32,
+    ) -> Result<bool, CoreError>;
 
     /// Delete a pin row if present.
     async fn delete(
@@ -147,6 +162,22 @@ impl SessionPinStore for MemorySessionPinStore {
         let mut guard = self.inner.write().await;
         guard.insert(Self::key(&pin.session_key, &pin.role), pin);
         Ok(())
+    }
+
+    async fn compare_and_swap(
+        &self,
+        pin: SessionPin,
+        expected_turn_count: i32,
+    ) -> Result<bool, CoreError> {
+        let mut guard = self.inner.write().await;
+        let key = Self::key(&pin.session_key, &pin.role);
+        match guard.get(&key) {
+            Some(existing) if existing.turn_count == expected_turn_count => {
+                guard.insert(key, pin);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     async fn delete(
@@ -216,5 +247,107 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn compare_and_swap_rejects_stale_and_missing() {
+        let store = MemorySessionPinStore::new();
+        let key = [8u8; 16];
+        let now = Utc::now();
+        let pin = sample_pin(key, "gpt-4.1-mini", "openai", now, DEFAULT_PIN_TTL);
+        store.upsert(pin.clone()).await.unwrap();
+
+        let mut refreshed = pin.clone();
+        refreshed.touch(now, DEFAULT_PIN_TTL);
+        assert!(store.compare_and_swap(refreshed.clone(), 1).await.unwrap());
+        assert_eq!(
+            store
+                .get(&key, SessionPin::DEFAULT_ROLE)
+                .await
+                .unwrap()
+                .unwrap()
+                .turn_count,
+            2
+        );
+
+        // Stale expected turn_count must not overwrite.
+        let mut stale = refreshed.clone();
+        stale.touch(now, DEFAULT_PIN_TTL);
+        assert!(!store.compare_and_swap(stale, 1).await.unwrap());
+        assert_eq!(
+            store
+                .get(&key, SessionPin::DEFAULT_ROLE)
+                .await
+                .unwrap()
+                .unwrap()
+                .turn_count,
+            2
+        );
+
+        store.delete(&key, SessionPin::DEFAULT_ROLE).await.unwrap();
+        let mut resurrect = pin;
+        resurrect.touch(now, DEFAULT_PIN_TTL);
+        assert!(
+            !store.compare_and_swap(resurrect, 1).await.unwrap(),
+            "CAS must not resurrect a deleted pin"
+        );
+        assert!(store
+            .get(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    /// Regression for TLA finding #41: concurrent get→touch→LWW upsert loses increments;
+    /// CAS preserves every successful refresh.
+    #[tokio::test]
+    async fn concurrent_compare_and_swap_preserves_turn_count() {
+        let store = std::sync::Arc::new(MemorySessionPinStore::new());
+        let key = [9u8; 16];
+        let now = Utc::now();
+        store
+            .upsert(sample_pin(
+                key,
+                "gpt-4.1-mini",
+                "openai",
+                now,
+                DEFAULT_PIN_TTL,
+            ))
+            .await
+            .unwrap();
+
+        const WORKERS: i32 = 16;
+        let mut handles = Vec::with_capacity(WORKERS as usize);
+        for _ in 0..WORKERS {
+            let store = std::sync::Arc::clone(&store);
+            handles.push(tokio::spawn(async move {
+                loop {
+                    let Some(mut pin) = store.get(&key, SessionPin::DEFAULT_ROLE).await.unwrap()
+                    else {
+                        return;
+                    };
+                    let seen = pin.turn_count;
+                    pin.touch(now, DEFAULT_PIN_TTL);
+                    if store.compare_and_swap(pin, seen).await.unwrap() {
+                        return;
+                    }
+                }
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+
+        let final_count = store
+            .get(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .unwrap()
+            .expect("pin present")
+            .turn_count;
+        assert_eq!(
+            final_count,
+            1 + WORKERS,
+            "each concurrent sticky refresh must increment turn_count exactly once"
+        );
     }
 }

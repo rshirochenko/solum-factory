@@ -130,10 +130,10 @@ run_tlc "$ROOT/specs/tla/sse_lifecycle" SseLifecycle SseLifecycle_Buggy.cfg fail
 run_tlc "$ROOT/specs/tla/sse_lifecycle" SseLifecycle SseLifecycle_NoPersist.cfg fail \
   "sse_lifecycle/SseLifecycle_NoPersist.cfg (known finding)" || failures=$((failures + 1))
 
-run_tlc "$ROOT/specs/tla/session_pin" SessionPin SessionPin.cfg fail \
-  "session_pin/SessionPin.cfg (known finding: current LWW)" || failures=$((failures + 1))
+run_tlc "$ROOT/specs/tla/session_pin" SessionPin SessionPin.cfg pass \
+  "session_pin/SessionPin.cfg (CAS sticky refresh)" || failures=$((failures + 1))
 run_tlc "$ROOT/specs/tla/session_pin" SessionPin SessionPin_Buggy.cfg fail \
-  "session_pin/SessionPin_Buggy.cfg" || failures=$((failures + 1))
+  "session_pin/SessionPin_Buggy.cfg (historical LWW)" || failures=$((failures + 1))
 run_tlc "$ROOT/specs/tla/session_pin" SessionPin SessionPin_Fixed.cfg pass \
   "session_pin/SessionPin_Fixed.cfg" || failures=$((failures + 1))
 

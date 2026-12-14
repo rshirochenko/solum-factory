@@ -9,11 +9,12 @@
  *   CachedSessionPinStore::{get,upsert,delete}
  *                                     — crates/router-db/src/pins.rs
  *
- * Atomicity matches the code: get, local touch, and upsert are separate
- * steps. Postgres upsert is ON CONFLICT DO UPDATE last-write-wins (no CAS).
+ * Atomicity matches the code: get, local touch, and CAS refresh are separate
+ * steps. Sticky refresh uses UPDATE … WHERE turn_count = expected (no INSERT),
+ * so a lost race retries and a deleted pin cannot be resurrected.
  *
- * UseCompareAndSwap = FALSE → current code (LWW upsert)
- * UseCompareAndSwap = TRUE  → aspirational CAS on observed turn_count
+ * UseCompareAndSwap = TRUE  → current code (CAS sticky refresh, issue #41 fix)
+ * UseCompareAndSwap = FALSE → historical LWW upsert (SessionPin_Buggy.cfg)
  ***************************************************************************)
 
 EXTENDS Integers, FiniteSets, TLC
@@ -137,8 +138,8 @@ Decide(w) ==
   /\ UNCHANGED <<pinPresent, turnCount, pinnedUntil, cacheValid, cacheCount,
                  cacheUntil, completedHits, nowClock, wantDelete, deletedOnce>>
 
-\* PostgresSessionPinStore::upsert (ON CONFLICT DO UPDATE) /
-\* CachedSessionPinStore::upsert
+\* SessionPinStore::compare_and_swap (CAS) when UseCompareAndSwap,
+\* else historical LWW SessionPinStore::upsert (ON CONFLICT DO UPDATE).
 Upsert(w) ==
   /\ pc[w] = "touched"
   /\ IF UseCompareAndSwap
