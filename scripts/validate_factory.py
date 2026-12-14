@@ -293,6 +293,52 @@ def main() -> int:
     if verify_skill and not (ROOT / verify_skill / "SKILL.md").is_file():
         errors.append(f"x-pstack.verifySkill: missing {verify_skill}/SKILL.md")
 
+    # TLA+/TLC formal verification gate (shell + Java; no Node).
+    formal = x_pstack.get("formalVerification")
+    if formal is not None:
+        if not isinstance(formal, dict):
+            errors.append("x-pstack.formalVerification: must be a mapping")
+        else:
+            skill = formal.get("skill")
+            if not skill or not (ROOT / skill / "SKILL.md").is_file():
+                errors.append(
+                    f"x-pstack.formalVerification.skill: missing {skill}/SKILL.md"
+                    if skill
+                    else "x-pstack.formalVerification.skill: required"
+                )
+            checker = formal.get("checker")
+            if not checker or not (ROOT / checker).is_file():
+                errors.append(
+                    f"x-pstack.formalVerification.checker: missing {checker}"
+                    if checker
+                    else "x-pstack.formalVerification.checker: required"
+                )
+            specs_root = formal.get("specsRoot")
+            if not specs_root or not (ROOT / specs_root).is_dir():
+                errors.append(
+                    f"x-pstack.formalVerification.specsRoot: missing {specs_root}"
+                    if specs_root
+                    else "x-pstack.formalVerification.specsRoot: required"
+                )
+            docs = formal.get("docs")
+            if docs and not (ROOT / docs).is_file():
+                errors.append(f"x-pstack.formalVerification.docs: missing {docs}")
+            tool = formal.get("tool") or {}
+            if not isinstance(tool, dict):
+                errors.append("x-pstack.formalVerification.tool: must be a mapping")
+            else:
+                if tool.get("name") and tool["name"] != "tla2tools":
+                    errors.append(
+                        "x-pstack.formalVerification.tool.name: must be tla2tools"
+                    )
+                if not tool.get("version"):
+                    errors.append("x-pstack.formalVerification.tool.version: required")
+                sha = tool.get("sha256")
+                if not sha or len(str(sha)) != 64:
+                    errors.append(
+                        "x-pstack.formalVerification.tool.sha256: required 64-char hex"
+                    )
+
     # Upstream sync (weave-os/router → Solum): state file, skill, checker, Gate models.
     upstream = x_pstack.get("upstreamSync")
     if upstream is not None:

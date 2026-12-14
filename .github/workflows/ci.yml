@@ -41,3 +41,52 @@ jobs:
 
       - name: Guard — no Node toolchain in product tree
         run: bash scripts/check_no_node.sh
+
+  tla:
+    name: TLA+ model check
+    runs-on: ubuntu-latest
+    # Always on main. On PRs, only when specs or covered Rust change.
+    if: >
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect covered paths (PRs)
+        id: filter
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          files="$(git diff --name-only "$base"..."$head" || true)"
+          echo "$files"
+          if echo "$files" | grep -Eiq \
+            '^(specs/tla/|scripts/tla_check\.sh|skills/tla-verify/|docs/TLA_VERIFICATION\.md|factory\.yaml|crates/router-serving/src/failover\.rs|crates/router-serving/src/turn\.rs|crates/router-db/src/pins\.rs|crates/router-core/src/session_pin\.rs|crates/router-sse/src/forward\.rs|crates/router-api/src/proxy\.rs|crates/router-api/src/responses\.rs|crates/router-providers/src/stream\.rs)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip note
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        run: echo "No TLA-covered paths in this PR; skipping TLC."
+
+      - name: Setup Java
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache tla2tools.jar
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/solum-tla
+          key: tla2tools-1.8.0-a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6
+
+      - name: TLC
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        run: ./scripts/tla_check.sh
