@@ -16,7 +16,7 @@ use tracing_subscriber::{
     layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer, Registry,
 };
 
-use crate::fields::{self, is_forbidden_field, EVENT, LEVEL, MESSAGE};
+use crate::fields::{is_forbidden_field, LEVEL, MESSAGE};
 use crate::request_log::{level_is_error, level_label};
 
 /// Callback invoked with `(is_error, json_line)` for each tracing event.
@@ -49,11 +49,10 @@ where
         if !map.contains_key(MESSAGE) {
             map.insert(MESSAGE.to_string(), json!(meta.target()));
         }
-        // Drop any forbidden keys that slipped through Visit.
+        // Drop any forbidden keys that slipped through Visit. Do not invent
+        // `event=request` for unrelated tracing events — only keep `event` when
+        // the emitter set one (e.g. emit_request_completed).
         map.retain(|k, _| !is_forbidden_field(k));
-        if !map.contains_key(EVENT) {
-            map.insert(EVENT.to_string(), json!(fields::EVENT_REQUEST));
-        }
         let line = Value::Object(map).to_string();
         (self.sink)(level_is_error(level), &line);
     }

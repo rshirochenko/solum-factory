@@ -17,6 +17,7 @@ use router_serving::{
     build_failover_plan, AttemptError, AttemptFailure, FailoverError, FailoverExecutor,
     FailoverPolicy, FailoverTrace,
 };
+use router_telemetry::{emit_request_completed, RequestLog};
 use router_translate::{
     anthropic_to_openai_response, openai_to_anthropic_request, AnthropicMessagesResponse,
     OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse, OpenAiMessageContent,
@@ -24,13 +25,14 @@ use router_translate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::time::Instant;
 use uuid::Uuid;
 
 use crate::health::AppState;
 use crate::proxy::{X_ROUTER_BYOK_KEY, X_ROUTER_PROVIDER};
 use crate::route::{
-    build_domain_request, resolve_strategy_name, select_strategy, RouteApiError, RouteHttpRequest,
-    X_ROUTER_MODEL, X_ROUTER_STRATEGY,
+    build_domain_request, correlation_id, resolve_strategy_name, select_strategy, RouteApiError,
+    RouteHttpRequest, X_ROUTER_MODEL, X_ROUTER_STRATEGY,
 };
 
 /// Response header carrying the number of failover dispatch attempts.
@@ -118,6 +120,8 @@ pub async fn create_response(
     headers: HeaderMap,
     Json(body): Json<ResponsesRequest>,
 ) -> Result<impl IntoResponse, ResponsesError> {
+    let started = Instant::now();
+    let request_id = correlation_id(&headers);
     let route_body = route_fields_from_responses(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
@@ -167,7 +171,16 @@ pub async fn create_response(
         .map_err(ResponsesError::from)?;
 
     let response = build_responses_body(built, &trace.decision.model, metadata);
-    Ok(responses_success(response, &trace, &strategy_name))
+    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let failover = responses_failover_flag(trace.attempt_count(), trace.rescued);
+    Ok(responses_success(
+        response,
+        &trace,
+        &strategy_name,
+        request_id,
+        latency_ms,
+        failover,
+    ))
 }
 
 struct UpstreamCompletion {
@@ -427,11 +440,30 @@ fn usage_from_openai(usage: OpenAiUsage) -> ResponsesUsage {
     }
 }
 
+/// True when failover actually ran (multiple attempts) or rescue won.
+#[must_use]
+pub(crate) fn responses_failover_flag(attempt_count: usize, rescued: bool) -> bool {
+    attempt_count > 1 || rescued
+}
+
 fn responses_success(
     body: ResponsesResponse,
     trace: &FailoverTrace,
     strategy: &str,
+    request_id: String,
+    latency_ms: u64,
+    failover: bool,
 ) -> impl IntoResponse {
+    let _ = emit_request_completed(&RequestLog::new(
+        request_id,
+        "/v1/responses",
+        trace.decision.model.to_string(),
+        trace.decision.provider.to_string(),
+        StatusCode::OK.as_u16(),
+        latency_ms,
+        failover,
+        false,
+    ));
     let mut header_map = HeaderMap::new();
     if let Ok(value) = HeaderValue::from_str(&trace.decision.model) {
         header_map.insert(X_ROUTER_MODEL, value);
@@ -509,15 +541,32 @@ impl From<FailoverError> for ResponsesError {
 
 impl IntoResponse for ResponsesError {
     fn into_response(self) -> axum::response::Response {
-        match self {
+        let (response, failover) = match self {
             Self::BadRequest(message) => (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "invalid_request", "message": message })),
-            )
-                .into_response(),
-            Self::Route(err) => err.into_response(),
-            Self::Failover(err) => failover_error_response(err),
-        }
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid_request", "message": message })),
+                )
+                    .into_response(),
+                false,
+            ),
+            Self::Route(err) => return err.into_response(),
+            Self::Failover(err) => {
+                let failover = responses_failover_flag(err.attempts(), false);
+                (failover_error_response(err), failover)
+            }
+        };
+        let _ = emit_request_completed(&RequestLog::new(
+            Uuid::new_v4().to_string(),
+            "/v1/responses",
+            "",
+            "",
+            response.status().as_u16(),
+            0,
+            failover,
+            false,
+        ));
+        response
     }
 }
 
@@ -594,6 +643,16 @@ mod tests {
 
     use crate::route::RouteServices;
     use crate::router::app_router;
+
+    #[test]
+    fn responses_failover_flag_boundaries() {
+        assert!(!responses_failover_flag(0, false));
+        assert!(!responses_failover_flag(1, false));
+        assert!(responses_failover_flag(2, false));
+        assert!(responses_failover_flag(1, true));
+        assert!(responses_failover_flag(0, true));
+        assert!(responses_failover_flag(3, true));
+    }
 
     struct TestEnv {
         app: axum::Router,
