@@ -159,8 +159,10 @@ fn turmoil_provider_partition_and_timeout() -> turmoil::Result {
             turmoil::net::TcpStream::connect(("provider-a", 8080)),
         )
         .await;
+        let primary_unreachable =
+            connect_a.is_err() || connect_a.ok().and_then(Result::ok).is_none();
         assert!(
-            connect_a.is_err() || connect_a.ok().and_then(Result::ok).is_none(),
+            primary_unreachable,
             "held provider-a must not connect promptly"
         );
 
@@ -170,13 +172,18 @@ fn turmoil_provider_partition_and_timeout() -> turmoil::Result {
         let connect_b = turmoil::net::TcpStream::connect(("provider-b", 8080)).await;
         assert!(connect_b.is_ok(), "healthy provider-b must accept");
 
+        // Map simulated reachability into FailoverExecutor faults (not hardcoded
+        // by provider name alone — primary fails only when turmoil made it unreachable).
         let exec = FailoverExecutor::new(FailoverPolicy::new(2));
         let plan = FailoverPlan::new(decision("anthropic", "claude-haiku-4-5"))
             .with_fallbacks(vec![decision("openai", "gpt-4.1-mini")]);
+        let primary_down = primary_unreachable;
         let (_v, trace) = exec
-            .execute(&plan, |d, _| async move {
-                if d.provider == "anthropic" {
+            .execute(&plan, move |d, _| async move {
+                if d.provider == "anthropic" && primary_down {
                     Err(AttemptFailure::new(AttemptError::Timeout))
+                } else if d.provider == "anthropic" {
+                    Ok("unexpected-primary-ok")
                 } else {
                     Ok("ok")
                 }

@@ -4,7 +4,7 @@
 //! JSON stdout) and **never panic**. Disable with
 //! `ROUTER_FEATURE_RUNTIME_INVARIANTS=0|false|off` (default: enabled).
 
-use router_core::SessionPin;
+use router_core::{SessionPin, UsdMicros};
 use tracing::error;
 
 /// Stable event name for Workers Observability queries.
@@ -50,12 +50,15 @@ impl InvariantStatus {
 }
 
 /// Whether runtime invariant checks are enabled (default: true).
+///
+/// Same env key as `router_config::FeatureFlags.runtime_invariants`. Invalid
+/// values keep checks **enabled** (fail-safe); only explicit off disables.
 #[must_use]
 pub fn runtime_invariants_enabled() -> bool {
     match std::env::var("ROUTER_FEATURE_RUNTIME_INVARIANTS") {
-        Ok(raw) if !raw.is_empty() => matches!(
+        Ok(raw) if !raw.is_empty() => !matches!(
             raw.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
+            "0" | "false" | "no" | "off"
         ),
         _ => true,
     }
@@ -79,16 +82,16 @@ fn emit(invariant: Invariant, detail: &str, fields: &[(&str, String)]) {
 }
 
 /// Budget micros (when set) must never be negative.
-pub fn check_budget_non_negative(budget_micros: Option<i64>) -> InvariantStatus {
+pub fn check_budget_non_negative(budget_micros: Option<UsdMicros>) -> InvariantStatus {
     if !runtime_invariants_enabled() {
         return InvariantStatus::Disabled;
     }
     match budget_micros {
-        Some(v) if v < 0 => {
+        Some(v) if v.as_i64() < 0 => {
             emit(
                 Invariant::BudgetNonNegative,
                 "budget_micros is negative",
-                &[("budget_micros", v.to_string())],
+                &[("budget_micros", v.as_i64().to_string())],
             );
             InvariantStatus::Violated
         }
@@ -147,9 +150,12 @@ pub fn check_pin_consistency(pin: &SessionPin) -> InvariantStatus {
             Invariant::PinConsistency,
             "last_served_model diverges from pin.model",
             &[
-                ("model", pin.model.clone()),
-                ("last_served_model", pin.last_served_model.clone()),
-                ("provider", pin.provider.clone()),
+                ("model", pin.model.as_str().to_string()),
+                (
+                    "last_served_model",
+                    pin.last_served_model.as_str().to_string(),
+                ),
+                ("provider", pin.provider.as_str().to_string()),
             ],
         );
         return InvariantStatus::Violated;
@@ -169,6 +175,7 @@ pub fn check_pin_consistency(pin: &SessionPin) -> InvariantStatus {
 mod tests {
     use super::*;
     use chrono::Utc;
+    use router_core::{ModelId, ProviderId};
     use uuid::Uuid;
 
     fn sample_pin() -> SessionPin {
@@ -176,8 +183,8 @@ mod tests {
             session_key: [1u8; 16],
             role: SessionPin::DEFAULT_ROLE.into(),
             installation_id: Uuid::nil(),
-            provider: "anthropic".into(),
-            model: "claude-haiku-4-5".into(),
+            provider: ProviderId::new("anthropic"),
+            model: ModelId::new("claude-haiku-4-5"),
             effort: String::new(),
             reason: "test".into(),
             strategy: "stub".into(),
@@ -187,23 +194,29 @@ mod tests {
             first_pinned_at: Utc::now(),
             last_seen_at: Utc::now(),
             last_output_tokens: 0,
-            last_served_model: "claude-haiku-4-5".into(),
+            last_served_model: ModelId::new("claude-haiku-4-5"),
             has_ever_switched: false,
-            paired_provider: String::new(),
-            paired_model: String::new(),
+            paired_provider: ProviderId::default(),
+            paired_model: ModelId::default(),
         }
     }
 
     #[test]
     fn budget_ok_when_none_or_nonneg() {
         assert_eq!(check_budget_non_negative(None), InvariantStatus::Ok);
-        assert_eq!(check_budget_non_negative(Some(0)), InvariantStatus::Ok);
-        assert_eq!(check_budget_non_negative(Some(42)), InvariantStatus::Ok);
+        assert_eq!(
+            check_budget_non_negative(Some(UsdMicros::ZERO)),
+            InvariantStatus::Ok
+        );
+        assert_eq!(
+            check_budget_non_negative(Some(UsdMicros::from_raw(42))),
+            InvariantStatus::Ok
+        );
     }
 
     #[test]
     fn budget_violated_when_negative() {
-        assert!(check_budget_non_negative(Some(-1)).violated());
+        assert!(check_budget_non_negative(Some(UsdMicros::from_raw(-1))).violated());
     }
 
     #[test]
@@ -226,14 +239,35 @@ mod tests {
     #[test]
     fn pin_consistency_empty_provider() {
         let mut pin = sample_pin();
-        pin.provider.clear();
+        pin.provider = ProviderId::default();
         assert!(check_pin_consistency(&pin).violated());
     }
 
     #[test]
     fn pin_consistency_diverged_last_served() {
         let mut pin = sample_pin();
-        pin.last_served_model = "other-model".into();
+        pin.last_served_model = ModelId::new("other-model");
         assert!(check_pin_consistency(&pin).violated());
+    }
+
+    #[test]
+    fn pin_consistency_negative_turn_count() {
+        let mut pin = sample_pin();
+        pin.turn_count = -1;
+        assert!(check_pin_consistency(&pin).violated());
+    }
+
+    #[test]
+    fn disable_flag_returns_disabled_status() {
+        let prev = std::env::var("ROUTER_FEATURE_RUNTIME_INVARIANTS").ok();
+        std::env::set_var("ROUTER_FEATURE_RUNTIME_INVARIANTS", "false");
+        assert_eq!(
+            check_budget_non_negative(Some(UsdMicros::from_raw(-1))),
+            InvariantStatus::Disabled
+        );
+        match prev {
+            Some(v) => std::env::set_var("ROUTER_FEATURE_RUNTIME_INVARIANTS", v),
+            None => std::env::remove_var("ROUTER_FEATURE_RUNTIME_INVARIANTS"),
+        }
     }
 }

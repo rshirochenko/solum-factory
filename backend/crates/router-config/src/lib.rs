@@ -54,9 +54,12 @@ pub struct FeatureFlags {
     pub responses_api: bool,
     pub gemini_api: bool,
     pub task_domain: bool,
-    /// Honour `x-weave-policy-pin` fail-closed when enabled.
+    /// Honour `x-weave-policy-pin` fail-closed when enabled (rollout knob;
+    /// wire into request parsing when that header surface lands).
     pub policy_pin: bool,
     /// Emit structured invariant violation logs on prod paths (never panic).
+    /// Mirrored by `ROUTER_FEATURE_RUNTIME_INVARIANTS` in `router-serving`
+    /// (serving reads the env directly so wasm Workers need no Config graph).
     pub runtime_invariants: bool,
 }
 

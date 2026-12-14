@@ -504,13 +504,6 @@ impl FailoverExecutor {
                 machine.switched_after_commit = true;
             }
 
-            // Prod-path invariant: attempts stay within plan + policy budget.
-            let _ = crate::invariants::check_attempts_within_plan(
-                attempt_idx + 1,
-                plan_len,
-                self.policy.max_attempts,
-            );
-
             match dispatch(decision.clone(), is_rescue).await {
                 Ok(value) => {
                     attempts.push(FailoverAttempt {
@@ -521,6 +514,12 @@ impl FailoverExecutor {
                         error: None,
                         rescued: is_rescue,
                     });
+                    // Prod-path invariant: recorded attempts stay within budget.
+                    let _ = crate::invariants::check_attempts_within_plan(
+                        attempts.len(),
+                        plan_len,
+                        self.policy.max_attempts,
+                    );
                     let _committed_gate = gate.commit();
                     debug_assert!(!_committed_gate.may_failover());
                     machine.attempts_done = attempts.len();
@@ -557,6 +556,11 @@ impl FailoverExecutor {
                         error: Some(failure.error.to_string()),
                         rescued: is_rescue,
                     });
+                    let _ = crate::invariants::check_attempts_within_plan(
+                        attempts.len(),
+                        plan_len,
+                        self.policy.max_attempts,
+                    );
                     failed_models.push(model.clone());
                     last_error = Some(failure.error.clone());
                     machine.attempts_done = attempts.len();
