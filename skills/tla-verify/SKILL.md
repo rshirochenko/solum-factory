@@ -29,7 +29,7 @@ CommunityModules-deps `202612012002` (SHA256 in the scripts / `factory.yaml`).
 Specs + instrumentation last confirmed at:
 
 ```
-SYNC_COMMIT: PENDING_AFTER_TRACE_LAND
+SYNC_COMMIT: 77ceba36e8ef70158e51204638acaf8f25c997ac
 ```
 
 Move `SYNC_COMMIT` forward **only after** covered functions, emit sites, and
