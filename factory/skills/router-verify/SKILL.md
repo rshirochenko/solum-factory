@@ -17,9 +17,11 @@ sidecars). Python is allowed only for factory YAML validation.
 cargo fmt --check
 # or: cargo fmt --all -- --check
 
-cargo clippy --workspace -- -D warnings
+cargo clippy --workspace --locked -- -D warnings
 
-cargo test --workspace
+# Prefer nextest (CI shards with --partition hash:M/N). Requires cargo-nextest.
+cargo nextest run --workspace --locked
+# fallback: cargo test --workspace --locked
 # includes proptest property tests; raise cases with PROPTEST_CASES
 
 ./factory/scripts/smoke.sh
@@ -32,6 +34,12 @@ cargo test --workspace
 # See factory/docs/RUNTIME_VERIFICATION.md and x-pstack.runtimeVerification
 
 python3 factory/scripts/validate_factory.py
+
+# Hermetic / fast-loop companions (Issue #68):
+#   ./factory/scripts/repro_build.sh
+#   ./factory/scripts/ci_time_budget.sh "<job>" <elapsed-secs>
+#   python3 factory/scripts/agent_evals.py
+# See factory/docs/HERMETIC_BUILDS.md and x-pstack.hermeticBuilds
 
 # Static analysis gates (stricter Clippy + ast-grep + crate DAG + machete):
 ./factory/scripts/static_analysis.sh
@@ -69,13 +77,15 @@ No live OpenAI / Anthropic keys are required — upstreams are `wiremock`.
 
 ## CI
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the same set on Linux with
-Rust stable + Python3 for `validate_factory.py` only. Property tests ride
-along in `cargo test`. A `tla` job (`./factory/scripts/tla_check.sh`, Java), a
-`lean` job (`./factory/scripts/lean_check.sh`, elan/lake), and a `kani` job
-(`./factory/scripts/kani.sh`, pinned kani-verifier) run on main and on PRs that
-touch covered paths. Fuzz smoke/nightly lives in `.github/workflows/fuzz.yml`
-(nightly toolchain + `cargo-fuzz` only there).
+GitHub Actions (`.github/workflows/ci.yml`) runs the same set on Linux with a
+**pinned** Rust toolchain (`rust-toolchain.toml`) + Python3 for
+`validate_factory.py` only. Builds use `--locked`. Property tests ride along
+in sharded `cargo nextest`. A `tla` job (`./factory/scripts/tla_check.sh`,
+Java), a `lean` job (`./factory/scripts/lean_check.sh`, elan/lake), and a
+`kani` job (`./factory/scripts/kani.sh`, pinned kani-verifier) run on main and
+on PRs that touch covered paths. Fuzz smoke/nightly lives in
+`.github/workflows/fuzz.yml` (nightly toolchain + `cargo-fuzz` only there;
+PR smoke targets run in parallel matrix, still ~60s each).
 Workflows must not invoke `npm` / `node` / `pnpm` / `yarn`.
 
 ## Factory / schema only

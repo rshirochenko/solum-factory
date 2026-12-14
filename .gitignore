@@ -55,3 +55,8 @@ factory/proofs/lean/.lake/
 
 # Standalone factory tool build artifacts
 factory/tools/**/target/
+
+# Hermetic repro-build scratch dirs (Issue #68)
+/target-repro-a/
+/target-repro-b/
+.sccache/

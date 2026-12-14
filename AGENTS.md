@@ -43,14 +43,18 @@ Canonical recipe: `factory/skills/router-verify`
 
 ```bash
 cargo fmt --check
-cargo clippy --workspace -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --locked -- -D warnings
+cargo nextest run --workspace --locked   # or: cargo test --workspace --locked
 ./factory/scripts/smoke.sh
 ./factory/scripts/expanded_tests.sh
 python3 factory/scripts/validate_factory.py
+./factory/scripts/repro_build.sh
+python3 factory/scripts/agent_evals.py
 cargo deny check advisories bans licenses sources
 cargo audit
 ```
+
+Hermetic / fast loops: `factory/docs/HERMETIC_BUILDS.md` (`x-pstack.hermeticBuilds`).
 
 Per-PR sticky proof report (TLA / Lean / Kani / fuzz / mutants): `factory/docs/PROOF_REPORT.md`,
 `.github/workflows/proof-report.yml`, `./factory/scripts/proof_report.sh`.

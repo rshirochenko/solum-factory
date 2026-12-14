@@ -188,7 +188,13 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use router_core::{ModelId, ProviderId};
+    use std::sync::Mutex;
     use uuid::Uuid;
+
+    /// Serializes tests that read/write `ROUTER_FEATURE_RUNTIME_INVARIANTS`.
+    /// `std::env::set_var` is process-global; parallel `cargo test` threads
+    /// otherwise race and see `Disabled` in unrelated assertions.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn sample_pin() -> SessionPin {
         SessionPin {
@@ -243,6 +249,7 @@ mod tests {
 
     #[test]
     fn budget_ok_when_none_or_nonneg() {
+        let _guard = ENV_LOCK.lock().unwrap();
         assert_eq!(check_budget_non_negative(None), InvariantStatus::Ok);
         assert_eq!(
             check_budget_non_negative(Some(UsdMicros::ZERO)),
@@ -256,6 +263,7 @@ mod tests {
 
     #[test]
     fn budget_violated_when_negative() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let before = EMIT_COUNT.with(Cell::get);
         assert!(check_budget_non_negative(Some(UsdMicros::from_raw(-1))).violated());
         assert!(EMIT_COUNT.with(Cell::get) > before);
@@ -263,23 +271,27 @@ mod tests {
 
     #[test]
     fn attempts_within_plan_ok() {
+        let _guard = ENV_LOCK.lock().unwrap();
         assert_eq!(check_attempts_within_plan(1, 3, 3), InvariantStatus::Ok);
         assert_eq!(check_attempts_within_plan(3, 3, 5), InvariantStatus::Ok);
     }
 
     #[test]
     fn attempts_within_plan_violated() {
+        let _guard = ENV_LOCK.lock().unwrap();
         assert!(check_attempts_within_plan(4, 3, 5).violated());
         assert!(check_attempts_within_plan(4, 10, 3).violated());
     }
 
     #[test]
     fn pin_consistency_ok() {
+        let _guard = ENV_LOCK.lock().unwrap();
         assert_eq!(check_pin_consistency(&sample_pin()), InvariantStatus::Ok);
     }
 
     #[test]
     fn pin_consistency_empty_provider() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let mut pin = sample_pin();
         pin.provider = ProviderId::default();
         assert!(check_pin_consistency(&pin).violated());
@@ -287,6 +299,7 @@ mod tests {
 
     #[test]
     fn pin_consistency_diverged_last_served() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let mut pin = sample_pin();
         pin.last_served_model = ModelId::new("other-model");
         assert!(check_pin_consistency(&pin).violated());
@@ -294,6 +307,7 @@ mod tests {
 
     #[test]
     fn pin_consistency_negative_turn_count() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let mut pin = sample_pin();
         pin.turn_count = -1;
         assert!(check_pin_consistency(&pin).violated());
@@ -301,6 +315,7 @@ mod tests {
 
     #[test]
     fn pin_consistency_zero_turn_count_ok() {
+        let _guard = ENV_LOCK.lock().unwrap();
         // Distinguishes `< 0` from `<= 0` mutants.
         let mut pin = sample_pin();
         pin.turn_count = 0;
@@ -309,6 +324,7 @@ mod tests {
 
     #[test]
     fn disable_flag_returns_disabled_status() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let prev = std::env::var("ROUTER_FEATURE_RUNTIME_INVARIANTS").ok();
         std::env::set_var("ROUTER_FEATURE_RUNTIME_INVARIANTS", "false");
         assert_eq!(

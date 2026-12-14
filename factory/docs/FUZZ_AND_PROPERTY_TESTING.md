@@ -94,7 +94,11 @@ workspace so `cargo test --workspace` never needs nightly.
 | `classify_prompt` | Arbitrary prompts + classifier metadata |
 | `worker_openai_chat` | Worker JSON parsers + SSE content-type |
 
-Runner: `./factory/scripts/fuzz.sh smoke` (~60s/target) or `./factory/scripts/fuzz.sh <target> <secs>`.
+Runner: `./factory/scripts/fuzz.sh smoke` (~60s/target, sequential locally) or
+`./factory/scripts/fuzz.sh <target> <secs>`. CI PR smoke sets
+`FUZZ_SMOKE_PARALLEL=1` for the same 60s/target coverage with concurrent
+targets (wall-clock ≈ slowest target + compile; see
+`factory/docs/HERMETIC_BUILDS.md`).
 
 ## What is not covered
 

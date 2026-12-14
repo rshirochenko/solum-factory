@@ -1,0 +1,17 @@
+# cargo-nextest configuration for Solum (Issue #68).
+# CI shards with: cargo nextest run --locked --partition hash:M/N
+# Pin: see factory/factory.yaml → x-pstack.hermeticBuilds.tools.cargo-nextest
+
+[profile.default]
+# Fail fast in local loops; CI overrides with --no-fail-fast when sharding.
+fail-fast = true
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+[profile.ci]
+fail-fast = false
+slow-timeout = { period = "90s", terminate-after = 4 }
+# Slightly higher than default so flaky-slow wiremock starts do not false-fail.
+test-threads = "num-cpus"
+
+[profile.ci.junit]
+path = "target/nextest-junit.xml"

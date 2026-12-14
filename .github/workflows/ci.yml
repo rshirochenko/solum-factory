@@ -5,7 +5,88 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  CARGO_TERM_COLOR: always
+  # Hermetic pins (Issue #68) — bump with factory/docs/HERMETIC_BUILDS.md.
+  RUST_TOOLCHAIN: "1.100.1"
+  CARGO_NEXTEST_VERSION: "0.9.152"
+  SCCACHE_VERSION: "0.21.0"
+  NEXTEST_SHARDS: "2"
+
 jobs:
+  # One job: compile once, then run hash shards in-process (avoids extra runners /
+  # billing fan-out while still exercising --partition sharding).
+  nextest:
+    name: nextest
+    runs-on: ubuntu-latest
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install nextest + sccache (pinned)
+        run: |
+          set -euo pipefail
+          cargo binstall -y "cargo-nextest@${CARGO_NEXTEST_VERSION}"
+          cargo binstall -y "sccache@${SCCACHE_VERSION}"
+          cargo nextest --version
+          sccache --version
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-nextest-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            sccache-nextest-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: hermetic-nextest
+
+      - name: Compile test binaries (nextest --no-run --locked)
+        run: cargo nextest run --workspace --locked --no-run --profile ci
+
+      # Keep DATABASE_URL unset: optional router-db Postgres unit tests race when
+      # sharing a migrated DB with parallel lib tests / migrate-down.
+      - name: cargo nextest shard 1/${{ env.NEXTEST_SHARDS }}
+        run: |
+          set -euo pipefail
+          cargo nextest run --workspace --locked --profile ci \
+            --partition "hash:1/${NEXTEST_SHARDS}"
+
+      - name: cargo nextest shard 2/${{ env.NEXTEST_SHARDS }}
+        run: |
+          set -euo pipefail
+          cargo nextest run --workspace --locked --profile ci \
+            --partition "hash:2/${NEXTEST_SHARDS}"
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats || true
+
+      - name: CI time budget
+        if: always()
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - JOB_START ))
+          ./factory/scripts/ci_time_budget.sh "nextest" "$elapsed"
+
   rust:
     name: Rust + factory validate
     runs-on: ubuntu-latest
@@ -23,29 +104,47 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt, clippy
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install sccache (pinned)
+        run: cargo binstall -y "sccache@${SCCACHE_VERSION}"
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-gates-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            sccache-gates-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: hermetic-gates
 
       - name: cargo fmt
         run: cargo fmt --all -- --check
 
-      - name: cargo clippy
-        run: cargo clippy --workspace -- -D warnings
-
-      # Keep DATABASE_URL unset here: optional router-db Postgres unit tests race when
-      # sharing a migrated DB with parallel lib tests / migrate-down. Integration
-      # coverage runs in the expanded-tests step with an exclusive URL.
-      - name: cargo test
-        run: cargo test --workspace
+      - name: cargo clippy (--locked)
+        run: cargo clippy --workspace --locked -- -D warnings
 
       - name: smoke (wiremock)
         run: ./factory/scripts/smoke.sh
@@ -69,7 +168,7 @@ jobs:
         run: bash factory/scripts/check_no_node.sh
 
       - name: Install ast-grep (codebase shape)
-        run: cargo install ast-grep --version 0.39.7 --locked
+        run: cargo binstall -y "ast-grep@0.39.7"
 
       - name: Guard — no Python in product runtime trees
         run: bash factory/scripts/check_no_python_runtime.sh
@@ -80,19 +179,65 @@ jobs:
       - name: Guard — prose-to-checks audit
         run: bash factory/scripts/check_prose_rules.sh
 
+      - name: CI time budget
+        if: always()
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - JOB_START ))
+          ./factory/scripts/ci_time_budget.sh "Rust + factory validate" "$elapsed"
+
+  repro-build:
+    name: repro-build
+    runs-on: ubuntu-latest
+    env:
+      # No sccache: wrapper paths must not leak into the reproducibility digests.
+      SOURCE_DATE_EPOCH: "1700000000"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: hermetic-repro
+
+      - name: Two-build SHA-256 compare
+        run: ./factory/scripts/repro_build.sh
+      - name: CI time budget
+        if: always()
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - JOB_START ))
+          ./factory/scripts/ci_time_budget.sh "repro-build" "$elapsed"
+
   static-analysis:
     name: Static analysis
     runs-on: ubuntu-latest
     env:
       AST_GREP_VERSION: "0.39.7"
       CARGO_MACHETE_VERSION: "0.9.1"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
 
       - name: Cache cargo
@@ -103,13 +248,23 @@ jobs:
       - name: Install cargo-binstall
         uses: cargo-bins/cargo-binstall@main
 
-      - name: Install ast-grep + cargo-machete (pinned Rust binaries)
+      - name: Install ast-grep + cargo-machete + sccache (pinned Rust binaries)
         run: |
           set -euo pipefail
           cargo binstall -y "ast-grep@${AST_GREP_VERSION}"
           cargo binstall -y "cargo-machete@${CARGO_MACHETE_VERSION}"
+          cargo binstall -y "sccache@${SCCACHE_VERSION}"
           ast-grep --version
           cargo machete --version
+          sccache --version
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-static-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            sccache-static-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
 
       - name: Strict Clippy (workspace lints)
         run: ./factory/scripts/static_analysis.sh clippy
@@ -122,6 +277,13 @@ jobs:
 
       - name: Unused dependencies (cargo-machete)
         run: ./factory/scripts/static_analysis.sh machete
+
+      - name: CI time budget
+        if: always()
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - JOB_START ))
+          ./factory/scripts/ci_time_budget.sh "Static analysis" "$elapsed"
 
   smt-routing:
     name: SMT routing-config
@@ -156,9 +318,11 @@ jobs:
         if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
         run: echo "No SMT/contract-covered paths in this PR; skipping Z3 routing check."
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (pinned)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Cache cargo
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
@@ -240,9 +404,11 @@ jobs:
           path: ~/.cache/solum-tla
           key: tla-1.8.0-cm-202612012002-a44d1d01-8271a0f6
 
-      - name: Install Rust toolchain (trace scenarios)
+      - name: Install Rust toolchain (trace scenarios, pinned)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Cache cargo (trace)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
@@ -388,9 +554,11 @@ jobs:
             --tool kani-verifier \
             --version "0.68.0"
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (pinned)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Cache cargo
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
@@ -406,14 +574,16 @@ jobs:
             ~/.kani
             ~/.cargo/bin/kani
             ~/.cargo/bin/cargo-kani
-          key: kani-verifier-0.68.0-${{ runner.os }}
+          key: kani-verifier-0.68.0-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}
 
       - name: Install pinned Kani
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         run: |
           set -euo pipefail
+          # Cache may restore binaries that do not report the pin (or are broken
+          # against the current toolchain). --force overwrites without failing.
           if ! cargo kani --version 2>/dev/null | grep -q '0.68.0'; then
-            cargo install --locked kani-verifier --version 0.68.0
+            cargo install --locked --force kani-verifier --version 0.68.0
           fi
           cargo kani setup
 

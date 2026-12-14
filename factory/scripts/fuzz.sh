@@ -27,7 +27,8 @@ TARGETS=(
 )
 
 SMOKE_SECS="${FUZZ_SMOKE_SECS:-60}"
-NIGHTLY_TOOLCHAIN="${FUZZ_NIGHTLY_TOOLCHAIN:-nightly}"
+# Prefer a dated nightly for hermetic CI; local default follows FUZZ_NIGHTLY_TOOLCHAIN.
+NIGHTLY_TOOLCHAIN="${FUZZ_NIGHTLY_TOOLCHAIN:-nightly-2026-11-26}"
 FUZZ_FRAGMENT_ROWS="$(mktemp)"
 trap 'rm -f "$FUZZ_FRAGMENT_ROWS"' EXIT
 
@@ -132,25 +133,54 @@ case "$cmd" in
   smoke)
     ensure_toolchain
     fuzz_failed=0
-    for t in "${TARGETS[@]}"; do
-      set +e
-      run_target "$t" "$SMOKE_SECS"
-      rc=$?
-      set -e
-      if [[ "$rc" -eq 0 ]]; then
-        record_fuzz_target "$t" "$SMOKE_SECS" "pass"
-      else
-        record_fuzz_target "$t" "$SMOKE_SECS" "fail"
-        fuzz_failed=1
-      fi
-    done
+    if [[ "${FUZZ_SMOKE_PARALLEL:-0}" == "1" ]]; then
+      # CI: run all targets concurrently after one toolchain install (wall-clock
+      # ≈ slowest target; coverage still SMOKE_SECS each).
+      echo "==> fuzz smoke parallel (${#TARGETS[@]} targets × ${SMOKE_SECS}s)"
+      pids=()
+      declare -A pid_target=()
+      for t in "${TARGETS[@]}"; do
+        (
+          run_target "$t" "$SMOKE_SECS"
+        ) &
+        pid=$!
+        pids+=("$pid")
+        pid_target["$pid"]="$t"
+      done
+      for pid in "${pids[@]}"; do
+        set +e
+        wait "$pid"
+        rc=$?
+        set -e
+        t="${pid_target[$pid]}"
+        if [[ "$rc" -eq 0 ]]; then
+          record_fuzz_target "$t" "$SMOKE_SECS" "pass"
+        else
+          record_fuzz_target "$t" "$SMOKE_SECS" "fail"
+          fuzz_failed=1
+        fi
+      done
+    else
+      for t in "${TARGETS[@]}"; do
+        set +e
+        run_target "$t" "$SMOKE_SECS"
+        rc=$?
+        set -e
+        if [[ "$rc" -eq 0 ]]; then
+          record_fuzz_target "$t" "$SMOKE_SECS" "pass"
+        else
+          record_fuzz_target "$t" "$SMOKE_SECS" "fail"
+          fuzz_failed=1
+        fi
+      done
+    fi
     if [[ "$fuzz_failed" -ne 0 ]]; then
       write_fuzz_fragment "fail"
       echo "fuzz smoke: FAILED" >&2
       exit 1
     fi
     write_fuzz_fragment "pass"
-    echo "fuzz smoke: ok (${#TARGETS[@]} targets × ${SMOKE_SECS}s)"
+    echo "fuzz smoke: ok (${#TARGETS[@]} targets × ${SMOKE_SECS}s${FUZZ_SMOKE_PARALLEL:+, parallel})"
     ;;
   *)
     target="$cmd"

@@ -243,6 +243,38 @@ x-pstack:
       - scripts/check_codebase_shape.sh
       - scripts/check_prose_rules.sh
       - scripts/check_no_python_runtime.sh
+  # Hermetic builds + fast CI loops + agent evals (Issue #68).
+  hermeticBuilds:
+    docs: docs/HERMETIC_BUILDS.md
+    timeBudget: docs/ci-time-budget.json
+    rustToolchain: ../rust-toolchain.toml
+    nextestConfig: ../.config/nextest.toml
+    reproScript: scripts/repro_build.sh
+    timeBudgetScript: scripts/ci_time_budget.sh
+    agentEvalsScript: scripts/agent_evals.py
+    agentEvalsTests: scripts/test_agent_evals.py
+    agentEvalsWorkflow: .github/workflows/agent-evals.yml
+    workflow: .github/workflows/ci.yml
+    rustToolchainChannel: "1.100.1"
+    nextestShards: 2
+    fuzzSmokeParallel: true
+    fuzzSmokeSecs: 60
+    fuzzNightlyToolchain: "nightly-2026-11-26"
+    scheduleCronAgentEvals: "0 7 * * 1"
+    tools:
+      cargo-nextest:
+        version: "0.9.152"
+        install: cargo-binstall
+      sccache:
+        version: "0.21.0"
+        install: cargo-binstall
+    checks:
+      - locked-builds
+      - repro-build
+      - nextest-sharded
+      - sccache-rust-cache
+      - ci-time-budget
+      - agent-evals
   # Dependency security: cargo-deny + cargo-audit on PRs; daily cron opens security-finding issues.
   securityScan:
     docs: docs/SECURITY_SCANNING.md
@@ -333,9 +365,25 @@ x-pstack:
   verificationGates:
     - id: cargo-test-proptest
       description: >
-        Property-based tests (proptest) run as part of the existing Rust CI
-        job via `cargo test --workspace`. Raise cases with PROPTEST_CASES.
-      command: cargo test --workspace
+        Property-based tests (proptest) run via cargo-nextest on the workspace
+        (sharded in CI). Raise cases with PROPTEST_CASES.
+      command: cargo nextest run --workspace --locked
+    - id: hermetic-repro-build
+      description: >
+        Two independent --locked release builds of router-bin; SHA-256 digests
+        must match (SOURCE_DATE_EPOCH + path remap).
+      command: ./factory/scripts/repro_build.sh
+      workflow: .github/workflows/ci.yml
+    - id: ci-time-budget
+      description: >
+        Fail CI jobs that exceed factory/docs/ci-time-budget.json ceilings.
+      command: ./factory/scripts/ci_time_budget.sh
+      workflow: .github/workflows/ci.yml
+    - id: agent-evals
+      description: >
+        Structural eval of factory agent skills/prompts/rules (weekly + manual).
+      command: python3 factory/scripts/agent_evals.py
+      workflow: .github/workflows/agent-evals.yml
     - id: expanded-tests
       description: >
         Integration/e2e (Postgres+wiremock), insta snapshots, model-based

@@ -26,7 +26,14 @@ permissions:
   contents: read
   issues: write
 
+env:
+  # Pin nightly for hermetic fuzz builds (Issue #68). Bump with HERMETIC_BUILDS.md.
+  FUZZ_NIGHTLY_TOOLCHAIN: "nightly-2026-11-26"
+  FUZZ_SMOKE_SECS_DEFAULT: "60"
+
 jobs:
+  # Single job: build once, then run all smoke targets in parallel (same 60s/target
+  # coverage as before; wall-clock ≈ slowest target). Avoids matrix fan-out / billing.
   fuzz-smoke:
     name: Fuzz smoke
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
@@ -35,39 +42,52 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install nightly + rust-src
-        uses: dtolnay/rust-toolchain@nightly
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Install nightly + rust-src (pinned)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           components: rust-src
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "factory/fuzz -> factory/fuzz/target"
+          shared-key: fuzz-smoke
 
       - name: Install C++ toolchain (libFuzzer)
         run: sudo apt-get update && sudo apt-get install -y g++ build-essential
 
-      - name: Install cargo-fuzz
+      - name: Install cargo-fuzz (--locked)
         run: cargo install cargo-fuzz --locked
 
-      - name: Fuzz smoke
+      - name: Fuzz smoke (parallel targets, 60s each)
         env:
-          FUZZ_SMOKE_SECS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.secs || '60' }}
-          FUZZ_NIGHTLY_TOOLCHAIN: nightly
+          FUZZ_SMOKE_SECS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.secs || env.FUZZ_SMOKE_SECS_DEFAULT }}
+          FUZZ_NIGHTLY_TOOLCHAIN: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           CXX: g++
           PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
           PROOF_COMMIT: ${{ github.sha }}
+          FUZZ_SMOKE_PARALLEL: "1"
         run: ./factory/scripts/fuzz.sh smoke
 
       - name: Upload fuzz proof fragment
         if: always() && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: proof-fragment-fuzz
           path: proof-fragments/fuzz.json
           if-no-files-found: warn
           retention-days: 14
+
+      - name: CI time budget
+        if: always()
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - JOB_START ))
+          ./factory/scripts/ci_time_budget.sh "Fuzz smoke" "$elapsed"
 
   fuzz-nightly:
     name: Fuzz nightly
@@ -87,33 +107,35 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install nightly + rust-src
-        uses: dtolnay/rust-toolchain@nightly
+      - name: Install nightly + rust-src (pinned)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           components: rust-src
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "factory/fuzz -> factory/fuzz/target"
+          shared-key: fuzz-nightly-${{ matrix.target }}
 
       - name: Install C++ toolchain (libFuzzer)
         run: sudo apt-get update && sudo apt-get install -y g++ build-essential
 
-      - name: Install cargo-fuzz
+      - name: Install cargo-fuzz (--locked)
         run: cargo install cargo-fuzz --locked
 
       - name: Fuzz ${{ matrix.target }} (10m)
         id: fuzz
         continue-on-error: true
         env:
-          FUZZ_NIGHTLY_TOOLCHAIN: nightly
+          FUZZ_NIGHTLY_TOOLCHAIN: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           CXX: g++
         run: ./factory/scripts/fuzz.sh "${{ matrix.target }}" 600
 
       - name: Upload crash artifacts
         if: steps.fuzz.outcome == 'failure'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
           path: |
@@ -123,7 +145,7 @@ jobs:
 
       - name: Open fuzz-finding issue
         if: steps.fuzz.outcome == 'failure'
-        uses: actions/github-script@v9
+        uses: actions/github-script@v7
         with:
           script: |
             const target = '${{ matrix.target }}';
@@ -145,7 +167,6 @@ jobs:
               'Label: `fuzz-finding`. Do not weaken the harness — minimize and fix or triage.',
             ].join('\n');
             const labels = ['fuzz-finding'];
-            // Ensure label exists (ignore errors if missing permissions / already exists).
             try {
               await github.rest.issues.createLabel({
                 owner: context.repo.owner,

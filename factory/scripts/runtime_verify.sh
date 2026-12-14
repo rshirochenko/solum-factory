@@ -9,7 +9,9 @@ cd "$ROOT"
 
 echo "runtime_verify: invariants + simulation + replay"
 
-cargo test -p router-serving --lib invariants
+# Single-threaded: disable_flag test mutates process env (see ENV_LOCK in
+# invariants.rs). Defense in depth alongside that mutex.
+cargo test -p router-serving --lib invariants -- --test-threads=1
 cargo test -p router-serving --test simulation -- --nocapture
 cargo test -p router-serving --test replay -- --nocapture
 cargo test -p router-config --lib runtime_invariants_flag
