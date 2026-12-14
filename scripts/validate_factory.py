@@ -313,6 +313,11 @@ def main() -> int:
                     if checker
                     else "x-pstack.formalVerification.checker: required"
                 )
+            trace_checker = formal.get("traceChecker")
+            if trace_checker and not (ROOT / trace_checker).is_file():
+                errors.append(
+                    f"x-pstack.formalVerification.traceChecker: missing {trace_checker}"
+                )
             specs_root = formal.get("specsRoot")
             if not specs_root or not (ROOT / specs_root).is_dir():
                 errors.append(

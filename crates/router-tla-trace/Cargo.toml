@@ -1,0 +1,18 @@
+[package]
+name = "router-tla-trace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "NDJSON TLA+ trace sink (feature-gated; zero-cost when unused)"
+
+[features]
+default = []
+# Enables file/env-backed NDJSON emission. Without this feature, emit() is a no-op.
+enabled = []
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

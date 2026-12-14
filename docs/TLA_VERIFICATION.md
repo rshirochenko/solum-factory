@@ -10,9 +10,10 @@ Run everything with:
 ./scripts/tla_check.sh
 ```
 
-Java only (pinned `tla2tools.jar`). No Node. Specs live under `specs/tla/`.
-Agent workflow: `skills/tla-verify/SKILL.md`. Read counterexamples with the
-pstack `/statechart` skill.
+Java + Rust (pinned `tla2tools.jar` + CommunityModules-deps). No Node. Specs
+live under `specs/tla/`. `tla_check.sh` also runs **trace validation**
+(`tla_trace.sh`). Agent workflow: `skills/tla-verify/SKILL.md`. Read
+counterexamples with the pstack `/statechart` skill.
 
 ## Why these three areas?
 
@@ -94,3 +95,29 @@ TLC against models of **current** code (not weakened):
 GitHub issues with label `tla-finding` could not be opened from this agent
 token (403). Track both findings in the PR that lands TLA verification and
 file/label issues once a human or token with `issues: write` is available.
+
+## Trace validation (closing the model↔code gap)
+
+Model checking asks: “do all behaviors of the Spec look safe?” Trace validation
+asks: “did **this** run of the Rust code stay inside the Spec?”
+
+1. Build with `--features tla-trace` (zero cost when the feature is off).
+2. Scenarios emit NDJSON lines (`event`, `seq`, `node`, Spec fields) via
+   `crates/router-tla-trace` into `target/tla-traces/`.
+3. `*Trace.tla` modules load the file with CommunityModules
+   `ndJsonDeserialize(IOEnv.TRACE_PATH)` and constrain Spec actions so TLC
+   only explores behaviors consistent with the log (Calinescu / Kuppe / Merz).
+4. Success: `POSTCONDITION TraceAccepted` (diameter covers every event).
+5. Deliberate fail: `failover_buggy_commit.ndjson` (from `SOLUM_TLA_TRACE_BUGGY=1`)
+   is **rejected** by `FailoverTrace.cfg`.
+
+| Trace | Expect |
+|---|---|
+| `failover_retry_ok.ndjson` | accept |
+| `failover_committed.ndjson` | accept |
+| `failover_buggy_commit.ndjson` | **reject** |
+| `sse_disconnect.ndjson` / `sse_eof.ndjson` | accept |
+| `session_pin_single.ndjson` / `session_pin_concurrent.ndjson` | accept |
+
+If production code emits a trace the Spec rejects, that is a **finding** — fix
+the code or (only with evidence) update the Spec; never silent weaken.

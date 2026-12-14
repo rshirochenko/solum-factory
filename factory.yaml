@@ -68,12 +68,18 @@ x-pstack:
   formalVerification:
     skill: skills/tla-verify
     checker: scripts/tla_check.sh
+    traceChecker: scripts/tla_trace.sh
     specsRoot: specs/tla
     docs: docs/TLA_VERIFICATION.md
+    cargoFeature: tla-trace
     tool:
       name: tla2tools
       version: "1.8.0"
       sha256: a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6
+    communityModules:
+      tag: "202612012002"
+      artifact: CommunityModules-deps
+      sha256: 8271a0f6aeba89b4491c597a19ddf9c08e38405455d767af622d887892f4d71d
   # Mirror weave-os/router ("os-weave") releases into Solum ticket-by-ticket.
   upstreamSync:
     skill: skills/upstream-sync

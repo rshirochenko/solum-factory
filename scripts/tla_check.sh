@@ -142,5 +142,11 @@ if [[ "$failures" -ne 0 ]]; then
   exit 1
 fi
 
+echo "tla_check: model configs ok; running trace validation"
+if ! "$ROOT/scripts/tla_trace.sh"; then
+  echo "tla_check: trace validation failed" >&2
+  exit 1
+fi
+
 echo "tla_check: ok"
 exit 0

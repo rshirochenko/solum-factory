@@ -1,17 +1,18 @@
 ---
 name: tla-verify
 description: >
-  Run and maintain TLA+/TLC formal checks for Weave Router concurrency hazards
-  (failover commit boundary, sticky session-pin races, SSE disconnect/usage).
-  Use when editing covered Rust files, specs/tla/**, scripts/tla_check.sh, or
-  when asking whether a routing/streaming change breaks a model-checked property.
+  Run and maintain TLA+/TLC formal checks and NDJSON trace validation for Weave
+  Router concurrency hazards (failover commit, sticky session-pin races, SSE
+  disconnect/usage). Use when editing covered Rust, specs/tla/**, tla_check /
+  tla_trace scripts, or the `tla-trace` cargo feature.
 ---
 
 # TLA+ verify (Solum Weave Router)
 
-Cold-start skill for agents. Model-check concurrency properties with TLC; do
-not invent Node/Python runners. Read TLC counterexamples with the pstack
-`/statechart` skill (by name only — copy none of its commands here).
+Cold-start skill for agents. Model-check properties with TLC **and** check that
+real Rust executions are behaviors of those models (trace validation). No Node /
+Python runners. Read TLC counterexamples with the pstack `/statechart` skill
+(by name only — copy none of its commands here).
 
 ## One command
 
@@ -19,78 +20,81 @@ not invent Node/Python runners. Read TLC counterexamples with the pstack
 ./scripts/tla_check.sh
 ```
 
-Downloads a **pinned** `tla2tools.jar` (v1.8.0, SHA256 in the script), caches
-it, and runs every config under `specs/tla/`. Expect pass configs to pass and
-buggy/finding configs to produce counterexamples. Java required; no Node.
+Runs model configs, then `./scripts/tla_trace.sh` (build with `--features tla-trace`,
+generate NDJSON, validate each trace). Pins `tla2tools` v1.8.0 and
+CommunityModules-deps `202612012002` (SHA256 in the scripts / `factory.yaml`).
 
 ## Sync commit
 
-Specs were last confirmed to match the cited Rust at:
+Specs + instrumentation last confirmed at:
 
 ```
-SYNC_COMMIT: cfb4c3757fafdcd5ddb978b5edcc6d02bb1ca374
+SYNC_COMMIT: PENDING_AFTER_TRACE_LAND
 ```
 
-Move `SYNC_COMMIT` forward **only after** you re-read the covered functions,
-confirm atomicity still matches each action comment, and `./scripts/tla_check.sh`
-is green (including expected failures).
+Move `SYNC_COMMIT` forward **only after** covered functions, emit sites, and
+Trace modules still match, and `./scripts/tla_check.sh` is green.
 
 ## Coverage table
 
-| Spec dir | Module / configs | Rust files / functions |
-|---|---|---|
-| `specs/tla/failover/` | `Failover.tla` · `Failover.cfg` (pass) · `Failover_Buggy.cfg` (fail) | `crates/router-serving/src/failover.rs` — `FailoverExecutor::execute`, `FailoverPolicy::is_retryable_error`, `AttemptFailure::{new,committed}`; consumer `crates/router-api/src/responses.rs` (`create_response`) |
-| `specs/tla/session_pin/` | `SessionPin.tla` · `SessionPin.cfg` / `_Buggy.cfg` (fail = **current code**) · `SessionPin_Fixed.cfg` (pass = CAS) | `crates/router-serving/src/turn.rs` — `TurnRouter::lookup_sticky_pin`, `maybe_persist_pin`; `crates/router-core/src/session_pin.rs` — `SessionPin::{touch,is_fresh}`; `crates/router-db/src/pins.rs` — `PostgresSessionPinStore::{get,upsert,delete}`, `CachedSessionPinStore::{get,upsert,delete}` |
-| `specs/tla/sse_lifecycle/` | `SseLifecycle.tla` · `SseLifecycle.cfg` (pass intended) · `_Buggy.cfg` (fail) · `_NoPersist.cfg` (fail = **passthrough gap**) | `crates/router-sse/src/forward.rs` — `PassthroughForwarder::{observe,finish,note_frame}`, `with_idle_timeout`, `map_upstream_stream`; `crates/router-api/src/proxy.rs` — `passthrough_byte_stream`, `translate_byte_stream`; `crates/router-providers/src/stream.rs` — `ProviderByteStream` Drop |
+| Spec dir | Model configs | Trace module | Rust + emit sites |
+|---|---|---|---|
+| `specs/tla/failover/` | `Failover.cfg` pass · `_Buggy.cfg` fail | `FailoverTrace.tla` | `FailoverExecutor::execute` — `crates/router-serving/src/failover.rs` (`tla_failover_dispatch`); bug switch `SOLUM_TLA_TRACE_BUGGY` |
+| `specs/tla/session_pin/` | `SessionPin.cfg` fail (finding) · `_Fixed.cfg` pass | `SessionPinTrace.tla` | `TurnRouter::lookup_sticky_pin` — `turn.rs` (`Load`/`Decide`/`Upsert`/`DeletePin`/`MarkIneligible`); stores in `router-db` / `session_pin.rs` |
+| `specs/tla/sse_lifecycle/` | `SseLifecycle.cfg` pass · `_Buggy` / `_NoPersist` fail | `SseLifecycleTrace.tla` | `PassthroughForwarder::{observe,finish,tla_note_disconnect,tla_note_idle}` — `router-sse/src/forward.rs` |
+
+Sink: `crates/router-tla-trace` (feature `enabled`). Dependents enable via
+`tla-trace` feature. Production builds without the feature compile emits away.
+
+## Trace validation (model ↔ code)
+
+1. Scenarios under `crates/router-serving/tests/tla_trace_*.rs` and
+   `crates/router-sse/tests/tla_trace_sse.rs` write `target/tla-traces/*.ndjson`.
+2. `*Trace.tla` loads the file with `ndJsonDeserialize(IOEnv.TRACE_PATH)` and
+   constrains Spec `Next` (Calinescu/Kuppe/Merz). Partial fields are allowed.
+3. `POSTCONDITION TraceAccepted` requires TLC’s diameter to cover every event.
+4. `failover_buggy_commit.ndjson` **must be rejected** by `FailoverTrace.cfg`.
+
+### Reading a trace-validation failure
+
+1. Open the NDJSON; note the first `event` / `seq` that TLC could not extend.
+2. Run `/statechart` on the TLC output.
+3. Decide:
+   - **Implementation bug** — every logged step is a real code step, but Spec
+     forbids the successor (e.g. dispatch after commit). File `tla-finding`;
+     do **not** loosen the Spec.
+   - **Missing/incorrect instrumentation** — code took a Spec step that was not
+     logged, logged the wrong `event` name, wrong atomicity (two Spec steps in
+     one line or vice versa), or wrong field types. Fix emits / Trace mapping.
+   - **Modeling error** — Spec action does not match code atomicity. Fix Spec
+     (and model cfg), keep buggy cfg able to fail.
+
+### Updating instrumentation when code changes
+
+1. Keep one Spec action ↔ one emit at the same await/atomic boundary.
+2. Use repo names (`Dispatch`, `Load`, `ObserveFrame`, …).
+3. Regenerate traces; confirm good traces pass and the buggy commit trace fails.
+4. Advance `SYNC_COMMIT`.
 
 ## Does my change touch covered code?
 
-Treat a change as covered if it edits any path in the table, or renames/splits
-those functions, or adds a new writer to the same state (`session_pins` row,
-failover commit flag, SSE forwarder/telemetry record). Diff against
-`SYNC_COMMIT`. If covered:
+Paths in the table, `crates/router-tla-trace/**`, `scripts/tla_*.sh`, or new
+writers to the same state. Diff against `SYNC_COMMIT`, then run
+`./scripts/tla_check.sh` (models + traces).
 
-1. Run `./scripts/tla_check.sh`.
-2. Diff the cited Rust functions against each TLA action comment. A green TLC
-   run on a **stale** model is a failure of process, not a proof — if the code
-   dropped a guard the model still has, report a bug (or update the model only
-   when the promise change is intentional and evidenced).
-3. Do not move `SYNC_COMMIT` until step 2 is done.
+## Real bug vs modeling error (unconstrained models)
 
-## Real bug vs modeling error
+Same as before for `*_Buggy.cfg` / finding configs. Known findings:
 
-1. Run `./scripts/tla_check.sh`.
-2. Open the counterexample with `/statechart`.
-3. Replay each step against the Rust named in the action comment.
-4. If a step cannot happen in the code (wrong atomicity, missing guard that
-   exists in Rust, invented shared state) → **modeling error**: fix the spec,
-   not the product.
-5. If every step can happen → **real bug**: do **not** weaken the property.
-   File/keep a GitHub issue labeled `tla-finding`, describe the CE in code
-   words, and leave the failing current-code config as an expected failure in
-   `scripts/tla_check.sh` until the code is fixed.
+- `session_pin/SessionPin.cfg` — LWW lost updates / stale resurrection.
+- `sse_lifecycle/SseLifecycle_NoPersist.cfg` — no telemetry persist on
+  passthrough end.
 
-Known findings (current code models expected to fail):
-
-- `session_pin/SessionPin.cfg` — LWW `get`→`touch`→`upsert` loses `turn_count`
-  and can resurrect a deleted pin (`PinConsistentWhenStable`,
-  `NoStaleResurrection`).
-- `sse_lifecycle/SseLifecycle_NoPersist.cfg` — `passthrough_byte_stream`
-  cancels upstream on drop but never `TelemetrySink::record`s observed usage
-  (`MustPersistFramed`).
-
-## Updating the spec for an intentional change
-
-1. Cite evidence (doc comment, test, commit message) that the **promise**
-   changed.
-2. Edit the TLA+ action/invariant to match the new code atomicity and names.
-3. Keep a buggy config that removes the new guard and confirm TLC fails it.
-4. Run `./scripts/tla_check.sh`.
-5. Update this coverage table and set `SYNC_COMMIT` to the confirming commit.
+A **trace** the real code produces that Spec rejects is also a finding.
 
 ## Related
 
-- Learner-facing prose: `docs/TLA_VERIFICATION.md`
-- Factory registration: `factory.yaml` → `x-pstack.formalVerification`
-- Drift upkeep: pstack `/maintain-formal-verification-skill`
-- Ordinary router verify: `skills/router-verify`
+- `docs/TLA_VERIFICATION.md`
+- `factory.yaml` → `x-pstack.formalVerification`
+- `/maintain-formal-verification-skill`
+- `skills/router-verify`

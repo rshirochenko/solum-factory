@@ -404,9 +404,17 @@ impl FailoverExecutor {
         let mut failed_models = Vec::new();
         let mut last_error: Option<AttemptError> = None;
 
+        let mut attempt_idx: usize = 0;
+        let mut first_byte_committed = false;
+        let mut switched_after_commit = false;
+
         for (decision, is_rescue) in candidates.into_iter().take(max) {
             let model = decision.model.clone();
             let provider = decision.provider.clone();
+
+            if first_byte_committed {
+                switched_after_commit = true;
+            }
 
             match dispatch(decision.clone(), is_rescue).await {
                 Ok(value) => {
@@ -418,6 +426,15 @@ impl FailoverExecutor {
                         error: None,
                         rescued: is_rescue,
                     });
+                    first_byte_committed = true;
+                    tla_failover_dispatch(
+                        "success",
+                        attempt_idx,
+                        attempts.len(),
+                        first_byte_committed,
+                        switched_after_commit,
+                        "ok",
+                    );
                     let trace = FailoverTrace {
                         attempts,
                         failed_models,
@@ -439,9 +456,21 @@ impl FailoverExecutor {
                     failed_models.push(model.clone());
                     last_error = Some(failure.error.clone());
 
-                    if failure.first_byte_committed
-                        || matches!(failure.error, AttemptError::Committed)
-                    {
+                    let committed = failure.first_byte_committed
+                        || matches!(failure.error, AttemptError::Committed);
+                    // Test-only: SOLUM_TLA_TRACE_BUGGY=1 skips the commit stop so
+                    // trace validation can demonstrate rejection (see tla-verify).
+                    let ignore_commit = tla_buggy_ignore_commit();
+                    if committed && !ignore_commit {
+                        first_byte_committed = true;
+                        tla_failover_dispatch(
+                            "committed_fail",
+                            attempt_idx,
+                            attempts.len(),
+                            first_byte_committed,
+                            switched_after_commit,
+                            "committed",
+                        );
                         return Err(FailoverError::Committed {
                             model,
                             provider,
@@ -450,8 +479,29 @@ impl FailoverExecutor {
                             failed_models,
                         });
                     }
+                    if committed && ignore_commit {
+                        first_byte_committed = true;
+                    }
 
                     if !self.policy.is_retryable_error(&failure.error) {
+                        let terminal = if first_byte_committed && !ignore_commit {
+                            "committed"
+                        } else {
+                            "non_retryable"
+                        };
+                        let outcome = if committed {
+                            "committed_fail"
+                        } else {
+                            "non_retryable"
+                        };
+                        tla_failover_dispatch(
+                            outcome,
+                            attempt_idx,
+                            attempts.len(),
+                            first_byte_committed,
+                            switched_after_commit,
+                            terminal,
+                        );
                         return Err(FailoverError::NonRetryable {
                             model,
                             provider,
@@ -460,7 +510,23 @@ impl FailoverExecutor {
                             failed_models,
                         });
                     }
-                    // else: continue to next candidate
+
+                    // continue to next candidate (or exhausted after loop)
+                    attempt_idx = attempt_idx.saturating_add(1);
+                    let terminal = if attempt_idx >= max { "exhausted" } else { "" };
+                    let outcome = if committed {
+                        "committed_fail"
+                    } else {
+                        "retryable"
+                    };
+                    tla_failover_dispatch(
+                        outcome,
+                        attempt_idx,
+                        attempts.len(),
+                        first_byte_committed,
+                        switched_after_commit,
+                        terminal,
+                    );
                 }
             }
         }
@@ -470,6 +536,57 @@ impl FailoverExecutor {
             failed_models,
             last_error: last_error.unwrap_or(AttemptError::Other("no attempts".into())),
         })
+    }
+}
+
+#[inline(always)]
+fn tla_buggy_ignore_commit() -> bool {
+    #[cfg(feature = "tla-trace")]
+    {
+        router_tla_trace::buggy_enabled()
+    }
+    #[cfg(not(feature = "tla-trace"))]
+    {
+        false
+    }
+}
+
+#[inline(always)]
+fn tla_failover_dispatch(
+    outcome: &str,
+    attempt_idx: usize,
+    attempts_done: usize,
+    first_byte_committed: bool,
+    switched_after_commit: bool,
+    terminal: &str,
+) {
+    #[cfg(feature = "tla-trace")]
+    {
+        use serde_json::json;
+        router_tla_trace::emit(
+            "Dispatch",
+            "failover",
+            router_tla_trace::fields_from(&[
+                ("outcome", json!(outcome)),
+                ("attemptIdx", json!(attempt_idx)),
+                ("attemptsDone", json!(attempts_done)),
+                ("firstByteCommitted", json!(first_byte_committed)),
+                ("switchedAfterCommit", json!(switched_after_commit)),
+                ("terminal", json!(terminal)),
+                ("lastOutcome", json!(outcome)),
+            ]),
+        );
+    }
+    #[cfg(not(feature = "tla-trace"))]
+    {
+        let _ = (
+            outcome,
+            attempt_idx,
+            attempts_done,
+            first_byte_committed,
+            switched_after_commit,
+            terminal,
+        );
     }
 }
 

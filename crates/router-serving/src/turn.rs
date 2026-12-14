@@ -165,12 +165,22 @@ impl<S: Strategy> TurnRouter<S> {
             return Ok(None);
         };
 
-        let Some(mut pin) = self.pin_store.get(session_key, &turn.pin_role).await? else {
+        let loaded = self.pin_store.get(session_key, &turn.pin_role).await?;
+        tla_pin_event(
+            "Load",
+            loaded
+                .as_ref()
+                .map(|p| p.turn_count as i64)
+                .unwrap_or(-1),
+            loaded.is_some(),
+        );
+        let Some(mut pin) = loaded else {
             return Ok(None);
         };
 
         if !pin.is_fresh(turn.now) {
             debug!(model = %pin.model, "session pin expired; treating as missing");
+            tla_pin_event("Decide", pin.turn_count as i64, true);
             return Ok(None);
         }
 
@@ -180,13 +190,20 @@ impl<S: Strategy> TurnRouter<S> {
                 provider = %pin.provider,
                 "session pin ineligible; invalidating"
             );
+            tla_pin_event("MarkIneligible", pin.turn_count as i64, true);
+            tla_pin_event("Decide", pin.turn_count as i64, true);
             self.pin_store.delete(session_key, &turn.pin_role).await?;
+            tla_pin_event("DeletePin", 0, false);
             *pin_dropped = true;
             return Ok(None);
         }
 
+        let seen = pin.turn_count;
         pin.touch(turn.now, turn.pin_ttl);
+        tla_pin_event("Decide", pin.turn_count as i64, true);
         self.pin_store.upsert(pin.clone()).await?;
+        tla_pin_event("Upsert", pin.turn_count as i64, true);
+        let _ = seen;
 
         Ok(Some(Decision {
             provider: pin.provider.clone(),
@@ -267,6 +284,27 @@ struct TurnFlags {
     pin_dropped: bool,
     force_honoured: bool,
     cost_gate_applied: bool,
+}
+
+#[inline(always)]
+fn tla_pin_event(event: &str, turn_count: i64, pin_present: bool) {
+    #[cfg(feature = "tla-trace")]
+    {
+        use serde_json::json;
+        router_tla_trace::emit(
+            event,
+            "session_pin",
+            router_tla_trace::fields_from(&[
+                ("turnCount", json!(turn_count)),
+                ("pinPresent", json!(pin_present)),
+                ("worker", json!(router_tla_trace::worker())),
+            ]),
+        );
+    }
+    #[cfg(not(feature = "tla-trace"))]
+    {
+        let _ = (event, turn_count, pin_present);
+    }
 }
 
 fn finish(

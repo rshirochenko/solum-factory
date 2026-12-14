@@ -63,7 +63,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(specs/tla/|scripts/tla_check\.sh|skills/tla-verify/|docs/TLA_VERIFICATION\.md|factory\.yaml|crates/router-serving/src/failover\.rs|crates/router-serving/src/turn\.rs|crates/router-db/src/pins\.rs|crates/router-core/src/session_pin\.rs|crates/router-sse/src/forward\.rs|crates/router-api/src/proxy\.rs|crates/router-api/src/responses\.rs|crates/router-providers/src/stream\.rs)'; then
+            '^(specs/tla/|scripts/tla_check\.sh|scripts/tla_trace\.sh|skills/tla-verify/|docs/TLA_VERIFICATION\.md|factory\.yaml|crates/router-tla-trace/|crates/router-serving/|crates/router-sse/src/forward\.rs|crates/router-db/src/pins\.rs|crates/router-core/src/session_pin\.rs|crates/router-api/src/proxy\.rs|crates/router-api/src/responses\.rs|crates/router-providers/src/stream\.rs)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -80,13 +80,23 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache tla2tools.jar
+      - name: Cache tla2tools + CommunityModules
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/solum-tla
-          key: tla2tools-1.8.0-a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6
+          key: tla-1.8.0-cm-202612012002-a44d1d01-8271a0f6
 
-      - name: TLC
+      - name: Install Rust toolchain (trace scenarios)
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (trace)
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tla-trace
+
+      - name: TLC models + Rust NDJSON trace validation
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         run: ./scripts/tla_check.sh
