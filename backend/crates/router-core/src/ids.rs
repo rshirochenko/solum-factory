@@ -306,11 +306,13 @@ mod tests {
         assert_ne!(model, "gpt-4.1-nano");
 
         // PartialEq<str> / PartialEq<ModelId|ProviderId> for str (& and owned deref).
+        // Include both == and != arms so always-true / always-false eq mutants die.
         assert!(provider == *"openai");
+        assert!(provider != *"anthropic");
         assert!(*"openai" == provider);
-        assert!(!("openai" != provider.as_str()));
         assert!(*"anthropic" != provider);
         assert!(model == *"gpt-4.1-mini");
+        assert!(model != *"gpt-4.1-nano");
         assert!(*"gpt-4.1-mini" == model);
         assert!(*"gpt-4.1-nano" != model);
 
