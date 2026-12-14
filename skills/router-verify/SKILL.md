@@ -72,6 +72,12 @@ python3 scripts/validate_factory.py
 Keep this Python check — factory YAML/schema only, not part of the router
 runtime.
 
+## Mutation testing (optional companion)
+
+For routing / failover / cost / classifier / HMM / SSE / auth changes, also run
+`skills/mutation-verify` (`./scripts/mutants.sh diff` on PRs,
+`./scripts/mutants.sh full` for baselines). See `docs/MUTATION_TESTING.md`.
+
 ## Explicit non-goals
 
 - Do **not** run `npm`, `pnpm`, `yarn`, or Node for product verification.

@@ -199,4 +199,45 @@ mod tests {
         let ct = enc.encrypt(b"x", "e", "p").unwrap();
         assert_eq!(enc.decrypt(&ct, "e", "p").unwrap(), b"x");
     }
+
+    #[test]
+    fn byok_fingerprint_matches_hash_and_prefix_suffix_lengths() {
+        let raw = "sk-ant-byok-material-abcdefghijklmnop";
+        let (fingerprint, prefix, suffix) = byok_fingerprint(raw);
+        assert_eq!(fingerprint, hash_api_key_sha256(raw));
+        assert_eq!(fingerprint.len(), 64);
+        assert_eq!(prefix.len(), 8);
+        assert_eq!(suffix.len(), 4);
+        assert_eq!(&raw[..8], prefix);
+        assert_eq!(&raw[raw.len() - 4..], suffix);
+    }
+
+    #[test]
+    fn parse_encryption_key_rejects_garbage_and_accepts_base64() {
+        assert!(Aes256GcmEncryptor::from_key_material("not-a-key").is_err());
+        assert!(Aes256GcmEncryptor::from_key_material("ab").is_err());
+        // 64 chars, not all hex → must not take the hex branch.
+        let almost_hex = format!("{}g", "0".repeat(63));
+        assert_eq!(almost_hex.len(), 64);
+        assert!(Aes256GcmEncryptor::from_key_material(&almost_hex).is_err());
+
+        use base64::Engine;
+        let raw = [9u8; 32];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(raw);
+        let enc = Aes256GcmEncryptor::from_key_material(&b64).unwrap();
+        let ct = enc.encrypt(b"plain", "ext", "openai").unwrap();
+        assert_eq!(enc.decrypt(&ct, "ext", "openai").unwrap(), b"plain");
+
+        // Wrong length base64 payload must fail (not silently accept).
+        let short = base64::engine::general_purpose::STANDARD.encode([1u8; 16]);
+        assert!(Aes256GcmEncryptor::from_key_material(&short).is_err());
+    }
+
+    #[test]
+    fn noop_encryptor_is_identity() {
+        let enc = NoOpEncryptor;
+        let pt = b"keep-me";
+        assert_eq!(enc.encrypt(pt, "e", "p").unwrap(), pt);
+        assert_eq!(enc.decrypt(pt, "e", "p").unwrap(), pt);
+    }
 }

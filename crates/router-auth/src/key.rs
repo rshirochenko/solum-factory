@@ -177,4 +177,31 @@ mod tests {
         assert!(token.ends_with(&suffix));
         assert!(verify_api_key_hash(token, &hash));
     }
+
+    #[test]
+    fn api_key_prefix_accepts_rk_and_ra_only() {
+        assert!(has_api_key_prefix("rk_abcdefghijklmnopqrstuvwx"));
+        assert!(has_api_key_prefix("ra_abcdefghijklmnopqrstuvwx"));
+        assert!(!has_api_key_prefix("sk-ant-not-a-router-key"));
+        assert!(!has_api_key_prefix(""));
+        assert!(!has_api_key_prefix("rk"));
+        assert!(!has_api_key_prefix("ra"));
+
+        assert!(is_routing_key("rk_abcdefghijklmnopqrstuvwx"));
+        assert!(!is_routing_key("ra_abcdefghijklmnopqrstuvwx"));
+        assert!(!is_routing_key("sk-openai"));
+    }
+
+    #[test]
+    fn fingerprint_short_token_keeps_empty_suffix() {
+        // Length between (PREFIX-SUFFIX) and (PREFIX+SUFFIX) must stay on the short path.
+        let short = "rk_short"; // len 8: > 8-4, <= 8+4
+        assert!(short.len() > API_TOKEN_PREFIX_LEN.saturating_sub(API_TOKEN_SUFFIX_LEN));
+        assert!(short.len() <= API_TOKEN_PREFIX_LEN + API_TOKEN_SUFFIX_LEN);
+        let (hash, prefix, suffix) = api_token_fingerprint(short);
+        assert_eq!(hash, hash_api_key_sha256(short));
+        assert_eq!(prefix, short);
+        assert!(suffix.is_empty());
+        assert!(verify_api_key_hash(short, &hash));
+    }
 }

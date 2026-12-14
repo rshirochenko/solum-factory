@@ -165,4 +165,46 @@ mod tests {
 
         let _arc = Arc::new(store);
     }
+
+    #[tokio::test]
+    async fn empty_scope_defaults_to_routing_non_routing_scope_rejected() {
+        let raw = generate_routing_key();
+        let (hash, _, _) = api_token_fingerprint(&raw);
+
+        let empty_scope = MapStore {
+            rows: vec![(
+                hash.clone(),
+                ResolvedApiKey {
+                    installation_id: Uuid::nil(),
+                    installation_external_id: "inst".into(),
+                    installation_name: "n".into(),
+                    api_key_id: Uuid::from_u128(2),
+                    api_key_scope: String::new(),
+                    key_hash: hash.clone(),
+                },
+            )],
+        };
+        let ctx = authenticate_routing_token(&empty_scope, &raw)
+            .await
+            .unwrap();
+        assert_eq!(ctx.api_key_scope, "routing");
+
+        let analytics = MapStore {
+            rows: vec![(
+                hash.clone(),
+                ResolvedApiKey {
+                    installation_id: Uuid::nil(),
+                    installation_external_id: "inst".into(),
+                    installation_name: "n".into(),
+                    api_key_id: Uuid::from_u128(3),
+                    api_key_scope: "analytics".into(),
+                    key_hash: hash,
+                },
+            )],
+        };
+        assert!(matches!(
+            authenticate_routing_token(&analytics, &raw).await,
+            Err(AuthError::Unauthorized)
+        ));
+    }
 }

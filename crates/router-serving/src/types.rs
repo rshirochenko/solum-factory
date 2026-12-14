@@ -119,3 +119,48 @@ impl TurnDecision {
         &self.decision.provider
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cost_gate_policy_applies_only_with_sensitivity_budget_or_floor() {
+        assert!(!CostGatePolicy::default().applies());
+        assert!(!CostGatePolicy {
+            cost_sensitivity: 0.0,
+            ..CostGatePolicy::default()
+        }
+        .applies());
+        assert!(CostGatePolicy {
+            cost_sensitivity: 0.01,
+            ..CostGatePolicy::default()
+        }
+        .applies());
+        assert!(CostGatePolicy {
+            budget_micros: Some(1),
+            ..CostGatePolicy::default()
+        }
+        .applies());
+        assert!(CostGatePolicy {
+            escalation_floor: Tier::Mid,
+            ..CostGatePolicy::default()
+        }
+        .applies());
+    }
+
+    #[test]
+    fn escalation_floor_active_requires_known_tier() {
+        assert!(!CostGatePolicy::default().escalation_floor_active());
+        assert!(CostGatePolicy {
+            escalation_floor: Tier::Low,
+            ..CostGatePolicy::default()
+        }
+        .escalation_floor_active());
+        assert!(CostGatePolicy {
+            escalation_floor: Tier::High,
+            ..CostGatePolicy::default()
+        }
+        .escalation_floor_active());
+    }
+}

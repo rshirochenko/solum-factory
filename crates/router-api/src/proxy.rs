@@ -1237,4 +1237,19 @@ mod tests {
         assert!(body.contains("content_block_delta"));
         assert!(body.contains("event: message_stop"));
     }
+
+    #[test]
+    fn byok_from_headers_trims_and_rejects_blank() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(byok_from_headers(&headers), None);
+
+        headers.insert(X_ROUTER_BYOK_KEY, HeaderValue::from_static("   "));
+        assert_eq!(byok_from_headers(&headers), None);
+
+        headers.insert(X_ROUTER_BYOK_KEY, HeaderValue::from_static(""));
+        assert_eq!(byok_from_headers(&headers), None);
+
+        headers.insert(X_ROUTER_BYOK_KEY, HeaderValue::from_static("  sk-live  "));
+        assert_eq!(byok_from_headers(&headers), Some("sk-live"));
+    }
 }

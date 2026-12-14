@@ -343,4 +343,108 @@ mod tests {
             assert!(model.capabilities.supports_tools);
         }
     }
+
+    /// Catalog with one routable binding and two non-routable-only models.
+    struct ProviderFilterCatalog;
+
+    impl Catalog for ProviderFilterCatalog {
+        fn models(&self) -> &[Model] {
+            use crate::catalog::{Capabilities, Pricing, ProviderBinding, Source, Tier};
+            use std::sync::OnceLock;
+            static MODELS: OnceLock<Vec<Model>> = OnceLock::new();
+            MODELS
+                .get_or_init(|| {
+                    let caps = Capabilities {
+                        supports_images: true,
+                        supports_tools: true,
+                        requires_signed_tool_history: false,
+                        force_model_only: false,
+                    };
+                    let price = Pricing::new(1.0, 1.0);
+                    vec![
+                        Model {
+                            id: "routable".into(),
+                            source: Source::ClosedSource,
+                            tier: Tier::Low,
+                            context_window: 8_000,
+                            max_output_tokens: None,
+                            capabilities: caps,
+                            providers: vec![ProviderBinding::primary("anthropic", price)],
+                        },
+                        Model {
+                            id: "force-only".into(),
+                            source: Source::ClosedSource,
+                            tier: Tier::Low,
+                            context_window: 8_000,
+                            max_output_tokens: None,
+                            capabilities: caps,
+                            providers: vec![ProviderBinding {
+                                force_model_only: true,
+                                ..ProviderBinding::primary("anthropic", price)
+                            }],
+                        },
+                        Model {
+                            id: "overflow-only".into(),
+                            source: Source::ClosedSource,
+                            tier: Tier::Low,
+                            context_window: 8_000,
+                            max_output_tokens: None,
+                            capabilities: caps,
+                            providers: vec![ProviderBinding {
+                                subscription_overflow_only: true,
+                                ..ProviderBinding::primary("anthropic", price)
+                            }],
+                        },
+                    ]
+                })
+                .as_slice()
+        }
+    }
+
+    #[test]
+    fn enabled_providers_require_routable_binding() {
+        let catalog = ProviderFilterCatalog;
+        let enabled = HashSet::from(["anthropic".to_string()]);
+        let candidates = filter_candidates(
+            &catalog,
+            &FilterRequest {
+                enabled_providers: Some(enabled),
+                ..FilterRequest::default()
+            },
+        );
+        assert_eq!(candidates.models, vec!["routable".to_string()]);
+        assert!(!candidates.models.iter().any(|m| m == "force-only"));
+        assert!(!candidates.models.iter().any(|m| m == "overflow-only"));
+    }
+
+    #[test]
+    fn enabled_providers_drop_models_without_matching_provider() {
+        let catalog = ProviderFilterCatalog;
+        let enabled = HashSet::from(["openai".to_string()]);
+        let candidates = filter_candidates(
+            &catalog,
+            &FilterRequest {
+                enabled_providers: Some(enabled),
+                ..FilterRequest::default()
+            },
+        );
+        assert!(candidates.models.is_empty());
+    }
+
+    #[test]
+    fn pin_rejects_empty_model_or_provider() {
+        let catalog = StaticCatalog;
+        let open = filter_candidates(&catalog, &FilterRequest::default());
+        assert!(!open.automatic_pin_eligible(&pin("", "anthropic"), None));
+        assert!(!open.automatic_pin_eligible(&pin("claude-haiku-4-5", ""), None));
+    }
+
+    #[test]
+    fn pin_eligibility_respects_enabled_providers() {
+        let catalog = StaticCatalog;
+        let open = filter_candidates(&catalog, &FilterRequest::default());
+        let enabled = HashSet::from(["anthropic".to_string()]);
+        assert!(open.automatic_pin_eligible(&pin("claude-haiku-4-5", "anthropic"), Some(&enabled)));
+        assert!(!open.automatic_pin_eligible(&pin("claude-haiku-4-5", "openai"), Some(&enabled)));
+    }
 }

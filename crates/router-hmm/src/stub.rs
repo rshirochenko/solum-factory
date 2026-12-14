@@ -243,4 +243,26 @@ mod tests {
         let b = strategy.route(&ctx(), req).await.unwrap();
         assert_eq!(a, b);
     }
+
+    #[tokio::test]
+    async fn baseline_model_accessor_returns_configured_id() {
+        let strategy = StubStrategy::new("gpt-4.1-mini");
+        assert_eq!(strategy.baseline_model(), "gpt-4.1-mini");
+        assert_ne!(strategy.baseline_model(), "");
+        assert_ne!(strategy.baseline_model(), "xyzzy");
+    }
+
+    #[tokio::test]
+    async fn eligible_requires_model_listed_in_candidates() {
+        let strategy = StubStrategy::new("gpt-4.1-nano");
+        let mut req = all_candidates();
+        // Keep nano as baseline but remove it from the candidate id list while leaving
+        // other low-tier models. eligible()'s `models.iter().any(|m| m == model_id)`
+        // must reject the unlisted baseline (kills == → !=).
+        req.candidates.models.retain(|m| m != "gpt-4.1-nano");
+        req.candidates.excluded_models.clear();
+        let decision = strategy.route(&ctx(), req).await.unwrap();
+        assert_ne!(decision.model, "gpt-4.1-nano");
+        assert!(decision.reason.contains("baseline"));
+    }
 }
