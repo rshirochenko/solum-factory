@@ -474,6 +474,95 @@ def main() -> int:
                             )
 
 
+    # Self-directed refactoring policy: foreman section + signals workflow/script/docs.
+    refactor = x_pstack.get("refactoringPolicy")
+    if refactor is None:
+        errors.append("x-pstack.refactoringPolicy: required")
+    elif not isinstance(refactor, dict):
+        errors.append("x-pstack.refactoringPolicy: must be a mapping")
+    else:
+        docs = refactor.get("docs")
+        if not docs or not (ROOT / docs).is_file():
+            errors.append(
+                f"x-pstack.refactoringPolicy.docs: missing {docs}"
+                if docs
+                else "x-pstack.refactoringPolicy.docs: required"
+            )
+        script = refactor.get("script")
+        if not script or not (ROOT / script).is_file():
+            errors.append(
+                f"x-pstack.refactoringPolicy.script: missing {script}"
+                if script
+                else "x-pstack.refactoringPolicy.script: required"
+            )
+        else:
+            script_text = (ROOT / script).read_text(encoding="utf-8")
+            if "gh issue create" in script_text or "issues.create" in script_text:
+                errors.append(
+                    "x-pstack.refactoringPolicy.script: must not open GitHub issues"
+                )
+        workflow = refactor.get("workflow")
+        if not workflow:
+            errors.append("x-pstack.refactoringPolicy.workflow: required")
+        else:
+            wf_path = REPO_ROOT / workflow
+            if not wf_path.is_file():
+                errors.append(f"x-pstack.refactoringPolicy.workflow: missing {workflow}")
+            else:
+                wf_text = wf_path.read_text(encoding="utf-8")
+                # Actionable issue creation only (ignore deny-list mentions in guards).
+                if re.search(r"(?m)^\s*(-\s*)?gh\s+issue\s+create\b", wf_text) or (
+                    "github.rest.issues.create" in wf_text
+                ):
+                    errors.append(
+                        "x-pstack.refactoringPolicy.workflow: must not open GitHub issues"
+                    )
+                if "schedule:" not in wf_text or "workflow_dispatch:" not in wf_text:
+                    errors.append(
+                        "x-pstack.refactoringPolicy.workflow: must be weekly schedule + workflow_dispatch"
+                    )
+                if "refactor-signals.json" not in wf_text:
+                    errors.append(
+                        "x-pstack.refactoringPolicy.workflow: must upload refactor-signals.json"
+                    )
+        if refactor.get("label") != "refactor":
+            errors.append("x-pstack.refactoringPolicy.label: must be 'refactor'")
+        max_open = refactor.get("maxOpenIssues")
+        if max_open != 1:
+            errors.append("x-pstack.refactoringPolicy.maxOpenIssues: must be 1")
+        budget = refactor.get("diffBudgetLines")
+        if not isinstance(budget, int) or budget <= 0 or budget > 2000:
+            errors.append(
+                "x-pstack.refactoringPolicy.diffBudgetLines: positive int ≤ 2000 required"
+            )
+        if refactor.get("opensIssues") is not False:
+            errors.append("x-pstack.refactoringPolicy.opensIssues: must be false")
+        if refactor.get("decisionOwner") != "foreman":
+            errors.append("x-pstack.refactoringPolicy.decisionOwner: must be 'foreman'")
+        foreman_rel = refactor.get("foremanWorker") or "workers/foreman/worker.md"
+        foreman_path = ROOT / foreman_rel
+        if not foreman_path.is_file():
+            errors.append(f"x-pstack.refactoringPolicy.foremanWorker: missing {foreman_rel}")
+        else:
+            body = foreman_path.read_text(encoding="utf-8")
+            # Require the dedicated policy heading (not only a passing mention).
+            if not re.search(r"(?m)^##\s+Refactoring policy\s*$", body):
+                errors.append(
+                    f"{foreman_rel}: missing '## Refactoring policy' section"
+                )
+            for needle in (
+                "refactor-signals.json",
+                "at most one open",
+                "P0",
+                "diff budget",
+                "open PR",
+                "behavior-preserving",
+            ):
+                if needle.lower() not in body.lower():
+                    errors.append(
+                        f"{foreman_rel}: Refactoring policy must mention {needle!r}"
+                    )
+
     # Upstream sync (weave-os/router → Solum): state file, skill, checker, Gate models.
     upstream = x_pstack.get("upstreamSync")
     if upstream is not None:

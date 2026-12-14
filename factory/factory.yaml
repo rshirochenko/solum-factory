@@ -168,6 +168,18 @@ x-pstack:
       description: Kani bounded model checks of real Rust helpers (see skills/kani-verify).
       command: ./factory/scripts/kani.sh
       workflow: .github/workflows/ci.yml
+  # Self-directed refactoring: foreman reads cheap signals and may file one `refactor` issue.
+  refactoringPolicy:
+    docs: docs/refactoring.md
+    workflow: .github/workflows/refactor-signals.yml
+    script: scripts/refactor_signals.sh
+    signalsArtifact: refactor-signals.json
+    label: refactor
+    maxOpenIssues: 1
+    diffBudgetLines: 400
+    foremanWorker: workers/foreman/worker.md
+    decisionOwner: foreman
+    opensIssues: false
   # Mirror weave-os/router ("os-weave") releases into Solum ticket-by-ticket.
   upstreamSync:
     skill: skills/upstream-sync
