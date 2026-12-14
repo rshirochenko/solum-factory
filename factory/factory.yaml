@@ -116,7 +116,7 @@ x-pstack:
     script: scripts/expanded_tests.sh
     liveWorkerScript: scripts/live_worker_smoke.sh
     docs: docs/EXPANDED_TESTING.md
-    openapi: ../backend/openapi/v1.yaml
+    openapi: ../backend/openapi/v1.json
     fixtures: fixtures/differential
     workflow: .github/workflows/live-worker-smoke.yml
     liveWorkerBaseUrl: https://solum-router.rshirochenko.workers.dev

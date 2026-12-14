@@ -33,7 +33,6 @@ tower.workspace = true
 wiremock.workspace = true
 insta.workspace = true
 jsonschema.workspace = true
-serde_yaml.workspace = true
 uuid.workspace = true
 
 [lints]

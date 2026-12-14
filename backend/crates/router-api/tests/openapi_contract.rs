@@ -19,10 +19,11 @@ use uuid::Uuid;
 use wiremock::MockServer;
 
 fn openapi_doc() -> Value {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../backend/openapi/v1.yaml");
+    // Prefer JSON companion to avoid deprecated serde_yaml / unsafe-libyaml (RUSTSEC-2024-0449).
+    // Human-edited source remains `backend/openapi/v1.yaml`; keep JSON in sync.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../backend/openapi/v1.json");
     let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let yaml: serde_yaml::Value = serde_yaml::from_str(&raw).expect("parse yaml");
-    serde_json::to_value(yaml).expect("yaml→json")
+    serde_json::from_str(&raw).expect("parse openapi json")
 }
 
 fn component_schema(doc: &Value, name: &str) -> Value {

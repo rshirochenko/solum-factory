@@ -6,7 +6,7 @@ differential goldens vs weave-os/router, and OpenAPI `/v1` contract checks.
 
 | Artifact | Path |
 |---|---|
-| OpenAPI contract | `backend/openapi/v1.yaml` |
+| OpenAPI contract | `backend/openapi/v1.yaml` (source) + `v1.json` (test load) |
 | Differential fixtures | `factory/fixtures/differential/` |
 | Gate script | `factory/scripts/expanded_tests.sh` |
 | Live Worker smoke | `factory/scripts/live_worker_smoke.sh` |
@@ -60,7 +60,7 @@ paths; Solum behavior must match the recorded oracle.
 
 `cargo test -p router-api --test openapi_contract` validates request fixtures
 and live `/v1/route` + `/v1/route/strategies` responses against
-`backend/openapi/v1.yaml` (both directions).
+`backend/openapi/v1.json` (both directions; YAML source kept in sync).
 
 ## How to run
 

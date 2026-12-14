@@ -48,7 +48,7 @@ INSTA_UPDATE=1 cargo test -p router-api --test snapshots
 | Path | Suite |
 |---|---|
 | `backend/crates/router-api/**` | integration, snapshots, openapi, differential |
-| `backend/openapi/v1.yaml` | openapi_contract |
+| `backend/openapi/v1.yaml` / `v1.json` | openapi_contract |
 | `backend/crates/router-serving/src/failover.rs` | model_based_failover |
 | `backend/crates/router-core/src/session_pin.rs` | model_based_pin |
 | `backend/crates/router-sse/src/forward.rs` | model_based_sse |
