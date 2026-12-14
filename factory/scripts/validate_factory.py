@@ -699,6 +699,72 @@ def main() -> int:
                         f"{foreman_rel}: Refactoring policy must mention {needle!r}"
                     )
 
+    # Per-PR sticky proof report: workflow + PR template section + script + docs.
+    proof_report = x_pstack.get("proofReport")
+    if proof_report is None:
+        errors.append("x-pstack.proofReport: required")
+    elif not isinstance(proof_report, dict):
+        errors.append("x-pstack.proofReport: must be a mapping")
+    else:
+        script = proof_report.get("script")
+        if not script or not (ROOT / script).is_file():
+            errors.append(
+                f"x-pstack.proofReport.script: missing {script}"
+                if script
+                else "x-pstack.proofReport.script: required"
+            )
+        workflow = proof_report.get("workflow")
+        if not workflow:
+            errors.append("x-pstack.proofReport.workflow: required")
+        else:
+            wf_path = (
+                REPO_ROOT / workflow
+                if str(workflow).startswith(".github/")
+                else ROOT / workflow
+            )
+            if not wf_path.is_file():
+                errors.append(f"x-pstack.proofReport.workflow: missing {workflow}")
+            else:
+                wf_text = wf_path.read_text(encoding="utf-8")
+                if re.search(r"(?m)^\s*uses:\s*actions/github-script@", wf_text) or re.search(
+                    r"(?m)^\s*uses:\s*actions/setup-node@", wf_text
+                ):
+                    errors.append(
+                        "x-pstack.proofReport.workflow: must not use Node/github-script actions"
+                    )
+                if "proof_report.sh" not in wf_text:
+                    errors.append(
+                        "x-pstack.proofReport.workflow: must invoke proof_report.sh"
+                    )
+        docs = proof_report.get("docs")
+        if docs and not (ROOT / docs).is_file():
+            errors.append(f"x-pstack.proofReport.docs: missing {docs}")
+        marker = proof_report.get("stickyMarker")
+        if not marker or "solum-proof-report" not in str(marker):
+            errors.append(
+                "x-pstack.proofReport.stickyMarker: required (solum-proof-report)"
+            )
+        pr_template = proof_report.get("prTemplate") or ".github/PULL_REQUEST_TEMPLATE.md"
+        pr_path = (
+            REPO_ROOT / pr_template
+            if str(pr_template).startswith(".github/")
+            else ROOT / pr_template
+        )
+        if not pr_path.is_file():
+            errors.append(f"x-pstack.proofReport.prTemplate: missing {pr_template}")
+        else:
+            pr_text = pr_path.read_text(encoding="utf-8")
+            if "Proof evidence" not in pr_text:
+                errors.append(
+                    "x-pstack.proofReport.prTemplate: missing 'Proof evidence' section"
+                )
+        gates = proof_report.get("gates")
+        expected_gates = {"tla", "lean", "kani", "fuzz", "mutants"}
+        if not isinstance(gates, list) or expected_gates - set(gates):
+            errors.append(
+                "x-pstack.proofReport.gates: must include tla, lean, kani, fuzz, mutants"
+            )
+
     # Upstream sync (weave-os/router → Solum): state file, skill, checker, Gate models.
     upstream = x_pstack.get("upstreamSync")
     if upstream is not None:

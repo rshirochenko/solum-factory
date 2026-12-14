@@ -177,6 +177,20 @@ x-pstack:
       - deps-refresh
       - factory:solum
       - factory:router
+  # Per-PR sticky proof report (reuses TLA/Lean/Kani/fuzz/mutants fragments; bash+gh).
+  proofReport:
+    script: scripts/proof_report.sh
+    workflow: .github/workflows/proof-report.yml
+    docs: docs/PROOF_REPORT.md
+    stickyMarker: "<!-- solum-proof-report -->"
+    prTemplate: .github/PULL_REQUEST_TEMPLATE.md
+    artifact: proof-report
+    gates:
+      - tla
+      - lean
+      - kani
+      - fuzz
+      - mutants
   verificationGates:
     - id: cargo-test-proptest
       description: >
@@ -228,6 +242,12 @@ x-pstack:
         watermark). Opens/updates one deps-refresh issue when upgrades exist.
       command: python3 factory/scripts/deps_refresh.py --check-only --markdown
       workflow: .github/workflows/deps-refresh.yml
+    - id: proof-report
+      description: >
+        Aggregate sticky proof report from verification fragments (TLA/Lean/Kani/fuzz/mutants).
+        Required check; fails on any gate regression. Bash + gh only.
+      command: ./factory/scripts/proof_report.sh local
+      workflow: .github/workflows/proof-report.yml
   # Self-directed refactoring: foreman reads cheap signals and may file one `refactor` issue.
   refactoringPolicy:
     docs: docs/refactoring.md

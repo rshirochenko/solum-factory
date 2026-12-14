@@ -54,7 +54,18 @@ jobs:
         env:
           MUTANTS_DIFF_BASE: "origin/${{ github.base_ref || 'main' }}"
           MUTANTS_DIFF_HEAD: "HEAD"
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
         run: bash factory/scripts/mutants.sh diff
+
+      - name: Upload mutants proof fragment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fragment-mutants
+          path: proof-fragments/mutants.json
+          if-no-files-found: warn
+          retention-days: 14
 
   mutants-full:
     name: Mutants (full)

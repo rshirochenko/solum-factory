@@ -56,7 +56,18 @@ jobs:
           FUZZ_SMOKE_SECS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.secs || '60' }}
           FUZZ_NIGHTLY_TOOLCHAIN: nightly
           CXX: g++
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
         run: ./factory/scripts/fuzz.sh smoke
+
+      - name: Upload fuzz proof fragment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fragment-fuzz
+          path: proof-fragments/fuzz.json
+          if-no-files-found: warn
+          retention-days: 14
 
   fuzz-nightly:
     name: Fuzz nightly

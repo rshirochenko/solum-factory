@@ -1,0 +1,74 @@
+# Aggregate TLA / Lean / Kani / fuzz / mutants proof fragments into a sticky
+# PR comment + job summary + artifact. Bash + gh only (standard actions/* only).
+name: Proof report
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: write
+
+concurrency:
+  group: proof-report-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof-report:
+    name: Proof report
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+      PROOF_REPORT_DIR: ${{ github.workspace }}/proof-report
+      PROOF_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      PROOF_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Wait for verification checks
+        run: bash factory/scripts/proof_report.sh wait
+
+      - name: Collect proof fragments from sibling workflows
+        run: bash factory/scripts/proof_report.sh collect
+
+      - name: Generate proof report
+        run: bash factory/scripts/proof_report.sh generate
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [[ -f proof-report/REPORT.md ]]; then
+            cat proof-report/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "proof report missing" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload proof-report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-report
+          path: |
+            proof-report/
+            proof-fragments/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Sticky PR comment
+        if: always() && github.event_name == 'pull_request'
+        run: |
+          if [[ -f proof-report/REPORT.md ]]; then
+            bash factory/scripts/proof_report.sh comment
+          else
+            echo "No REPORT.md to comment"
+          fi
+
+      - name: Aggregate gate
+        run: bash factory/scripts/proof_report.sh gate
