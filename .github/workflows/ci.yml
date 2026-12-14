@@ -110,6 +110,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Need base+head for the PR path filter `git diff base...head`.
+          fetch-depth: 0
 
       - name: Detect covered paths (PRs)
         id: filter

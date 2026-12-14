@@ -19,11 +19,7 @@ fn lean_diff_classify_status_table() {
         (0, FailoverClass::NonRetryable),
     ];
     for &(status, expected) in cases {
-        assert_eq!(
-            policy.classify_status(status),
-            expected,
-            "status {status}"
-        );
+        assert_eq!(policy.classify_status(status), expected, "status {status}");
     }
 }
 
