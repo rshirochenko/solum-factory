@@ -1,0 +1,162 @@
+# Deployment guide — Cloudflare Workers Free + Grok Build staging
+
+Two zero-friction deploy surfaces for the Solum Weave Router:
+
+| Environment | Cost | Runtime | Persistence |
+|---|---|---|---|
+| **Cloudflare Workers Free** | **$0/month** | `backend/crates/router-worker` (Rust → `wasm32-unknown-unknown` via `workers-rs`) | Optional free D1 SQLite (5 GB) |
+| **Grok Build cloud staging** | Included with Cursor Cloud Agent VM | Native `router-bin` on `0.0.0.0:8080` | Optional local Postgres / docker compose; boots without DB |
+
+Related: [`backend/docs/SELF_HOSTED.md`](SELF_HOSTED.md) (Compose / seed / operator curls).
+
+---
+
+## Part 1 — Cloudflare Workers Free (`$0/month`)
+
+Cloudflare **Containers** require Workers Paid ($5/mo). This deploy uses **Workers Free** only:
+
+- 100k requests/day
+- Free `*.workers.dev` subdomain → **https://solum-router.rshirochenko.workers.dev**
+- Free D1 SQLite (5 GB) — optional (**not bound** on the first live deploy; Worker no-ops unbound `ROUTER_DB`)
+- Free KV — unused here
+- Rust via [`worker`](https://crates.io/crates/worker) / `worker-build` → Wasm
+- Compressed upload on first deploy: ~251 KiB gzip (well under the Free 3 MiB limit)
+
+**Wasm timing:** do not call `std::time::Instant::now()` in Worker request paths — it panics on `wasm32-unknown-unknown` and Cloudflare returns error `1101`. Use `worker::Date::now().as_millis()` (see `backend/crates/router-worker/src/route.rs`).
+
+### Layout
+
+```text
+backend/crates/router-worker/          # workers-rs crate (workspace member; wasm-gated entry)
+backend/deploy/cloudflare/backend/wrangler.jsonc
+backend/wrangler.jsonc                 # root alias
+db/d1/0001_init.sql            # optional D1 schema
+.github/workflows/deploy-cloudflare.yml
+```
+
+Endpoints exposed by the Worker:
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/healthz` | JSON `{ "status": "ok" }` |
+| `POST`/`GET` | `/validate` | Checks `ROUTER_API_KEY` secret (open if unset) |
+| `POST` | `/v1/route` | In-process stub / HMM (pure Rust) |
+| `POST` | `/v1/chat/completions` | Proxies to OpenAI via Workers `Fetch` (SSE passthrough) |
+| `POST` | `/v1/messages` | Proxies to Anthropic via Workers `Fetch` (SSE passthrough) |
+| `POST` | `/v1/responses` | Proxies to OpenAI Responses |
+| `GET` | `/ui` | Embedded pure-Rust HTML status page |
+
+### One-time setup
+
+```bash
+# 1. Login (interactive) OR set a token with Workers + D1 edit permissions
+npx wrangler@4 login
+# export CLOUDFLARE_API_TOKEN=…
+# export CLOUDFLARE_ACCOUNT_ID=…
+
+# 2. (Optional) free D1 database
+npx wrangler@4 d1 create solum-router
+# paste database_id into backend/deploy/cloudflare/backend/wrangler.jsonc (uncomment d1_databases)
+npx wrangler@4 d1 execute solum-router --file=db/d1/0001_init.sql
+
+# 3. Secrets (Workers Free — encrypted at rest)
+npx wrangler@4 secret put OPENAI_API_KEY
+npx wrangler@4 secret put ANTHROPIC_API_KEY
+npx wrangler@4 secret put ROUTER_API_KEY
+npx wrangler@4 secret put ADMIN_PASSWORD
+
+# 4. Deploy
+rustup target add wasm32-unknown-unknown
+cargo install worker-build
+npx wrangler@4 deploy
+```
+
+### Local wasm check (no Cloudflare account)
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo check -p router-worker --target wasm32-unknown-unknown
+cargo test -p router-worker
+```
+
+### GitHub Actions
+
+`.github/workflows/deploy-cloudflare.yml` runs on `workflow_dispatch` and on pushes to `main` that touch the Worker. If `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` are **unset**, the job **skips cleanly** (exit 0). Product CI (`.github/workflows/ci.yml`) is untouched and stays Node-free.
+
+The deploy job pins `wranglerVersion: "4"` on `cloudflare/wrangler-action@v3` and runs `deploy -c backend/wrangler.jsonc`. The Action’s default Wrangler **3.90.0** does not load this repo’s `backend/wrangler.jsonc` `main` field (fails with `Missing entry-point`). D1 is **not** bound by default — leave `d1_databases` commented unless the token has D1 Edit.
+
+### Cost breakdown (Free tier)
+
+| Resource | Free allowance | This deploy |
+|---|---|---|
+| Workers requests | 100k / day | Used |
+| `workers.dev` hostname | Included | Used |
+| CPU time | 10 ms / req (Free) | In-process classify + proxy |
+| D1 | 5 GB storage / 5M rows read/day | Optional |
+| Containers / R2 / Queues Paid | N/A | **Not used** |
+
+---
+
+## Part 2 — Grok Build cloud staging
+
+Turnkey staging that boots inside a Cursor / Grok Build cloud VM.
+
+### Config
+
+[`.cursor/environment.json`](../.cursor/environment.json):
+
+- `install` — `cargo fetch` + `cargo build -p router-bin --release`
+- `start` — sets staging defaults and runs `./backend/scripts/staging.sh start`
+- `terminals` — named `staging-router` status/smoke session
+- `ports` — exposes `8080`
+
+Staging defaults (also set by `backend/scripts/staging.sh`):
+
+```bash
+ROUTER_ENV=staging
+ROUTER_STAGING_MODE=true
+ROUTER_BIND_ADDR=0.0.0.0:8080
+PORT=8080
+ROUTER_ADMIN_PASSWORD=staging-admin
+ROUTER_ENCRYPTION_KEY=<64 hex chars>
+ROUTER_API_KEY=rk_staging_local_dev_key000
+```
+
+When `ROUTER_STAGING_MODE=true` and `DATABASE_URL` is unset, `router-bin` registers an in-memory `rk_` auth store so `/v1/route` works without Postgres.
+
+### Script
+
+```bash
+./backend/scripts/staging.sh start   # postgres if available, else DB-less; bind :8080
+./backend/scripts/staging.sh status
+./backend/scripts/staging.sh smoke   # /healthz, /ui, /v1/route
+./backend/scripts/staging.sh stop
+```
+
+Postgres discovery order:
+
+1. Existing `DATABASE_URL`
+2. `docker compose up -d postgres` (host port `5433`)
+3. Local `pg_isready` on `:5432`
+4. Fall back: boot without DB (always succeeds in Grok Build cloud)
+
+### Verify on this VM
+
+```bash
+./backend/scripts/staging.sh start
+./backend/scripts/staging.sh smoke
+curl -fsS http://127.0.0.1:8080/healthz
+./backend/scripts/staging.sh stop
+```
+
+---
+
+## Verification checklist (before merge)
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace -- -D warnings
+cargo test --workspace
+cargo check -p router-worker --target wasm32-unknown-unknown
+./backend/scripts/staging.sh start && ./backend/scripts/staging.sh smoke && ./backend/scripts/staging.sh stop
+```

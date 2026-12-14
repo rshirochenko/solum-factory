@@ -54,7 +54,7 @@ jobs:
         env:
           MUTANTS_DIFF_BASE: "origin/${{ github.base_ref || 'main' }}"
           MUTANTS_DIFF_HEAD: "HEAD"
-        run: bash scripts/mutants.sh diff
+        run: bash factory/scripts/mutants.sh diff
 
   mutants-full:
     name: Mutants (full)
@@ -86,7 +86,7 @@ jobs:
         continue-on-error: true
         env:
           MUTANTS_OUTPUT: ${{ github.workspace }}/mutants.out
-        run: bash scripts/mutants.sh full --output "${MUTANTS_OUTPUT}"
+        run: bash factory/scripts/mutants.sh full --output "${MUTANTS_OUTPUT}"
 
       - name: Upload mutants.out artifact
         if: always()
@@ -105,14 +105,14 @@ jobs:
           script: |
             const title = 'mutation-testing: threshold regression';
             const body = [
-              'Weekly/full `cargo-mutants` run fell below `docs/mutation-thresholds.json`.',
+              'Weekly/full `cargo-mutants` run fell below `factory/docs/mutation-thresholds.json`.',
               '',
               `- Workflow: ${context.workflow}`,
               `- Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
               `- Commit: ${context.sha}`,
               '',
               'Artifact `mutants-out` contains per-crate `outcomes.json` and `missed.txt`.',
-              'See `skills/mutation-verify` and `docs/MUTATION_TESTING.md`.',
+              'See `factory/skills/mutation-verify` and `factory/docs/MUTATION_TESTING.md`.',
               '',
               'Label: `mutation-finding`',
             ].join('\n');

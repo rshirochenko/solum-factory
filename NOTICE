@@ -77,7 +77,7 @@ vendored.
     (alpha·WII − (1−alpha)·WPI lineage from upstream Go selection)
 
   Storage
-  - Squashed Postgres baseline db/migrations/0001_solum_init.{up,down}.sql
+  - Squashed Postgres baseline backend/db/migrations/0001_solum_init.{up,down}.sql
     (self-hosted P0–P3 tables only; managed via sqlx migrate)
   - Installations, API keys, BYOK rows, session pins / preferences, telemetry
 
@@ -88,7 +88,7 @@ vendored.
   - tracing init (optional OTLP via OTEL_EXPORTER_OTLP_ENDPOINT as it lands)
 
   Factory (not part of the router runtime)
-  - scripts/validate_factory.py retained as the Open Factory Spec YAML check
+  - factory/scripts/validate_factory.py retained as the Open Factory Spec YAML check
     (Python allowed for this CI/schema validator only)
 
 ================================================================================

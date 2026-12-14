@@ -10,51 +10,50 @@ Repository: `https://github.com/rshirochenko/solum-factory`
 
 | Doc | Purpose |
 |---|---|
-| [`docs/SELF_HOSTED.md`](docs/SELF_HOSTED.md) | Operator guide: architecture, Compose/`--seed`, env vars, API curls, verify |
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Cloudflare Workers Free ($0/mo) + Grok Build cloud staging |
-| [`docs/UPSTREAM_SYNC.md`](docs/UPSTREAM_SYNC.md) | Track `weave-os/router` releases; ticket-by-ticket Rust mirror |
-| [`docs/specs/weave-router-rust-port.md`](docs/specs/weave-router-rust-port.md) | Stage 1 port spec (Gate-approved) |
+| [`backend/docs/SELF_HOSTED.md`](backend/docs/SELF_HOSTED.md) | Operator guide: architecture, Compose/`--seed`, env vars, API curls, verify |
+| [`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md) | Cloudflare Workers Free ($0/mo) + Grok Build cloud staging |
+| [`factory/docs/UPSTREAM_SYNC.md`](factory/docs/UPSTREAM_SYNC.md) | Track `weave-os/router` releases; ticket-by-ticket Rust mirror |
+| [`factory/docs/specs/weave-router-rust-port.md`](factory/docs/specs/weave-router-rust-port.md) | Stage 1 port spec (Gate-approved) |
 | [`NOTICE`](NOTICE) | Apache-2.0 attribution for upstream [`weave-os/router`](https://github.com/weave-os/router) |
 | [`LICENSE`](LICENSE) | Apache License 2.0 |
-| [`docs/db/solum-squash.md`](docs/db/solum-squash.md) | Squashed Postgres allowlist (P0–P3) |
+| [`backend/docs/db/solum-squash.md`](backend/docs/db/solum-squash.md) | Squashed Postgres allowlist (P0–P3) |
 
 ## Layout
 
 ```text
 solum-factory/
-├── Cargo.toml                         # Rust workspace root
-├── LICENSE / NOTICE                   # Apache-2.0 + upstream attribution
-├── crates/                            # router-bin, router-api, router-ui, …
-├── crates/router-worker/              # Cloudflare Workers Free (wasm) surface
-├── db/migrations/                     # sqlx squashed baseline (0001_solum_init)
-├── db/d1/                             # Optional Cloudflare D1 (SQLite) free-tier schema
-├── docs/SELF_HOSTED.md                # Self-host operator guide
-├── docs/DEPLOYMENT.md                 # Workers Free + Grok Build staging
-├── docs/UPSTREAM_SYNC.md              # Upstream release tracking
-├── docs/specs/weave-router-rust-port.md
-├── docs/db/solum-squash.md
-├── deploy/cloudflare/wrangler.jsonc
-├── .cursor/environment.json           # Grok Build cloud staging
-├── scripts/staging.sh                 # Staging start/stop/status/smoke
-├── scripts/smoke.sh                   # Wiremock smoke
-├── docker-compose.yml                 # Postgres + Rust router only
-├── .env.example
-├── Dockerfile
-├── factory.yaml
-└── scripts/validate_factory.py        # KEEP — Python factory/schema check only
+├── Cargo.toml / Cargo.lock / rust-toolchain.toml   # workspace root (members under backend/)
+├── LICENSE / NOTICE / .env.example
+├── .github/ / .cursor/ / .cargo/                   # CI, agent rules, cargo-mutants config
+├── backend/
+│   ├── crates/                    # router-bin, router-*, router-worker, …
+│   ├── db/migrations/             # sqlx squashed baseline (0001_solum_init)
+│   ├── db/d1/                     # optional Cloudflare D1 schema
+│   ├── deploy/cloudflare/         # wrangler deploy config
+│   ├── wrangler.jsonc             # Workers Free entry
+│   ├── Dockerfile / docker-compose.yml
+│   ├── docs/                      # SELF_HOSTED, DEPLOYMENT, db squash notes
+│   └── scripts/staging.sh
+├── frontend/                      # plain HTML/CSS for /ui (embedded by router-ui)
+└── factory/
+    ├── factory.yaml / workers/ / stages/ / skills/ / scorers/ / automations/
+    ├── scripts/                   # validate_factory, smoke, tla/lean/kani/fuzz/mutants
+    ├── proofs/lean/ / specs/tla/ / fuzz/
+    └── docs/                      # verification + upstream-sync + port Spec
 ```
 
 **Explicit absences:** no Node/`package.json`, no Python HMM sidecar, no PubSub
-emulator. Admin console is pure-Rust `/ui`; classifier + HMM run in-process.
+emulator. Admin console is pure-Rust `/ui` with static assets in `frontend/`;
+classifier + HMM run in-process.
 
 ## Run locally
 
-Full walkthrough (env table, API curls, admin `/ui`): **[`docs/SELF_HOSTED.md`](docs/SELF_HOSTED.md)**.
+Full walkthrough (env table, API curls, admin `/ui`): **[`backend/docs/SELF_HOSTED.md`](backend/docs/SELF_HOSTED.md)**.
 
 ### Docker Compose (Postgres + router)
 
 ```bash
-docker compose up --build
+docker compose -f backend/docker-compose.yml up --build
 # curl localhost:8080/startupz   # {"status":"ok","database":"ok"}
 
 export DATABASE_URL='postgresql://router:router@localhost:5433/router?sslmode=disable'
@@ -77,32 +76,32 @@ cargo run -p router-bin
 cargo fmt --check
 cargo clippy --workspace -- -D warnings
 cargo test --workspace
-./scripts/smoke.sh
-python3 scripts/validate_factory.py
-python3 -m unittest scripts/test_upstream_sync.py
-bash scripts/check_no_node.sh
+./factory/scripts/smoke.sh
+python3 factory/scripts/validate_factory.py
+python3 -m unittest factory/scripts/test_upstream_sync.py
+bash factory/scripts/check_no_node.sh
 ```
 
-Canonical agent recipe: `skills/router-verify/SKILL.md`. CI:
+Canonical agent recipe: `factory/skills/router-verify/SKILL.md`. CI:
 `.github/workflows/ci.yml` (Linux Rust; no Node).
 
 ## Deploy
 
-- **Cloudflare Workers Free ($0/mo):** see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — `wrangler deploy`, optional D1, secrets for provider keys.
-- **Grok Build cloud staging:** `.cursor/environment.json` + `./scripts/staging.sh start|smoke|stop`.
+- **Cloudflare Workers Free ($0/mo):** see [`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md) — `wrangler deploy -c backend/wrangler.jsonc`, optional D1, secrets for provider keys.
+- **Grok Build cloud staging:** `.cursor/environment.json` + `./backend/scripts/staging.sh start|smoke|stop`.
 
 ## Factory notes
 
-- Spec: [`docs/specs/weave-router-rust-port.md`](docs/specs/weave-router-rust-port.md)
-- Self-host: [`docs/SELF_HOSTED.md`](docs/SELF_HOSTED.md)
-- Deploy: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- Upstream sync: [`docs/UPSTREAM_SYNC.md`](docs/UPSTREAM_SYNC.md) (`skills/upstream-sync`)
+- Spec: [`factory/docs/specs/weave-router-rust-port.md`](factory/docs/specs/weave-router-rust-port.md)
+- Self-host: [`backend/docs/SELF_HOSTED.md`](backend/docs/SELF_HOSTED.md)
+- Deploy: [`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md)
+- Upstream sync: [`factory/docs/UPSTREAM_SYNC.md`](factory/docs/UPSTREAM_SYNC.md) (`factory/skills/upstream-sync`)
 - Intake labels: `factory:solum` / `factory:router` / `upstream-sync`
-- Runner: `runners/linux-rust.yaml` (Rust + Python3 for validate; **no Node**)
+- Runner: `factory/runners/linux-rust.yaml` (Rust + Python3 for validate; **no Node**)
 
 ### Upstream release check
 
 ```bash
-python3 scripts/check_upstream_releases.py --markdown
-python3 -m unittest scripts/test_upstream_sync.py
+python3 factory/scripts/check_upstream_releases.py --markdown
+python3 -m unittest factory/scripts/test_upstream_sync.py
 ```

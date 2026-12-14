@@ -1,11 +1,11 @@
 {
   "name": "solum-factory-staging",
-  "install": "[ ! -d '/agent/repos/solum-factory' ] || cd '/agent/repos/solum-factory' || exit $?\ncargo fetch\ncargo build -p router-bin --release\nchmod +x scripts/staging.sh",
-  "start": "[ ! -d '/agent/repos/solum-factory' ] || cd '/agent/repos/solum-factory' || exit $?\nexport ROUTER_ENV=staging\nexport ROUTER_STAGING_MODE=true\nexport ROUTER_BIND_ADDR=0.0.0.0:8080\nexport PORT=8080\nexport ROUTER_DEPLOYMENT_MODE=selfhosted\nexport ROUTER_ADMIN_PASSWORD=${ROUTER_ADMIN_PASSWORD:-staging-admin}\nexport ROUTER_ENCRYPTION_KEY=${ROUTER_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}\nexport ROUTER_API_KEY=${ROUTER_API_KEY:-rk_staging_local_dev_key000}\n./scripts/staging.sh start\nexec tail -F /tmp/solum-staging-router.log",
+  "install": "[ ! -d '/agent/repos/solum-factory' ] || cd '/agent/repos/solum-factory' || exit $?\ncargo fetch\ncargo build -p router-bin --release\nchmod +x backend/scripts/staging.sh",
+  "start": "[ ! -d '/agent/repos/solum-factory' ] || cd '/agent/repos/solum-factory' || exit $?\nexport ROUTER_ENV=staging\nexport ROUTER_STAGING_MODE=true\nexport ROUTER_BIND_ADDR=0.0.0.0:8080\nexport PORT=8080\nexport ROUTER_DEPLOYMENT_MODE=selfhosted\nexport ROUTER_ADMIN_PASSWORD=${ROUTER_ADMIN_PASSWORD:-staging-admin}\nexport ROUTER_ENCRYPTION_KEY=${ROUTER_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}\nexport ROUTER_API_KEY=${ROUTER_API_KEY:-rk_staging_local_dev_key000}\n./backend/scripts/staging.sh start\nexec tail -F /tmp/solum-staging-router.log",
   "terminals": [
     {
       "name": "staging-router",
-      "command": "cd /agent/repos/solum-factory && ./scripts/staging.sh status && ./scripts/staging.sh smoke",
+      "command": "cd /agent/repos/solum-factory && ./backend/scripts/staging.sh status && ./backend/scripts/staging.sh smoke",
       "description": "Grok Build cloud staging status + smoke against :8080"
     }
   ],

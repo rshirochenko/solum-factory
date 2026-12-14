@@ -22,16 +22,16 @@ skip_calls = [
 # Binary wiring, UI chrome, worker entry, Display/error modules, test doubles,
 # and HTTP IntoResponse boilerplate (status mapping covered by smoke at the edge).
 exclude_globs = [
-  "crates/router-bin/**/*.rs",
-  "crates/router-worker/src/worker_main.rs",
-  "crates/router-ui/src/ui/**/*.rs",
-  "crates/router-ui/src/tests.rs",
-  "crates/router-telemetry/src/tracing_init.rs",
-  "crates/**/src/error.rs",
+  "backend/crates/router-bin/**/*.rs",
+  "backend/crates/router-worker/src/worker_main.rs",
+  "backend/crates/router-ui/src/ui/**/*.rs",
+  "backend/crates/router-ui/src/tests.rs",
+  "backend/crates/router-telemetry/src/tracing_init.rs",
+  "backend/crates/**/src/error.rs",
   "**/tests/**/*.rs",
   # Test doubles — not production decision logic.
-  "crates/router-classifier/src/stub.rs",
-  "crates/router-auth/src/memory.rs",
+  "backend/crates/router-classifier/src/stub.rs",
+  "backend/crates/router-auth/src/memory.rs",
 ]
 
 # Matched against `cargo mutants --list` lines (path:line:col: description).

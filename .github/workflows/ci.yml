@@ -31,16 +31,16 @@ jobs:
         run: cargo test --workspace
 
       - name: smoke (wiremock)
-        run: ./scripts/smoke.sh
+        run: ./factory/scripts/smoke.sh
 
       - name: Install Python deps for factory validate
         run: pip3 install --user pyyaml 'jsonschema>=4.18' referencing
 
       - name: validate factory
-        run: python3 scripts/validate_factory.py
+        run: python3 factory/scripts/validate_factory.py
 
       - name: Guard — no Node toolchain in product tree
-        run: bash scripts/check_no_node.sh
+        run: bash factory/scripts/check_no_node.sh
 
   tla:
     name: TLA+ model check
@@ -63,7 +63,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(specs/tla/|scripts/tla_check\.sh|scripts/tla_trace\.sh|skills/tla-verify/|docs/TLA_VERIFICATION\.md|factory\.yaml|crates/router-tla-trace/|crates/router-serving/|crates/router-sse/src/forward\.rs|crates/router-db/src/pins\.rs|crates/router-core/src/session_pin\.rs|crates/router-api/src/proxy\.rs|crates/router-api/src/responses\.rs|crates/router-providers/src/stream\.rs)'; then
+            '^(factory/specs/tla/|factory/scripts/tla_check\.sh|factory/scripts/tla_trace\.sh|factory/skills/tla-verify/|factory/docs/TLA_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-tla-trace/|backend/crates/router-serving/|backend/crates/router-sse/src/forward\.rs|backend/crates/router-db/src/pins\.rs|backend/crates/router-core/src/session_pin\.rs|backend/crates/router-api/src/proxy\.rs|backend/crates/router-api/src/responses\.rs|backend/crates/router-providers/src/stream\.rs)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -99,7 +99,7 @@ jobs:
 
       - name: TLC models + Rust NDJSON trace validation
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        run: ./scripts/tla_check.sh
+        run: ./factory/scripts/tla_check.sh
 
   lean:
     name: Lean 4 proofs
@@ -124,7 +124,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(proofs/lean/|scripts/lean_check\.sh|skills/lean-verify/|docs/LEAN_VERIFICATION\.md|factory\.yaml|crates/router-core/src/catalog\.rs|crates/router-serving/src/failover\.rs|crates/router-serving/src/cost_gate\.rs|crates/router-hmm/src/selection\.rs|crates/router-classifier/src/heuristic\.rs|crates/router-core/tests/lean_diff_|crates/router-serving/tests/lean_diff_|crates/router-hmm/tests/lean_diff_|crates/router-classifier/tests/lean_diff_)'; then
+            '^(factory/proofs/lean/|factory/scripts/lean_check\.sh|factory/skills/lean-verify/|factory/docs/LEAN_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-core/src/catalog\.rs|backend/crates/router-serving/src/failover\.rs|backend/crates/router-serving/src/cost_gate\.rs|backend/crates/router-hmm/src/selection\.rs|backend/crates/router-classifier/src/heuristic\.rs|backend/crates/router-core/tests/lean_diff_|backend/crates/router-serving/tests/lean_diff_|backend/crates/router-hmm/tests/lean_diff_|backend/crates/router-classifier/tests/lean_diff_)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -148,12 +148,12 @@ jobs:
         with:
           path: |
             ~/.elan
-            proofs/lean/.lake
-          key: lean-${{ hashFiles('proofs/lean/lean-toolchain', 'proofs/lean/lakefile.toml', 'proofs/lean/lake-manifest.json') }}-${{ hashFiles('proofs/lean/**/*.lean') }}
+            factory/proofs/lean/.lake
+          key: lean-${{ hashFiles('factory/proofs/lean/lean-toolchain', 'factory/proofs/lean/lakefile.toml', 'factory/proofs/lean/lake-manifest.json') }}-${{ hashFiles('factory/proofs/lean/**/*.lean') }}
 
       - name: lake build + sorry/axiom gates
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        run: ./scripts/lean_check.sh
+        run: ./factory/scripts/lean_check.sh
 
   kani:
     name: Kani proofs
@@ -177,7 +177,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(scripts/kani\.sh|skills/kani-verify/|docs/KANI_VERIFICATION\.md|factory\.yaml|crates/router-core/src/catalog\.rs|crates/router-auth/src/key\.rs|crates/router-sse/src/parse\.rs|crates/router-serving/src/failover\.rs|crates/router-serving/src/cost_gate\.rs|crates/router-hmm/src/selection\.rs|crates/router-classifier/src/heuristic\.rs|crates/router-telemetry/src/sink\.rs)'; then
+            '^(factory/scripts/kani\.sh|factory/skills/kani-verify/|factory/docs/KANI_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-core/src/catalog\.rs|backend/crates/router-auth/src/key\.rs|backend/crates/router-sse/src/parse\.rs|backend/crates/router-serving/src/failover\.rs|backend/crates/router-serving/src/cost_gate\.rs|backend/crates/router-hmm/src/selection\.rs|backend/crates/router-classifier/src/heuristic\.rs|backend/crates/router-telemetry/src/sink\.rs)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -218,4 +218,4 @@ jobs:
 
       - name: Kani harnesses
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        run: ./scripts/kani.sh
+        run: ./factory/scripts/kani.sh
