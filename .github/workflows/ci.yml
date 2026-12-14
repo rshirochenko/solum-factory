@@ -100,7 +100,7 @@ jobs:
 
       - name: Cache tla2tools + CommunityModules
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/solum-tla
           key: tla-1.8.0-cm-202612012002-a44d1d01-8271a0f6
@@ -186,7 +186,7 @@ jobs:
 
       - name: Cache Lean toolchain + lake build
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.elan
@@ -265,7 +265,7 @@ jobs:
 
       - name: Cache Kani installer + toolchain
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.kani
