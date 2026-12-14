@@ -18,8 +18,6 @@ router-translate = { path = "../router-translate" }
 router-sse = { path = "../router-sse" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = { workspace = true }
-async-trait = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = { version = "0.9.0", features = ["http", "d1"] }

@@ -26,6 +26,10 @@ cargo test --workspace
 
 python3 factory/scripts/validate_factory.py
 
+# Static analysis gates (stricter Clippy + ast-grep + crate DAG + machete):
+./factory/scripts/static_analysis.sh
+# See factory/docs/STATIC_ANALYSIS.md and x-pstack.staticAnalysis
+
 # When specs/tla or covered Rust changed (see factory/skills/tla-verify):
 ./factory/scripts/tla_check.sh
 

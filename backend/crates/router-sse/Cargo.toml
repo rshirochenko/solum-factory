@@ -15,7 +15,6 @@ bytes.workspace = true
 futures-util.workspace = true
 router-tla-trace = { path = "../router-tla-trace", optional = true }
 router-translate = { path = "../router-translate" }
-serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "time"] }

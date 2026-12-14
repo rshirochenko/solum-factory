@@ -9,6 +9,7 @@ cd "$ROOT"
 
 AST_GREP_VERSION="${AST_GREP_VERSION:-0.39.7}"
 CARGO_MACHETE_VERSION="${CARGO_MACHETE_VERSION:-0.9.1}"
+# Keep in sync with factory.yaml → x-pstack.staticAnalysis.tools
 
 usage() {
   cat <<'EOF'

@@ -1,0 +1,18 @@
+id: no-std-fs-in-core
+language: Rust
+severity: error
+message: >
+  Core domain crates must not use std::fs (no host filesystem IO).
+rule:
+  any:
+    - pattern: std::fs::$METHOD($$$ARGS)
+    - pattern: ::std::fs::$METHOD($$$ARGS)
+    - pattern: use std::fs
+    - pattern: use std::fs::$ITEM
+files:
+  - "backend/crates/router-core/**/*.rs"
+  - "backend/crates/router-classifier/**/*.rs"
+  - "backend/crates/router-hmm/**/*.rs"
+  - "backend/crates/router-config/**/*.rs"
+  - "backend/crates/router-translate/**/*.rs"
+note: See factory/docs/STATIC_ANALYSIS.md (core crate IO boundary).

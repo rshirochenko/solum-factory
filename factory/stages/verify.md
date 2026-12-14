@@ -9,7 +9,7 @@ Canonical factory recipe (always in-tree): `factory/skills/router-verify`
 ## Minimum proof
 
 1. `cargo fmt --check`
-2. `cargo clippy --workspace -- -D warnings`
+2. `cargo clippy --workspace -- -D warnings` (and `./factory/scripts/static_analysis.sh` for Clippy+ast-grep+DAG+machete)
 3. `cargo test --workspace`
 4. `./factory/scripts/smoke.sh` (wiremock; no live provider keys)
 5. `python3 factory/scripts/validate_factory.py` when factory/Open Factory Spec files changed
