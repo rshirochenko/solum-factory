@@ -18,6 +18,35 @@ use thiserror::Error;
 /// Default maximum dispatch attempts (primary + fallbacks + rescue).
 pub const DEFAULT_MAX_FAILOVER_ATTEMPTS: usize = 3;
 
+/// Clamp a raw max-attempts knob to at least one dispatch.
+#[cfg_attr(kani, kani::requires(true))]
+#[cfg_attr(kani, kani::ensures(|result| *result >= 1))]
+pub fn normalize_max_attempts(max_attempts: usize) -> usize {
+    max_attempts.max(1)
+}
+
+/// How many candidates the executor may try: `min(policy, plan length)`.
+#[cfg_attr(kani, kani::requires(true))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|result| {
+        *result <= candidate_count && *result <= normalize_max_attempts(max_attempts)
+    })
+)]
+pub fn attempt_budget(max_attempts: usize, candidate_count: usize) -> usize {
+    normalize_max_attempts(max_attempts).min(candidate_count)
+}
+
+/// Classify an HTTP status for failover eligibility (pure; total on `u16`).
+pub fn classify_status(status: u16) -> FailoverClass {
+    match status {
+        429 | 408 | 500..=599 => FailoverClass::Retryable,
+        400 | 401 | 403 => FailoverClass::NonRetryable,
+        402 | 404..=407 | 409..=499 => FailoverClass::NonRetryable,
+        _ => FailoverClass::NonRetryable,
+    }
+}
+
 /// Classification of a dispatch failure for failover eligibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailoverClass {
@@ -45,7 +74,7 @@ impl Default for FailoverPolicy {
 impl FailoverPolicy {
     pub fn new(max_attempts: usize) -> Self {
         Self {
-            max_attempts: max_attempts.max(1),
+            max_attempts: normalize_max_attempts(max_attempts),
         }
     }
 
@@ -54,12 +83,7 @@ impl FailoverPolicy {
     /// Retryable: 429, 5xx, and gateway-ish timeouts represented as 408/504.
     /// Non-retryable: 400, 401, 403, and other 4xx.
     pub fn classify_status(&self, status: u16) -> FailoverClass {
-        match status {
-            429 | 408 | 500..=599 => FailoverClass::Retryable,
-            400 | 401 | 403 => FailoverClass::NonRetryable,
-            402 | 404..=407 | 409..=499 => FailoverClass::NonRetryable,
-            _ => FailoverClass::NonRetryable,
-        }
+        classify_status(status)
     }
 
     /// Classify a typed [`AttemptError`].
@@ -399,7 +423,7 @@ impl FailoverExecutor {
             return Err(FailoverError::EmptyPlan);
         }
 
-        let max = self.policy.max_attempts.min(candidates.len());
+        let max = attempt_budget(self.policy.max_attempts, candidates.len());
         let mut attempts = Vec::new();
         let mut failed_models = Vec::new();
         let mut last_error: Option<AttemptError> = None;
@@ -868,5 +892,50 @@ mod tests {
         assert_eq!(plan.fallbacks[0].model, "gpt-4.1-mini");
         assert_eq!(plan.fallbacks[1].provider, "anthropic");
         assert_eq!(plan.fallbacks[1].model, "claude-sonnet-4-5");
+    }
+
+    #[test]
+    fn normalize_max_attempts_never_zero() {
+        assert_eq!(normalize_max_attempts(0), 1);
+        assert_eq!(normalize_max_attempts(3), 3);
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn normalize_max_attempts_ge_one() {
+        let n: usize = kani::any();
+        assert!(normalize_max_attempts(n) >= 1);
+    }
+
+    #[kani::proof_for_contract(normalize_max_attempts)]
+    fn check_normalize_max_attempts_contract() {
+        let _ = normalize_max_attempts(kani::any());
+    }
+
+    #[kani::proof]
+    fn attempt_budget_within_plan() {
+        let max_attempts: usize = kani::any();
+        let candidate_count: usize = kani::any();
+        let budget = attempt_budget(max_attempts, candidate_count);
+        assert!(budget <= candidate_count);
+        assert!(budget <= normalize_max_attempts(max_attempts));
+    }
+
+    #[kani::proof_for_contract(attempt_budget)]
+    fn check_attempt_budget_contract() {
+        let _ = attempt_budget(kani::any(), kani::any());
+    }
+
+    #[kani::proof]
+    fn classify_status_is_total() {
+        let status: u16 = kani::any();
+        let class = classify_status(status);
+        match class {
+            FailoverClass::Retryable | FailoverClass::NonRetryable => {}
+        }
     }
 }

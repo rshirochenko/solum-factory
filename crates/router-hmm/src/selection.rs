@@ -40,6 +40,9 @@ pub fn target_tier(complexity: ComplexityTier) -> Tier {
 /// Effective alpha from quality bias and cost sensitivity (clamped to `0..=1`).
 ///
 /// Higher cost sensitivity lowers alpha (prefer cheaper arms).
+///
+/// Note for Kani: `f64` clamp/mul is supported but transcendental ops are not
+/// used here; harnesses still `assume` finite inputs to avoid NaN noise.
 pub fn effective_alpha(quality_bias: f64, cost_sensitivity: f64) -> f64 {
     let bias = quality_bias.clamp(0.0, 1.0);
     let cost = cost_sensitivity.clamp(0.0, 1.0);
@@ -490,5 +493,46 @@ mod tests {
             nano_score > mini_score,
             "cheaper same-tier arm must outscore ({nano_score} vs {mini_score})"
         );
+    }
+
+    #[test]
+    fn effective_alpha_clamps_to_unit_interval_band() {
+        assert!((0.05..=0.95).contains(&effective_alpha(-1.0, 2.0)));
+        assert!((0.05..=0.95).contains(&effective_alpha(1.0, 0.0)));
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn effective_alpha_finite_in_band() {
+        let quality_bias: f64 = kani::any();
+        let cost_sensitivity: f64 = kani::any();
+        kani::assume(quality_bias.is_finite());
+        kani::assume(cost_sensitivity.is_finite());
+        let alpha = effective_alpha(quality_bias, cost_sensitivity);
+        assert!(alpha.is_finite());
+        assert!((0.05..=0.95).contains(&alpha));
+    }
+
+    #[kani::proof]
+    fn quality_score_discrete_range() {
+        // Enumerate the closed Tier set — no f64 nondet needed.
+        let model = match kani::any::<u8>() % 4 {
+            0 => Tier::Unknown,
+            1 => Tier::Low,
+            2 => Tier::Mid,
+            _ => Tier::High,
+        };
+        let target = match kani::any::<u8>() % 4 {
+            0 => Tier::Unknown,
+            1 => Tier::Low,
+            2 => Tier::Mid,
+            _ => Tier::High,
+        };
+        let q = quality_score(model, target);
+        assert!(q == 1.0 || q == 0.55 || q == 0.15);
     }
 }
