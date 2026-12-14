@@ -35,6 +35,10 @@ The **Proof report** workflow then:
 
 1. Waits for those source checks to finish (does **not** wait on itself).
 2. Downloads the fragments via `gh run download` (no re-execution of TLC/lake/Kani/fuzz/mutants).
+   Lookup accepts **in_progress** sibling workflow runs: TLA/Lean/Kani upload
+   `proof-fragment-*` while Rust (and other CI jobs) may still be running; a
+   completed-only filter raced and left required fragments missing. Collect
+   retries until `tla.json` / `lean.json` / `kani.json` are present.
 3. Aggregates with `./factory/scripts/proof_report.sh generate`.
 4. Posts/updates the sticky comment and fails the aggregate gate on any `fail`
    fragment (skipped path-filter gates are OK; missing required fragments fail).

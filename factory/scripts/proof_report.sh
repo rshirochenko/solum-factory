@@ -242,12 +242,21 @@ cmd_wait() {
 
 # --- collect --------------------------------------------------------------
 
+# Prefer a completed workflow run; fall back to in_progress/queued.
+# Verification jobs (TLA/Lean/Kani) finish and upload proof-fragment-*
+# artifacts while sibling jobs (e.g. Rust) keep the parent CI run
+# in_progress — requiring completed-only missed those fragments.
 latest_run_id() {
   local workflow="$1"
   local sha="$2"
-  gh run list --workflow "$workflow" --commit "$sha" --limit 5 \
-    --json databaseId,status,conclusion,event \
-    --jq '[.[] | select(.status == "completed")] | .[0].databaseId // empty'
+  gh run list --workflow "$workflow" --commit "$sha" --limit 10 \
+    --json databaseId,status,conclusion,event,createdAt \
+    --jq '
+      (
+        [.[] | select(.status == "completed")]
+        + [.[] | select(.status == "in_progress" or .status == "queued")]
+      )
+      | .[0].databaseId // empty'
 }
 
 download_fragments_from_run() {
@@ -283,6 +292,14 @@ flatten_fragments() {
       done
 }
 
+required_fragments_present() {
+  local gate
+  for gate in tla lean kani; do
+    [[ -f "$FRAGMENTS_DIR/${gate}.json" ]] || return 1
+  done
+  return 0
+}
+
 cmd_collect() {
   require_cmd gh
   require_cmd jq
@@ -295,23 +312,47 @@ cmd_collect() {
     esac
   done
   local staging="$REPORT_DIR/_artifact_staging"
-  rm -rf "$staging"
-  mkdir -p "$staging" "$FRAGMENTS_DIR"
+  mkdir -p "$FRAGMENTS_DIR"
 
-  local ci_run mutants_run fuzz_run
-  ci_run="$(latest_run_id "CI" "$sha")"
-  mutants_run="$(latest_run_id "Mutation testing" "$sha")"
-  fuzz_run="$(latest_run_id "Fuzz" "$sha")"
-  log "CI run=$ci_run mutants run=$mutants_run fuzz run=$fuzz_run"
+  # Retry: check-runs can report pass slightly before artifacts are listed,
+  # and CI may still be in_progress while TLA/Lean/Kani fragments are ready.
+  local collect_timeout_secs="${PROOF_COLLECT_TIMEOUT_SECS:-600}"
+  local collect_poll_secs="${PROOF_COLLECT_POLL_SECS:-15}"
+  local start now elapsed attempt=0
+  start="$(date +%s)"
+  while true; do
+    attempt=$((attempt + 1))
+    now="$(date +%s)"
+    elapsed=$((now - start))
+    rm -rf "$staging"
+    mkdir -p "$staging"
 
-  download_fragments_from_run "$ci_run" "$staging/ci"
-  download_fragments_from_run "$mutants_run" "$staging/mutants"
-  download_fragments_from_run "$fuzz_run" "$staging/fuzz"
+    local ci_run mutants_run fuzz_run
+    ci_run="$(latest_run_id "CI" "$sha")"
+    mutants_run="$(latest_run_id "Mutation testing" "$sha")"
+    fuzz_run="$(latest_run_id "Fuzz" "$sha")"
+    log "attempt=$attempt CI run=$ci_run mutants run=$mutants_run fuzz run=$fuzz_run"
 
-  flatten_fragments "$staging" "$FRAGMENTS_DIR"
-  # Keep any locally written skip fragments (e.g. fuzz) if download missed them.
-  log "fragments in $FRAGMENTS_DIR:"
-  ls -la "$FRAGMENTS_DIR" || true
+    download_fragments_from_run "$ci_run" "$staging/ci"
+    download_fragments_from_run "$mutants_run" "$staging/mutants"
+    download_fragments_from_run "$fuzz_run" "$staging/fuzz"
+
+    flatten_fragments "$staging" "$FRAGMENTS_DIR"
+    # Keep any locally written skip fragments (e.g. fuzz) if download missed them.
+    log "fragments in $FRAGMENTS_DIR:"
+    ls -la "$FRAGMENTS_DIR" || true
+
+    if required_fragments_present; then
+      log "required proof fragments present (tla/lean/kani)"
+      return 0
+    fi
+    if [[ "$elapsed" -ge "$collect_timeout_secs" ]]; then
+      log "warning: timed out after ${collect_timeout_secs}s waiting for tla/lean/kani fragments"
+      return 0
+    fi
+    log "required fragments incomplete; retrying in ${collect_poll_secs}s"
+    sleep "$collect_poll_secs"
+  done
 }
 
 # --- generate -------------------------------------------------------------
