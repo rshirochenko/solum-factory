@@ -1,0 +1,22 @@
+{
+  "sections": {
+    "crates": [],
+    "toolchain": {
+      "channel": "stable",
+      "current": "1.85.0",
+      "latest": "1.85.0",
+      "outdated": false
+    },
+    "actions": [],
+    "wrangler": {
+      "current_pin": "4",
+      "latest": "4.54.0",
+      "outdated": false
+    },
+    "upstream": {
+      "watermark_tag": "router-v0.2.44",
+      "latest_tag": "router-v0.2.44",
+      "outdated": false
+    }
+  }
+}

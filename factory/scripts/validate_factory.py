@@ -514,6 +514,102 @@ def main() -> int:
                     "x-pstack.securityScan.issueLabel: must be security-finding"
                 )
 
+    # Weekly dependency freshness: checker + workflow + single deps-refresh issue.
+    deps_refresh = x_pstack.get("depsRefresh")
+    if deps_refresh is not None:
+        if not isinstance(deps_refresh, dict):
+            errors.append("x-pstack.depsRefresh: must be a mapping")
+        else:
+            docs = deps_refresh.get("docs")
+            if not docs or not (ROOT / docs).is_file():
+                errors.append(
+                    f"x-pstack.depsRefresh.docs: missing {docs}"
+                    if docs
+                    else "x-pstack.depsRefresh.docs: required"
+                )
+            for key in ("checker", "tests"):
+                rel = deps_refresh.get(key)
+                if not rel or not (ROOT / rel).is_file():
+                    errors.append(
+                        f"x-pstack.depsRefresh.{key}: missing {rel}"
+                        if rel
+                        else f"x-pstack.depsRefresh.{key}: required"
+                    )
+            workflow = deps_refresh.get("workflow")
+            if not workflow:
+                errors.append("x-pstack.depsRefresh.workflow: required")
+            else:
+                wf_path = REPO_ROOT / workflow
+                if not wf_path.is_file():
+                    errors.append(f"x-pstack.depsRefresh.workflow: missing {workflow}")
+                else:
+                    wf_text = wf_path.read_text(encoding="utf-8")
+                    if "schedule:" not in wf_text or "workflow_dispatch:" not in wf_text:
+                        errors.append(
+                            "x-pstack.depsRefresh.workflow: must be schedule + workflow_dispatch"
+                        )
+                    if "deps-refresh" not in wf_text:
+                        errors.append(
+                            "x-pstack.depsRefresh.workflow: must reference deps-refresh"
+                        )
+                    # Must be able to file issues (unlike refactor-signals).
+                    if "gh issue create" not in wf_text:
+                        errors.append(
+                            "x-pstack.depsRefresh.workflow: must open/update deps-refresh issues"
+                        )
+                    # Zero Node in this workflow.
+                    if re.search(
+                        r"setup-node|actions/setup-node|(^|\s)(npm|pnpm|yarn|npx)\s",
+                        wf_text,
+                        re.MULTILINE,
+                    ):
+                        errors.append(
+                            "x-pstack.depsRefresh.workflow: must not use Node/npm/pnpm/yarn/npx"
+                        )
+            if deps_refresh.get("issueLabel") != "deps-refresh":
+                errors.append("x-pstack.depsRefresh.issueLabel: must be 'deps-refresh'")
+            if deps_refresh.get("maxOpenIssues") != 1:
+                errors.append("x-pstack.depsRefresh.maxOpenIssues: must be 1")
+            if deps_refresh.get("opensIssues") is not True:
+                errors.append("x-pstack.depsRefresh.opensIssues: must be true")
+            checks = deps_refresh.get("checks")
+            required_checks = {
+                "crates",
+                "toolchain",
+                "github-actions",
+                "wrangler",
+                "upstream-watermark",
+            }
+            if not isinstance(checks, list) or required_checks - set(checks):
+                missing = sorted(required_checks - set(checks or []))
+                errors.append(
+                    f"x-pstack.depsRefresh.checks: missing {missing}"
+                )
+            intake = deps_refresh.get("intakeLabels") or []
+            for need in ("deps-refresh", "factory:solum", "factory:router"):
+                if need not in intake:
+                    errors.append(
+                        f"x-pstack.depsRefresh.intakeLabels: must include {need!r}"
+                    )
+
+            # Offline unit tests (stdlib; no network).
+            test_rel = deps_refresh.get("tests")
+            if test_rel and (ROOT / test_rel).is_file():
+                import subprocess
+
+                proc = subprocess.run(
+                    [sys.executable, "-m", "unittest", test_rel],
+                    cwd=str(ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    errors.append(
+                        f"{test_rel} failed:\n"
+                        + (proc.stderr or proc.stdout or "(no output)")
+                    )
+
     # Self-directed refactoring policy: foreman section + signals workflow/script/docs.
     refactor = x_pstack.get("refactoringPolicy")
     if refactor is None:
