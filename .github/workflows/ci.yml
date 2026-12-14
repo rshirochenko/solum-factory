@@ -167,7 +167,7 @@ jobs:
 
       - name: Upload TLA proof fragment
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: proof-fragment-tla
           path: proof-fragments/tla.json
@@ -245,7 +245,7 @@ jobs:
 
       - name: Upload Lean proof fragment
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: proof-fragment-lean
           path: proof-fragments/lean.json
@@ -334,7 +334,7 @@ jobs:
 
       - name: Upload Kani proof fragment
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: proof-fragment-kani
           path: proof-fragments/kani.json
