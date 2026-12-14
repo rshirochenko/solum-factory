@@ -65,6 +65,18 @@ jobs:
       - name: Guard — no Node toolchain in product tree
         run: bash factory/scripts/check_no_node.sh
 
+      - name: Install ast-grep (codebase shape)
+        run: cargo install ast-grep --version 0.39.7 --locked
+
+      - name: Guard — no Python in product runtime trees
+        run: bash factory/scripts/check_no_python_runtime.sh
+
+      - name: Guard — codebase shape (ids + ast-grep)
+        run: bash factory/scripts/check_codebase_shape.sh
+
+      - name: Guard — prose-to-checks audit
+        run: bash factory/scripts/check_prose_rules.sh
+
   static-analysis:
     name: Static analysis
     runs-on: ubuntu-latest

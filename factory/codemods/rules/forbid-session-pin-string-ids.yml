@@ -1,0 +1,26 @@
+id: forbid-session-pin-provider-string
+language: Rust
+severity: error
+message: SessionPin.provider must be ProviderId, not String (use ids::ProviderId).
+rule:
+  kind: struct_item
+  pattern: |
+    pub struct SessionPin {
+      $$$BEFORE
+      pub provider: String,
+      $$$REST
+    }
+
+---
+id: forbid-session-pin-model-string
+language: Rust
+severity: error
+message: SessionPin.model must be ModelId, not String (use ids::ModelId).
+rule:
+  kind: struct_item
+  pattern: |
+    pub struct SessionPin {
+      $$$BEFORE
+      pub model: String,
+      $$$REST
+    }

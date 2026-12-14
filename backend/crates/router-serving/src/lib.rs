@@ -17,8 +17,9 @@ pub use cost_gate::{apply_cost_gate, CostGateOutcome};
 pub use error::ServingError;
 pub use failover::{
     attempt_budget, build_failover_plan, classify_status, normalize_max_attempts, AttemptError,
-    AttemptFailure, FailoverAttempt, FailoverClass, FailoverError, FailoverExecutor, FailoverPlan,
-    FailoverPolicy, FailoverTrace, DEFAULT_MAX_FAILOVER_ATTEMPTS,
+    AttemptFailure, Committed, FailoverAttempt, FailoverClass, FailoverError, FailoverExecutor,
+    FailoverGate, FailoverPlan, FailoverPolicy, FailoverTrace, PreCommit,
+    DEFAULT_MAX_FAILOVER_ATTEMPTS,
 };
 pub use force::resolve_force_model;
 pub use router_core::{InvalidationBus, NoopInvalidationBus};

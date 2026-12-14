@@ -89,7 +89,7 @@ pub async fn chat_completions(
     let response_json = match decision.provider.as_str() {
         "openai" => {
             let mut upstream = body.clone();
-            upstream.model = Some(decision.model.clone());
+            upstream.model = Some(decision.model.to_string());
             upstream.stream = Some(false);
             let upstream_resp = state
                 .providers
@@ -104,7 +104,7 @@ pub async fn chat_completions(
             let translated = openai_to_anthropic_request(
                 &body,
                 &OpenAiToAnthropicOptions {
-                    target_model: Some(decision.model.clone()),
+                    target_model: Some(decision.model.to_string()),
                 },
             )
             .map_err(ProxyError::from)?;
@@ -184,7 +184,7 @@ pub async fn messages(
     let response_json = match decision.provider.as_str() {
         "anthropic" => {
             let mut upstream = body.clone();
-            upstream.model = Some(decision.model.clone());
+            upstream.model = Some(decision.model.to_string());
             if upstream.max_tokens.is_none() {
                 upstream.max_tokens = Some(4096);
             }
@@ -202,7 +202,7 @@ pub async fn messages(
             let translated = anthropic_to_openai_request(
                 &body,
                 &AnthropicToOpenAiOptions {
-                    target_model: Some(decision.model.clone()),
+                    target_model: Some(decision.model.to_string()),
                     strict_tools: false,
                 },
             )

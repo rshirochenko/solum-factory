@@ -30,7 +30,7 @@ impl CatalogSummary {
         let models = catalog.models();
         let mut providers: Vec<String> = models
             .iter()
-            .flat_map(|m| m.providers.iter().map(|b| b.provider.clone()))
+            .flat_map(|m| m.providers.iter().map(|b| b.provider.clone().into_inner()))
             .collect();
         providers.sort();
         providers.dedup();
