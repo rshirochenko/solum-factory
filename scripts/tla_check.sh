@@ -66,8 +66,9 @@ run_tlc() {
   rc=$?
   set -e
 
-  # Drop TLC trace exploration specs so they are not committed.
-  rm -f "$dir"/*_TTrace_*.tla
+  # Drop TLC scratch so it is not committed.
+  rm -f "$dir"/*_TTrace_*
+  rm -rf "$dir"/states
 
   local states distinct
   states="$(grep -E '[0-9]+ states generated' "$out" | tail -1 | grep -oE '[0-9,]+ states generated' | head -1 | tr -d ',' | awk '{print $1}')"

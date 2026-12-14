@@ -27,5 +27,3 @@ specs/tla/**/*_TTrace_*
 specs/tla/**/states/
 specs/tla/**/*.toolbox/
 .tlacache/
-*.st
-*.fp
