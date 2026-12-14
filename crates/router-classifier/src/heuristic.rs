@@ -159,12 +159,19 @@ fn complexity_tier(request: &ClassifyRequest, tokens: u32, domain: &str) -> Comp
     }
 }
 
-fn sensitivities(complexity: ComplexityTier, tokens: u32, request: &ClassifyRequest) -> (f64, f64) {
-    let cost = match complexity {
+/// Cost-sensitivity axis for a complexity tier (unit interval).
+///
+/// Extracted so Kani can prove the production match, not a harness-local copy.
+pub fn cost_sensitivity_for_tier(complexity: ComplexityTier) -> f64 {
+    match complexity {
         ComplexityTier::Low => 0.75,
         ComplexityTier::Mid => 0.45,
         ComplexityTier::High => 0.20,
-    };
+    }
+}
+
+fn sensitivities(complexity: ComplexityTier, tokens: u32, request: &ClassifyRequest) -> (f64, f64) {
+    let cost = cost_sensitivity_for_tier(complexity);
     let mut latency = match complexity {
         ComplexityTier::Low => 0.70,
         ComplexityTier::Mid => 0.40,
@@ -629,17 +636,14 @@ mod kani_proofs {
 
     #[kani::proof]
     fn sensitivity_cost_axis_in_unit_interval() {
-        // Cost sensitivity is a pure match on ComplexityTier (no String).
+        // Enumerate ComplexityTier — proves the production helper, not a local copy.
         let complexity = match kani::any::<u8>() % 3 {
             0 => ComplexityTier::Low,
             1 => ComplexityTier::Mid,
             _ => ComplexityTier::High,
         };
-        let cost = match complexity {
-            ComplexityTier::Low => 0.75,
-            ComplexityTier::Mid => 0.45,
-            ComplexityTier::High => 0.20,
-        };
+        let cost = cost_sensitivity_for_tier(complexity);
+        assert!(cost.is_finite());
         assert!((0.0..=1.0).contains(&cost));
     }
 }
