@@ -111,4 +111,32 @@ mod tests {
         // Domain code should convert explicitly:
         assert_eq!(cost.as_i64().saturating_add(tokens), 1_500);
     }
+
+    #[test]
+    fn to_usd_scales_by_one_million() {
+        let one_point_five = UsdMicros::from_raw(1_500_000).to_usd();
+        assert!((one_point_five - 1.5).abs() < 1e-12);
+        assert_ne!(one_point_five, 0.0);
+        assert_ne!(one_point_five, 1.0);
+        assert_ne!(one_point_five, -1.0);
+        // Catch /→% and /→* mutants (1_500_000 % 1e6 == 500_000; * is huge).
+        assert!(one_point_five < 10.0);
+        assert!(one_point_five > 1.0);
+        let two = UsdMicros::from_raw(2_000_000).to_usd();
+        assert!((two - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn is_zero_and_from_conversions() {
+        assert!(UsdMicros::ZERO.is_zero());
+        assert!(UsdMicros::from_raw(0).is_zero());
+        assert!(!UsdMicros::from_raw(1).is_zero());
+        assert!(!UsdMicros::from_raw(-1).is_zero());
+
+        let from_i64 = UsdMicros::from(42_i64);
+        assert_eq!(from_i64.as_i64(), 42);
+        assert_ne!(from_i64, UsdMicros::default());
+        assert_eq!(i64::from(UsdMicros::from_raw(7)), 7);
+        assert_ne!(i64::from(UsdMicros::from_raw(7)), 0);
+    }
 }

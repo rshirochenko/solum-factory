@@ -226,6 +226,7 @@ impl PartialEq<ModelId> for &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::borrow::Borrow;
 
     #[test]
     fn provider_and_model_are_distinct_types() {
@@ -251,9 +252,79 @@ mod tests {
     }
 
     #[test]
-    fn partial_eq_with_str_literals() {
-        assert_eq!(ProviderId::new("openai"), "openai");
-        assert_eq!(ModelId::new("gpt-4.1-mini"), "gpt-4.1-mini");
-        assert_eq!("openai", ProviderId::new("openai"));
+    fn conversions_preserve_value() {
+        let owned = String::from("openai");
+        let from_owned = ProviderId::from(owned.clone());
+        let from_ref = ProviderId::from(&owned);
+        assert_eq!(from_owned.as_str(), "openai");
+        assert_eq!(from_ref.as_str(), "openai");
+        assert_ne!(from_owned, ProviderId::default());
+        assert_ne!(from_ref, ProviderId::default());
+        assert_eq!(from_owned.into_inner(), "openai");
+
+        let model_owned = String::from("gpt-4.1-mini");
+        let mid = ModelId::from(model_owned.clone());
+        let mid_ref = ModelId::from(&model_owned);
+        assert_eq!(mid.as_str(), "gpt-4.1-mini");
+        assert_eq!(mid_ref.as_str(), "gpt-4.1-mini");
+        assert_ne!(mid, ModelId::default());
+        assert_ne!(mid_ref, ModelId::default());
+        assert_eq!(ModelId::new("gpt-4.1-mini").into_inner(), "gpt-4.1-mini");
+        assert_ne!(ModelId::new("gpt-4.1-mini").into_inner(), String::new());
+        assert_ne!(ModelId::new("gpt-4.1-mini").into_inner(), "xyzzy");
+        assert_ne!(ProviderId::new("openai").into_inner(), String::new());
+        assert_ne!(ProviderId::new("openai").into_inner(), "xyzzy");
+    }
+
+    #[test]
+    fn as_ref_and_borrow_expose_inner_str() {
+        let provider = ProviderId::new("anthropic");
+        assert_eq!(AsRef::<str>::as_ref(&provider), "anthropic");
+        assert_ne!(AsRef::<str>::as_ref(&provider), "");
+        assert_ne!(AsRef::<str>::as_ref(&provider), "xyzzy");
+        assert_eq!(Borrow::<str>::borrow(&provider), "anthropic");
+        assert_ne!(Borrow::<str>::borrow(&provider), "");
+        assert_ne!(Borrow::<str>::borrow(&provider), "xyzzy");
+
+        let model = ModelId::new("claude-sonnet-4-5");
+        assert_eq!(AsRef::<str>::as_ref(&model), "claude-sonnet-4-5");
+        assert_ne!(AsRef::<str>::as_ref(&model), "");
+        assert_ne!(AsRef::<str>::as_ref(&model), "xyzzy");
+        assert_eq!(Borrow::<str>::borrow(&model), "claude-sonnet-4-5");
+        assert_ne!(Borrow::<str>::borrow(&model), "");
+        assert_ne!(Borrow::<str>::borrow(&model), "xyzzy");
+    }
+
+    #[test]
+    fn partial_eq_with_str_literals_and_owned() {
+        let provider = ProviderId::new("openai");
+        let model = ModelId::new("gpt-4.1-mini");
+
+        assert_eq!(provider, "openai");
+        assert_ne!(provider, "anthropic");
+        assert_eq!(model, "gpt-4.1-mini");
+        assert_ne!(model, "gpt-4.1-nano");
+
+        // PartialEq<str> / PartialEq<ModelId|ProviderId> for str (& and owned deref).
+        assert!(provider == *"openai");
+        assert!(*"openai" == provider);
+        assert!(!("openai" != provider.as_str()));
+        assert!(*"anthropic" != provider);
+        assert!(model == *"gpt-4.1-mini");
+        assert!(*"gpt-4.1-mini" == model);
+        assert!(*"gpt-4.1-nano" != model);
+
+        let provider_s = String::from("openai");
+        let model_s = String::from("gpt-4.1-mini");
+        assert_eq!(provider, provider_s);
+        assert_ne!(provider, String::from("x"));
+        assert_eq!(model, model_s);
+        assert_ne!(model, String::from("y"));
+
+        // Reversed &str comparisons (PartialEq for &str).
+        assert_eq!("openai", provider);
+        assert_ne!("anthropic", provider);
+        assert_eq!("gpt-4.1-mini", model);
+        assert_ne!("gpt-4.1-nano", model);
     }
 }
