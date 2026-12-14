@@ -74,6 +74,9 @@ npx wrangler@4 secret put ROUTER_API_KEY
 npx wrangler@4 secret put ADMIN_PASSWORD
 # Optional: Cloudflare Web Analytics beacon on /ui (see CLOUDFLARE_WEB_ANALYTICS.md)
 # npx wrangler@4 secret put CF_WEB_ANALYTICS_TOKEN
+# Optional PostHog product analytics (off unless set — never commit the key):
+# npx wrangler@4 secret put POSTHOG_API_KEY
+# optional POSTHOG_HOST / POSTHOG_DISABLED — see factory/docs/POSTHOG.md
 
 # 3b. Cloudflare Access (required for /ui + /admin* — fail closed until set)
 #    See backend/docs/CLOUDFLARE_ACCESS.md (Zero Trust free checklist).

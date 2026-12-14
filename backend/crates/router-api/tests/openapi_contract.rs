@@ -218,6 +218,7 @@ async fn openapi_live_route_and_strategies_responses_match_schema() {
         routing: RouteServices::with_baseline("claude-haiku-4-5", "stub"),
         providers,
         telemetry: Some(telemetry),
+        analytics: std::sync::Arc::new(router_analytics::NoopEmitter),
     };
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x44; 32]));
     let app = build_app(

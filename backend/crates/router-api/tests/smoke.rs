@@ -69,6 +69,7 @@ async fn smoke_env() -> SmokeEnv {
         routing: RouteServices::with_baseline("claude-haiku-4-5", "stub"),
         providers,
         telemetry: Some(telemetry_dyn),
+        analytics: std::sync::Arc::new(router_analytics::NoopEmitter),
     };
 
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x11; 32]));

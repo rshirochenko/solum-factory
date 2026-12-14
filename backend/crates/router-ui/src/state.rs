@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use router_analytics::{AnalyticsEmitter, NoopEmitter, PostHogUiConfig};
 use router_auth::{AdminAuth, Encryptor};
 use router_core::{Catalog, StaticCatalog};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,10 @@ pub struct AdminUiState {
     pub installation_external_id: String,
     /// Cloudflare Web Analytics token; beacon omitted when `None`.
     pub cf_web_analytics_token: Option<String>,
+    /// Browser PostHog snippet config (None → no script tag).
+    pub posthog: Option<PostHogUiConfig>,
+    /// Server-side analytics emitter for admin actions.
+    pub analytics: Arc<dyn AnalyticsEmitter>,
 }
 
 impl AdminUiState {
@@ -82,6 +87,8 @@ impl AdminUiState {
             catalog_summary: CatalogSummary::from_catalog(&catalog),
             installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.into(),
             cf_web_analytics_token: None,
+            posthog: None,
+            analytics: Arc::new(NoopEmitter),
         })
     }
 

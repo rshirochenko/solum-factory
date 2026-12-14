@@ -389,6 +389,8 @@ async fn byok_stores_encrypted_and_masks_plaintext() {
         catalog_summary: crate::CatalogSummary::from_catalog(&catalog),
         installation_external_id: EXT.into(),
         cf_web_analytics_token: None,
+        posthog: None,
+        analytics: std::sync::Arc::new(router_analytics::NoopEmitter),
     };
     let app = admin_ui_router(state);
 

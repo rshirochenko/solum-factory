@@ -11,12 +11,12 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
+hex.workspace = true
 router-core = { path = "../router-core" }
 router-classifier = { path = "../router-classifier" }
 router-hmm = { path = "../router-hmm" }
 router-translate = { path = "../router-translate" }
 router-sse = { path = "../router-sse" }
-hex.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2.workspace = true

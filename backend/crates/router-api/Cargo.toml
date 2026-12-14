@@ -19,6 +19,7 @@ router-providers = { path = "../router-providers" }
 router-serving = { path = "../router-serving" }
 router-sse = { path = "../router-sse" }
 router-telemetry = { path = "../router-telemetry" }
+router-analytics = { path = "../router-analytics" }
 router-translate = { path = "../router-translate" }
 router-ui = { path = "../router-ui" }
 serde.workspace = true

@@ -10,6 +10,7 @@ description = "Askama templates and/or rust-embed static /ui assets"
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
+router-analytics = { path = "../router-analytics" }
 router-auth = { path = "../router-auth" }
 router-core = { path = "../router-core" }
 router-db = { path = "../router-db" }

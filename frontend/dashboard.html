@@ -112,6 +112,12 @@
     </section>
   </main>
   <script>
+    function track(event, props) {
+      if (window.posthog && typeof window.posthog.capture === "function") {
+        window.posthog.capture(event, props || {});
+      }
+    }
+
     async function api(path, opts = {}) {
       const res = await fetch(path, {
         credentials: "same-origin",
@@ -231,6 +237,7 @@
         btn.textContent = "Revoke";
         btn.addEventListener("click", async () => {
           await api("/admin/v1/keys/" + encodeURIComponent(key.id), { method: "DELETE" });
+          track("console_key_revoked");
           await refreshKeys();
         });
         actionTd.appendChild(btn);
@@ -282,6 +289,7 @@
       });
       const created = await res.json();
       show(document.getElementById("key-flash"), "Created " + created.key + " — copy it now; it will not be shown again.", true);
+      track("console_key_created", { scope: "routing" });
       document.getElementById("key-name").value = "";
       await refreshKeys();
     });
@@ -300,11 +308,13 @@
       }
       document.getElementById("byok-key").value = "";
       show(document.getElementById("byok-flash"), "Encrypted key stored for " + provider + ".", true);
+      track("console_byok_saved", { provider: provider });
       await refreshByok();
     });
 
     document.getElementById("logout").addEventListener("click", async () => {
       await api("/admin/v1/auth/logout", { method: "POST", body: "{}" });
+      track("console_logout");
       window.location.href = "/ui/login";
     });
 
