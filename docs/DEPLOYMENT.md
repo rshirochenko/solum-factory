@@ -16,10 +16,13 @@ Related: [`docs/SELF_HOSTED.md`](SELF_HOSTED.md) (Compose / seed / operator curl
 Cloudflare **Containers** require Workers Paid ($5/mo). This deploy uses **Workers Free** only:
 
 - 100k requests/day
-- Free `*.workers.dev` subdomain
-- Free D1 SQLite (5 GB) — optional
+- Free `*.workers.dev` subdomain → **https://solum-router.rshirochenko.workers.dev**
+- Free D1 SQLite (5 GB) — optional (**not bound** on the first live deploy; Worker no-ops unbound `ROUTER_DB`)
 - Free KV — unused here
 - Rust via [`worker`](https://crates.io/crates/worker) / `worker-build` → Wasm
+- Compressed upload on first deploy: ~251 KiB gzip (well under the Free 3 MiB limit)
+
+**Wasm timing:** do not call `std::time::Instant::now()` in Worker request paths — it panics on `wasm32-unknown-unknown` and Cloudflare returns error `1101`. Use `worker::Date::now().as_millis()` (see `crates/router-worker/src/route.rs`).
 
 ### Layout
 

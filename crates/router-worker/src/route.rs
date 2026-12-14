@@ -1,7 +1,7 @@
 //! Decision-only routing helpers reused by the Worker.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use router_classifier::{ClassifyRequest, StubClassifier};
 use router_core::{
@@ -13,6 +13,48 @@ use router_hmm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Timing mark for `route_latency_ms`.
+///
+/// `std::time::Instant::now()` panics on `wasm32-unknown-unknown` (Cloudflare
+/// Workers), which surfaces as CF error 1101. Use `worker::Date` on wasm.
+#[derive(Clone, Copy, Debug)]
+struct RouteClock {
+    #[cfg(target_arch = "wasm32")]
+    start_ms: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    start: std::time::Instant,
+}
+
+impl RouteClock {
+    fn start() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self {
+                start_ms: worker::Date::now().as_millis(),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self {
+                start: std::time::Instant::now(),
+            }
+        }
+    }
+
+    fn elapsed_ms(self) -> u64 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            worker::Date::now()
+                .as_millis()
+                .saturating_sub(self.start_ms)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.start.elapsed().as_millis() as u64
+        }
+    }
+}
 
 /// JSON body for `POST /v1/route` (Worker + smoke).
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -91,7 +133,7 @@ impl WorkerRouting {
         body: &RouteBody,
         strategy_override: Option<&str>,
     ) -> Result<RouteResponse, String> {
-        let started = Instant::now();
+        let started = RouteClock::start();
         let strategy_name = strategy_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -122,10 +164,7 @@ impl WorkerRouting {
             other => return Err(format!("unknown strategy '{other}'; available: stub, hmm")),
         };
 
-        Ok(RouteResponse::from((
-            decision,
-            started.elapsed().as_millis() as u64,
-        )))
+        Ok(RouteResponse::from((decision, started.elapsed_ms())))
     }
 }
 
@@ -295,5 +334,19 @@ mod tests {
         };
         let resp = routing.route(&body, None).await.expect("route");
         assert!(!resp.model.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unknown_strategy_is_rejected() {
+        let routing = WorkerRouting::default();
+        let body = RouteBody {
+            prompt: Some("x".into()),
+            ..Default::default()
+        };
+        let err = routing
+            .route(&body, Some("not-a-real-strategy"))
+            .await
+            .expect_err("unknown strategy");
+        assert!(err.starts_with("unknown strategy"), "unexpected err: {err}");
     }
 }
