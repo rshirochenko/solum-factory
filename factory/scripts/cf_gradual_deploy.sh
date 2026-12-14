@@ -74,31 +74,68 @@ tmp_config=""
 cleanup_tmp() { rm -f "$upload_out" ${tmp_config:+"$tmp_config"}; }
 trap cleanup_tmp EXIT
 
-# CI already ran worker-build. Wrangler always runs config build.command before
-# upload (even with --no-bundle), so strip `build` into a temp config when the
-# shim is already present. Keep the temp file next to the real config so relative
-# `main` / asset paths still resolve (a /tmp copy breaks entry-point lookup).
-UPLOAD_CONFIG="$CONFIG"
-if [[ -f "$ROOT/backend/crates/router-worker/build/worker/shim.mjs" ]]; then
+# Write a JSONC→JSON temp config next to the real file (relative `main` paths).
+# Args: strip_build(0|1) strip_analytics_engine(0|1) → sets tmp_config / prints path.
+write_upload_config() {
+  local strip_build="$1"
+  local strip_ae="$2"
+  local config_abs config_dir
   config_abs="$(cd "$(dirname "$ROOT/$CONFIG")" && pwd)/$(basename "$CONFIG")"
   config_dir="$(dirname "$config_abs")"
+  if [[ -n "${tmp_config}" ]]; then
+    rm -f "$tmp_config"
+  fi
   tmp_config="$(mktemp "${config_dir}/.wrangler-nobuild.XXXXXX.json")"
-  python3 - "$config_abs" "$tmp_config" <<'PY'
+  python3 - "$config_abs" "$tmp_config" "$strip_build" "$strip_ae" <<'PY'
 import json, pathlib, re, sys
 src_path = pathlib.Path(sys.argv[1]).resolve()
 src = src_path.read_text(encoding="utf-8")
 src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
 src = re.sub(r"//.*?$", "", src, flags=re.M)
 data = json.loads(src)
-data.pop("build", None)
+if sys.argv[3] == "1":
+    data.pop("build", None)
+if sys.argv[4] == "1":
+    data.pop("analytics_engine_datasets", None)
 pathlib.Path(sys.argv[2]).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
-  UPLOAD_CONFIG="$tmp_config"
+  echo "$tmp_config"
+}
+
+# CI already ran worker-build. Wrangler always runs config build.command before
+# upload (even with --no-bundle), so strip `build` into a temp config when the
+# shim is already present. Keep the temp file next to the real config so relative
+# `main` / asset paths still resolve (a /tmp copy breaks entry-point lookup).
+UPLOAD_CONFIG="$CONFIG"
+STRIP_BUILD=0
+if [[ -f "$ROOT/backend/crates/router-worker/build/worker/shim.mjs" ]]; then
+  STRIP_BUILD=1
+  UPLOAD_CONFIG="$(write_upload_config 1 0)"
   echo "cf_gradual_deploy: prebuilt shim present — uploading without config build.command"
 fi
 
 echo "cf_gradual_deploy: uploading new version"
-wrangler versions upload -c "$UPLOAD_CONFIG" | tee "$upload_out"
+set +e
+wrangler versions upload -c "$UPLOAD_CONFIG" 2>&1 | tee "$upload_out"
+upload_rc=${PIPESTATUS[0]}
+set -e
+
+# Account has not opted into Workers Analytics Engine yet (API code 10089).
+# Binding is optional at runtime (worker logs and continues). Retry once without
+# the AE datasets so Deploy can succeed; see issue #124.
+if [[ "$upload_rc" -ne 0 ]] && grep -Eqi '10089|enable Analytics Engine' "$upload_out"; then
+  echo "cf_gradual_deploy: Analytics Engine not enabled on account (10089) — retrying upload without analytics_engine_datasets" >&2
+  UPLOAD_CONFIG="$(write_upload_config "$STRIP_BUILD" 1)"
+  set +e
+  wrangler versions upload -c "$UPLOAD_CONFIG" 2>&1 | tee "$upload_out"
+  upload_rc=${PIPESTATUS[0]}
+  set -e
+fi
+
+if [[ "$upload_rc" -ne 0 ]]; then
+  echo "cf_gradual_deploy: wrangler versions upload failed (exit ${upload_rc})" >&2
+  exit "$upload_rc"
+fi
 
 # Wrangler prints a Version ID UUID in upload output.
 NEW_VERSION="$(
