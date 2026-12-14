@@ -7,8 +7,16 @@
 use router_core::{SessionPin, UsdMicros};
 use tracing::error;
 
+#[cfg(test)]
+use std::cell::Cell;
+
 /// Stable event name for Workers Observability queries.
 pub const INVARIANT_EVENT: &str = "invariant_violation";
+
+#[cfg(test)]
+thread_local! {
+    static EMIT_COUNT: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Named production invariants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,19 +64,23 @@ impl InvariantStatus {
 #[must_use]
 pub fn runtime_invariants_enabled() -> bool {
     match std::env::var("ROUTER_FEATURE_RUNTIME_INVARIANTS") {
-        Ok(raw) if !raw.is_empty() => !matches!(
+        Ok(raw) => !matches!(
             raw.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "no" | "off"
         ),
-        _ => true,
+        Err(_) => true,
     }
 }
 
 fn emit(invariant: Invariant, detail: &str, fields: &[(&str, String)]) {
+    #[cfg(test)]
+    EMIT_COUNT.with(|c| c.set(c.get().saturating_add(1)));
     // Low-cardinality structured fields only — no secrets, prompts, or keys.
+    let name = invariant.as_str();
+    debug_assert!(!name.is_empty());
     error!(
         event = INVARIANT_EVENT,
-        invariant = invariant.as_str(),
+        invariant = name,
         detail = detail,
         field_count = fields.len(),
         f0_key = fields.first().map(|(k, _)| *k).unwrap_or(""),
@@ -202,6 +214,34 @@ mod tests {
     }
 
     #[test]
+    fn invariant_as_str_names_are_stable() {
+        assert_eq!(Invariant::BudgetNonNegative.as_str(), "budget_non_negative");
+        assert_eq!(
+            Invariant::AttemptsWithinPlan.as_str(),
+            "attempts_within_plan"
+        );
+        assert_eq!(Invariant::PinConsistency.as_str(), "pin_consistency");
+        for inv in [
+            Invariant::BudgetNonNegative,
+            Invariant::AttemptsWithinPlan,
+            Invariant::PinConsistency,
+        ] {
+            assert!(!inv.as_str().is_empty());
+            assert_ne!(inv.as_str(), "xyzzy");
+        }
+    }
+
+    #[test]
+    fn invariant_status_predicates() {
+        assert!(InvariantStatus::Ok.ok());
+        assert!(InvariantStatus::Disabled.ok());
+        assert!(!InvariantStatus::Violated.ok());
+        assert!(InvariantStatus::Violated.violated());
+        assert!(!InvariantStatus::Ok.violated());
+        assert!(!InvariantStatus::Disabled.violated());
+    }
+
+    #[test]
     fn budget_ok_when_none_or_nonneg() {
         assert_eq!(check_budget_non_negative(None), InvariantStatus::Ok);
         assert_eq!(
@@ -216,7 +256,9 @@ mod tests {
 
     #[test]
     fn budget_violated_when_negative() {
+        let before = EMIT_COUNT.with(Cell::get);
         assert!(check_budget_non_negative(Some(UsdMicros::from_raw(-1))).violated());
+        assert!(EMIT_COUNT.with(Cell::get) > before);
     }
 
     #[test]
@@ -258,6 +300,14 @@ mod tests {
     }
 
     #[test]
+    fn pin_consistency_zero_turn_count_ok() {
+        // Distinguishes `< 0` from `<= 0` mutants.
+        let mut pin = sample_pin();
+        pin.turn_count = 0;
+        assert_eq!(check_pin_consistency(&pin), InvariantStatus::Ok);
+    }
+
+    #[test]
     fn disable_flag_returns_disabled_status() {
         let prev = std::env::var("ROUTER_FEATURE_RUNTIME_INVARIANTS").ok();
         std::env::set_var("ROUTER_FEATURE_RUNTIME_INVARIANTS", "false");
@@ -265,6 +315,11 @@ mod tests {
             check_budget_non_negative(Some(UsdMicros::from_raw(-1))),
             InvariantStatus::Disabled
         );
+        // Empty / whitespace still enables (fail-safe); only explicit off disables.
+        std::env::set_var("ROUTER_FEATURE_RUNTIME_INVARIANTS", "");
+        assert!(runtime_invariants_enabled());
+        std::env::set_var("ROUTER_FEATURE_RUNTIME_INVARIANTS", "   ");
+        assert!(runtime_invariants_enabled());
         match prev {
             Some(v) => std::env::set_var("ROUTER_FEATURE_RUNTIME_INVARIANTS", v),
             None => std::env::remove_var("ROUTER_FEATURE_RUNTIME_INVARIANTS"),
