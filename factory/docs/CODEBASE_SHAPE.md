@@ -28,7 +28,7 @@ illegal states are hard to represent. Factory codemods and CI gates keep
 | syn CLI | `factory/tools/router-codemod/` |
 | Skill | `factory/skills/codemod/SKILL.md` |
 
-Install: `cargo install ast-grep --version 0.39.5 --locked`.
+Install: `cargo install ast-grep --version 0.39.7 --locked`.
 
 ### Migration performed (#64)
 

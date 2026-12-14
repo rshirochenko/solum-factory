@@ -18,7 +18,7 @@ Guards and migrations for **ProviderId** / **ModelId** newtypes on
 ## Install ast-grep (pinned)
 
 ```bash
-cargo install ast-grep --version 0.39.5 --locked
+cargo install ast-grep --version 0.39.7 --locked
 ```
 
 ## ast-grep scan
