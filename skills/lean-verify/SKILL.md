@@ -49,8 +49,8 @@ Rust file/function; differential tables keep them honest.
 | `crates/router-classifier/src/heuristic.rs` | `confidence_score`, `sensitivities` | `Router.Classifier` (`confidenceScore_*`, `latencySensitivity_le_100`) | `router-classifier/tests/lean_diff_heuristic.rs` |
 | `crates/router-hmm/src/selection.rs` | `target_tier`, `effort_for` | `Router.Routing` | (routing theorems + hmm/classifier diffs) |
 
-**Sync commit SHA** (models + diff tables last aligned): set to this PR's merge
-commit on `main` (run `git log -1 --format=%H -- proofs/lean`). Agents updating
+**Sync commit SHA** (models + diff tables last aligned):
+`d148efb339b1485aea78e6b97fc116b927511a9d` (Lean intro merge). Agents updating
 models must refresh this section in the same change.
 
 ## Does my change touch covered code?
