@@ -29,7 +29,7 @@ CommunityModules-deps `202612012002` (SHA256 in the scripts / `factory/factory.y
 Specs + instrumentation last confirmed at:
 
 ```
-SYNC_COMMIT: 6d1627a9d94db7ed832286e426a390384d7d7bb1
+SYNC_COMMIT: 877cd3e9e5b85e370618f2453090d489f061a279
 ```
 
 Move `SYNC_COMMIT` forward **only after** covered functions, emit sites, and
@@ -41,7 +41,7 @@ Trace modules still match, and `./factory/scripts/tla_check.sh` is green.
 |---|---|---|---|
 | `factory/specs/tla/failover/` | `Failover.cfg` pass · `_Buggy.cfg` fail | `FailoverTrace.tla` | `FailoverExecutor::execute` — `backend/crates/router-serving/src/failover.rs` (`tla_failover_dispatch`); bug switch `SOLUM_TLA_TRACE_BUGGY` |
 | `factory/specs/tla/session_pin/` | `SessionPin.cfg` pass (CAS) · `_Buggy.cfg` fail (LWW) · `_Fixed.cfg` pass | `SessionPinTrace.tla` | `TurnRouter::lookup_sticky_pin` — `turn.rs` (`Load`/`Decide`/`Upsert`/`DeletePin`/`MarkIneligible`); `SessionPinStore::compare_and_swap` in `router-db` / `session_pin.rs` |
-| `factory/specs/tla/sse_lifecycle/` | `SseLifecycle.cfg` pass · `_Buggy` / `_NoPersist` fail | `SseLifecycleTrace.tla` | `PassthroughForwarder::{observe,finish,tla_note_disconnect,tla_note_idle}` — `router-sse/src/forward.rs` |
+| `factory/specs/tla/sse_lifecycle/` | `SseLifecycle.cfg` pass (persist) · `_Buggy` / `_NoPersist` fail | `SseLifecycleTrace.tla` | `PassthroughForwarder::{observe,finish,note_disconnect,note_idle}` + `passthrough_with_persist` — `backend/crates/router-sse/src/forward.rs` |
 
 Sink: `backend/crates/router-tla-trace` (feature `enabled`). Dependents enable via
 `tla-trace` feature. Production builds without the feature compile emits away.
@@ -90,8 +90,8 @@ Same as before for `*_Buggy.cfg` / finding configs. Known findings:
   `session_pin/SessionPin_Buggy.cfg` — historical LWW lost updates / stale
   resurrection (**fixed** in code; buggy cfg kept as regression oracle).
 - [#42](https://github.com/rshirochenko/solum-factory/issues/42) —
-  `sse_lifecycle/SseLifecycle_NoPersist.cfg` — no telemetry persist on
-  passthrough end.
+  `sse_lifecycle/SseLifecycle_NoPersist.cfg` — historical no-persist on
+  passthrough end (**fixed** in code; NoPersist cfg kept as oracle).
 
 A **trace** the real code produces that Spec rejects is also a finding.
 

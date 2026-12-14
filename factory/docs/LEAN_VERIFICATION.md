@@ -119,7 +119,7 @@ the correct `run` stops on the same trace.
 | Strength | Every **interleaving** of a small state machine | Every **size** / sequence for pure functions |
 | Bounds | Explicit (≤3 candidates, 2 workers, …) | Unbounded `Nat` / lists |
 | Code link | NDJSON trace validation (`tla-trace`) | Differential tables + file/function citations |
-| Findings | `#41` pin LWW, `#42` passthrough SSE | Open `lean-finding` issues if a theorem is false for current Rust |
+| Findings | `#41` pin LWW (fixed), `#42` passthrough SSE (fixed) | Open `lean-finding` issues if a theorem is false for current Rust |
 
 Do not weaken a Lean theorem to match buggy Rust — file a `lean-finding` with a
 concrete counterexample (same discipline as `tla-finding`).

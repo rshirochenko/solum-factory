@@ -7,8 +7,9 @@ pub mod translate;
 
 pub use error::SseError;
 pub use forward::{
-    map_upstream_stream, next_with_idle, passthrough_with_idle, with_idle_timeout,
-    PassthroughForwarder, StreamTelemetry, StreamUsage, DEFAULT_SSE_IDLE_TIMEOUT,
+    map_upstream_stream, next_with_idle, passthrough_with_idle, passthrough_with_persist,
+    with_idle_timeout, PassthroughForwarder, StreamEndReason, StreamTelemetry, StreamUsage,
+    DEFAULT_SSE_IDLE_TIMEOUT,
 };
 pub use parse::{encode_comment, encode_done, encode_frame, sse_field_value, SseFrame, SseParser};
 pub use translate::{AnthropicToOpenAiSse, OpenAiToAnthropicSse};
