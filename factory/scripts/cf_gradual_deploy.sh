@@ -52,23 +52,22 @@ if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
 fi
 
 # wrangler-action installs into $GITHUB_WORKSPACE/node_modules/.bin but does not
-# always export that onto PATH for a follow-up step / postCommands (issue #104).
-if ! command -v wrangler >/dev/null 2>&1; then
-  for candidate in \
-    "${ROOT}/node_modules/.bin/wrangler" \
-    "${GITHUB_WORKSPACE:-}/node_modules/.bin/wrangler"
-  do
-    if [[ -n "${candidate}" && -x "${candidate}" ]]; then
-      PATH="$(cd "$(dirname "${candidate}")" && pwd):${PATH}"
-      export PATH
-      break
-    fi
-  done
-fi
+# put that on PATH for postCommands (issues #104 / #120). Prepend known bin dirs
+# inside this script so a single `postCommands: bash …` invocation is enough.
+for bin_dir in \
+  "${ROOT}/node_modules/.bin" \
+  "${GITHUB_WORKSPACE:-}/node_modules/.bin"
+do
+  if [[ -n "${bin_dir}" && -d "${bin_dir}" ]]; then
+    PATH="$(cd "${bin_dir}" && pwd):${PATH}"
+    export PATH
+  fi
+done
 if ! command -v wrangler >/dev/null 2>&1; then
   echo "cf_gradual_deploy: wrangler not on PATH (CI should use wrangler-action)" >&2
   exit 2
 fi
+echo "cf_gradual_deploy: using wrangler at $(command -v wrangler)"
 
 upload_out="$(mktemp)"
 tmp_config=""
