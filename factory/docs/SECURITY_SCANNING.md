@@ -23,7 +23,9 @@ this doc and `x-pstack.securityScan`.
 
 ## CI vs schedule
 
-- **Pull requests / workflow_dispatch:** both jobs must pass (hard fail).
+- **Pull requests / push to `main` / workflow_dispatch:** both jobs must pass
+  (hard fail). Main-branch runs also gate Cloudflare deploy
+  (see `backend/docs/CLOUDFLARE_PRODUCTION.md`).
 - **Daily cron (`20 6 * * *` UTC):** on failure, open or update GitHub issues
   labeled `security-finding` (+ `factory:solum`, `factory:router` for intake).
   **One issue per advisory ID** (title `[security-finding] RUSTSEC-…`);

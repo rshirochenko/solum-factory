@@ -30,6 +30,25 @@ ROOT = FACTORY_ROOT
 SCHEMAS = ROOT / "schemas"
 BACKEND_CRATES = REPO_ROOT / "backend" / "crates"
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n?", re.DOTALL)
+WRANGLER_CONFIGS = (
+    REPO_ROOT / "backend" / "wrangler.jsonc",
+    REPO_ROOT / "backend" / "deploy" / "cloudflare" / "wrangler.jsonc",
+)
+
+
+def _load_wrangler_secrets_gate():
+    import importlib.util
+
+    gate_path = Path(__file__).resolve().parent / "wrangler_secrets_gate.py"
+    spec = importlib.util.spec_from_file_location("wrangler_secrets_gate", gate_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {gate_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.wrangler_secret_looking_vars
+
+
+wrangler_secret_looking_vars = _load_wrangler_secrets_gate()
 
 
 def load_yaml(path: Path):
@@ -70,6 +89,37 @@ def validator_for_schema(name: str, registry: Registry) -> Draft202012Validator:
     Validator = validator_for(schema)
     Validator.check_schema(schema)
     return Validator(schema, registry=registry)
+
+
+def check_deploy_cloudflare_workflow() -> list[str]:
+    """Assert deploy workflow uses production env + safe triggers + gate wait."""
+    rel = ".github/workflows/deploy-cloudflare.yml"
+    path = REPO_ROOT / rel
+    if not path.is_file():
+        return [f"{rel}: missing"]
+    text = path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    if re.search(r"(?m)^\s*pull_request(_target)?:", text):
+        errors.append(f"{rel}: must not trigger on pull_request / pull_request_target")
+    if re.search(r"(?m)^\s*workflow_run:", text):
+        errors.append(f"{rel}: must not use workflow_run (fork-risk)")
+    if "environment: production" not in text:
+        errors.append(f"{rel}: deploy job must use environment: production")
+    if "contents: read" not in text:
+        errors.append(f"{rel}: must declare permissions contents: read")
+    if "needs:" not in text:
+        errors.append(f"{rel}: deploy job must needs: the gates job")
+    if "deploy_cloudflare_gates.sh" not in text:
+        errors.append(f"{rel}: must wait via factory/scripts/deploy_cloudflare_gates.sh")
+    if "CLOUDFLARE_API_TOKEN" not in text:
+        errors.append(f"{rel}: must reference CLOUDFLARE_API_TOKEN")
+    docs = REPO_ROOT / "backend" / "docs" / "CLOUDFLARE_PRODUCTION.md"
+    if not docs.is_file():
+        errors.append("backend/docs/CLOUDFLARE_PRODUCTION.md: missing owner checklist")
+    gates = ROOT / "scripts" / "deploy_cloudflare_gates.sh"
+    if not gates.is_file():
+        errors.append("scripts/deploy_cloudflare_gates.sh: missing")
+    return errors
 
 
 def collect_errors(validator, instance, label: str) -> list[str]:
@@ -1427,6 +1477,30 @@ def main() -> int:
         if proc.returncode != 0:
             errors.append(
                 "scripts/test_upstream_sync.py failed:\n"
+                + (proc.stderr or proc.stdout or "(no output)")
+            )
+
+    # Cloudflare deploy hardening: no secret-looking wrangler vars + safe workflow.
+    for wrangler_path in WRANGLER_CONFIGS:
+        errors.extend(
+            wrangler_secret_looking_vars(wrangler_path, repo_root=REPO_ROOT)
+        )
+    errors.extend(check_deploy_cloudflare_workflow())
+
+    test_wrangler = ROOT / "scripts" / "test_wrangler_secrets.py"
+    if test_wrangler.is_file():
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "scripts/test_wrangler_secrets.py"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            errors.append(
+                "scripts/test_wrangler_secrets.py failed:\n"
                 + (proc.stderr or proc.stdout or "(no output)")
             )
 

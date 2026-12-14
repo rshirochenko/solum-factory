@@ -7,7 +7,7 @@ on:
     - cron: "15 6 * * *"
   workflow_dispatch:
   workflow_run:
-    workflows: ["Deploy Cloudflare Worker"]
+    workflows: ["Deploy Cloudflare Workers"]
     types: [completed]
 
 jobs:

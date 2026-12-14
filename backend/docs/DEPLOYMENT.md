@@ -49,10 +49,12 @@ Endpoints exposed by the Worker:
 ### One-time setup
 
 ```bash
-# 1. Login (interactive) OR set a token with Workers + D1 edit permissions
+# 1. Login (interactive) OR set a *scoped* token (Workers Scripts:Edit on this
+#    account only, with expiry). Never use the Global API Key. See
+#    CLOUDFLARE_PRODUCTION.md for the GitHub Environment `production` checklist.
 npx wrangler@4 login
-# export CLOUDFLARE_API_TOKEN=…   # from Cloudflare dashboard (never commit)
-# export CLOUDFLARE_ACCOUNT_ID=…  # from Cloudflare dashboard (never commit)
+# export CLOUDFLARE_API_TOKEN=…   # scoped token from dashboard (never commit)
+# export CLOUDFLARE_ACCOUNT_ID=…  # from dashboard (never commit)
 # npx wrangler@4 secret put ROUTER_API_KEY   # required for /v1/route + provider proxy
 
 # 2. (Optional) free D1 database
@@ -82,9 +84,13 @@ cargo test -p router-worker
 
 ### GitHub Actions
 
-`.github/workflows/deploy-cloudflare.yml` runs on `workflow_dispatch` and on pushes to `main` that touch the Worker. If `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` are **unset**, the job **skips cleanly** (exit 0). Product CI (`.github/workflows/ci.yml`) is untouched and stays Node-free.
+`.github/workflows/deploy-cloudflare.yml` runs on `workflow_dispatch` and on pushes to `main` that touch the Worker (never on `pull_request` / `pull_request_target`). The deploy job uses GitHub Environment **`production`** and waits for Rust tests, TLA+/Lean/Kani, the Proof report, and cargo-audit/deny before deploying.
 
-The deploy job pins `wranglerVersion: "4"` on `cloudflare/wrangler-action@v3` and runs `deploy -c backend/wrangler.jsonc`. The Action’s default Wrangler **3.90.0** does not load this repo’s `backend/wrangler.jsonc` `main` field (fails with `Missing entry-point`). D1 is **not** bound by default — leave `d1_databases` commented unless the token has D1 Edit.
+If `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` are **unset** in the `production` environment, the job **skips cleanly** (exit 0 + notice). Product CI (`.github/workflows/ci.yml`) is untouched and stays Node-free.
+
+**Owner setup (scoped token + environment secrets):** see [`CLOUDFLARE_PRODUCTION.md`](CLOUDFLARE_PRODUCTION.md).
+
+The deploy job pins `wranglerVersion: "4"` on `cloudflare/wrangler-action@v4` and runs `deploy -c backend/wrangler.jsonc`. Older Wrangler defaults fail to load this repo’s `backend/wrangler.jsonc` `main` field (`Missing entry-point`). D1 is **not** bound by default — leave `d1_databases` commented unless the token has D1 Edit. Worker secrets (`ROUTER_API_KEY`, provider keys, …) must be Cloudflare encrypted secrets — never `vars` in `wrangler.jsonc`.
 
 ### Cost breakdown (Free tier)
 

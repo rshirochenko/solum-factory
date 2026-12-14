@@ -4,6 +4,9 @@
  * Cost: $0/month on Workers Free (100k req/day, free *.workers.dev, free D1 5GB).
  * Does NOT use Cloudflare Containers (Paid) or any paid Workers features.
  *
+ * Secrets (ROUTER_API_KEY, provider keys, …) MUST use `wrangler secret put`.
+ * Never put them under `vars` — validate_factory.py rejects secret-looking vars.
+ *
  * From repo root:
  *   npx wrangler@4 deploy -c backend/deploy/cloudflare/wrangler.jsonc
  *
@@ -11,6 +14,9 @@
  *   npx wrangler@4 d1 create solum-router
  * and only if the API token includes D1 Edit. Otherwise leave commented so
  * deploy succeeds without D1 (Worker code no-ops unbound ROUTER_DB).
+ *
+ * CI: scoped Cloudflare token + GitHub Environment `production` —
+ * see backend/docs/CLOUDFLARE_PRODUCTION.md.
  */
 {
   "name": "solum-router",
