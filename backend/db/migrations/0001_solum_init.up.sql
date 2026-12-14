@@ -439,3 +439,79 @@ CREATE TABLE router.request_feedback (
 
 CREATE INDEX request_feedback_installation_id_request_id_idx
   ON router.request_feedback (installation_id, request_id);
+
+-- ---------------------------------------------------------------------------
+-- Usage dashboard views over request telemetry (cost columns are USD micros).
+-- ---------------------------------------------------------------------------
+
+CREATE VIEW router.usage_by_day AS
+SELECT
+  (timestamp AT TIME ZONE 'UTC')::date AS day,
+  COUNT(*)::BIGINT AS request_count,
+  COALESCE(SUM(
+    COALESCE(actual_input_cost_usd, 0) + COALESCE(actual_output_cost_usd, 0)
+  ), 0)::BIGINT AS cost_micros,
+  COALESCE(SUM(COALESCE(input_tokens, 0)), 0)::BIGINT AS input_tokens,
+  COALESCE(SUM(COALESCE(output_tokens, 0)), 0)::BIGINT AS output_tokens,
+  COUNT(*) FILTER (
+    WHERE COALESCE(failover_used, FALSE) OR COALESCE(failover_attempted, FALSE)
+  )::BIGINT AS failover_count
+FROM router.model_router_request_telemetry
+WHERE span_type = 'request'
+GROUP BY (timestamp AT TIME ZONE 'UTC')::date;
+
+COMMENT ON VIEW router.usage_by_day IS
+  'Daily request counts and cost (USD micros) from request telemetry';
+
+CREATE VIEW router.usage_by_model AS
+SELECT
+  COALESCE(decision_model, requested_model, '') AS model,
+  COUNT(*)::BIGINT AS request_count,
+  COALESCE(SUM(
+    COALESCE(actual_input_cost_usd, 0) + COALESCE(actual_output_cost_usd, 0)
+  ), 0)::BIGINT AS cost_micros,
+  COALESCE(SUM(COALESCE(input_tokens, 0)), 0)::BIGINT AS input_tokens,
+  COALESCE(SUM(COALESCE(output_tokens, 0)), 0)::BIGINT AS output_tokens
+FROM router.model_router_request_telemetry
+WHERE span_type = 'request'
+GROUP BY COALESCE(decision_model, requested_model, '');
+
+COMMENT ON VIEW router.usage_by_model IS
+  'Request counts and cost (USD micros) grouped by decision/requested model';
+
+CREATE VIEW router.usage_by_provider AS
+SELECT
+  COALESCE(decision_provider, '') AS provider,
+  COUNT(*)::BIGINT AS request_count,
+  COALESCE(SUM(
+    COALESCE(actual_input_cost_usd, 0) + COALESCE(actual_output_cost_usd, 0)
+  ), 0)::BIGINT AS cost_micros,
+  COALESCE(SUM(COALESCE(input_tokens, 0)), 0)::BIGINT AS input_tokens,
+  COALESCE(SUM(COALESCE(output_tokens, 0)), 0)::BIGINT AS output_tokens
+FROM router.model_router_request_telemetry
+WHERE span_type = 'request'
+GROUP BY COALESCE(decision_provider, '');
+
+COMMENT ON VIEW router.usage_by_provider IS
+  'Request counts and cost (USD micros) grouped by decision provider';
+
+CREATE VIEW router.usage_failover_rate AS
+SELECT
+  COUNT(*)::BIGINT AS request_count,
+  COUNT(*) FILTER (
+    WHERE COALESCE(failover_used, FALSE) OR COALESCE(failover_attempted, FALSE)
+  )::BIGINT AS failover_count,
+  CASE
+    WHEN COUNT(*) = 0 THEN 0::DOUBLE PRECISION
+    ELSE (
+      COUNT(*) FILTER (
+        WHERE COALESCE(failover_used, FALSE) OR COALESCE(failover_attempted, FALSE)
+      )::DOUBLE PRECISION
+      / COUNT(*)::DOUBLE PRECISION
+    )
+  END AS failover_rate
+FROM router.model_router_request_telemetry
+WHERE span_type = 'request';
+
+COMMENT ON VIEW router.usage_failover_rate IS
+  'Overall failover rate across request telemetry spans';

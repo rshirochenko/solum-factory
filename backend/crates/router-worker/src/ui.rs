@@ -1,7 +1,24 @@
 //! Embedded pure-Rust status/admin page for Cloudflare Workers Free.
 
 /// Minimal status page (no Node/Askama dependency — plain HTML string).
-pub fn status_page_html(service: &str, env_label: &str) -> String {
+///
+/// When `web_analytics_token` is set, injects the cookieless Cloudflare Web
+/// Analytics beacon. Leave unset to omit the script.
+pub fn status_page_html(
+    service: &str,
+    env_label: &str,
+    web_analytics_token: Option<&str>,
+) -> String {
+    let beacon = match web_analytics_token.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(token) => {
+            let escaped = token.replace('\\', "\\\\").replace('\'', "\\'");
+            format!(
+                r#"<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{{"token":"{escaped}"}}'></script>"#
+            )
+        }
+        None => String::new(),
+    };
+
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -67,11 +84,13 @@ pub fn status_page_html(service: &str, env_label: &str) -> String {
       </ul>
     </div>
   </main>
+  {beacon}
 </body>
 </html>
 "#,
         service = service,
         env_label = env_label,
+        beacon = beacon,
     )
 }
 
@@ -81,8 +100,16 @@ mod tests {
 
     #[test]
     fn status_page_contains_brand() {
-        let html = status_page_html("solum-router", "workers-free");
+        let html = status_page_html("solum-router", "workers-free", None);
         assert!(html.contains("solum-router"));
         assert!(html.contains("/healthz"));
+        assert!(!html.contains("cloudflareinsights"));
+    }
+
+    #[test]
+    fn status_page_injects_web_analytics_when_token_set() {
+        let html = status_page_html("solum-router", "workers-free", Some("tok_worker"));
+        assert!(html.contains("static.cloudflareinsights.com/beacon.min.js"));
+        assert!(html.contains("tok_worker"));
     }
 }

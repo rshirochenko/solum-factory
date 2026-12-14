@@ -1,5 +1,10 @@
 -- Revert Solum squashed baseline (sqlx migrate version 1).
 
+DROP VIEW IF EXISTS router.usage_failover_rate;
+DROP VIEW IF EXISTS router.usage_by_provider;
+DROP VIEW IF EXISTS router.usage_by_model;
+DROP VIEW IF EXISTS router.usage_by_day;
+
 DROP TABLE IF EXISTS router.request_feedback;
 DROP TABLE IF EXISTS router.router_feedback;
 DROP TABLE IF EXISTS router.global_automatic_routing_exclusions;

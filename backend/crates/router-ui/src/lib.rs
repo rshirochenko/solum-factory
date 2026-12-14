@@ -5,15 +5,19 @@
 //! [`admin_ui_router`].
 
 pub mod api;
+pub mod beacon;
 pub mod error;
 pub mod session;
 pub mod state;
 pub mod store;
 pub mod ui;
+pub mod usage;
 
+pub use beacon::inject_web_analytics_beacon;
 pub use error::UiError;
 pub use state::{AdminUiState, CatalogSummary, StatusResponse};
 pub use store::{AdminStore, ApiKeyView, ByokRecord, ByokView, CreatedApiKey, MemoryAdminStore};
+pub use usage::{EmptyUsageStore, PostgresUsageStore, UsageStore};
 
 use axum::Router;
 

@@ -7,6 +7,7 @@ use router_core::{Catalog, StaticCatalog};
 use serde::{Deserialize, Serialize};
 
 use crate::store::AdminStore;
+use crate::usage::{EmptyUsageStore, UsageStore};
 
 /// Snapshot returned by `GET /admin/v1/status`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -48,6 +49,7 @@ pub struct AdminUiState {
     pub admin_auth: AdminAuth,
     pub encryptor: Arc<dyn Encryptor>,
     pub store: Arc<dyn AdminStore>,
+    pub usage: Arc<dyn UsageStore>,
     /// When true, session cookies include the `Secure` attribute.
     pub cookie_secure: bool,
     pub active_strategy: String,
@@ -55,6 +57,8 @@ pub struct AdminUiState {
     pub catalog_summary: CatalogSummary,
     /// Installation external id used as BYOK encryption AAD.
     pub installation_external_id: String,
+    /// Cloudflare Web Analytics token; beacon omitted when `None`.
+    pub cf_web_analytics_token: Option<String>,
 }
 
 impl AdminUiState {
@@ -71,11 +75,13 @@ impl AdminUiState {
             admin_auth: AdminAuth::new(password)?,
             encryptor,
             store: Arc::new(MemoryAdminStore::new()),
+            usage: Arc::new(EmptyUsageStore),
             cookie_secure: false,
             active_strategy: "stub".into(),
             configured_providers: vec!["openai".into(), "anthropic".into()],
             catalog_summary: CatalogSummary::from_catalog(&catalog),
             installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.into(),
+            cf_web_analytics_token: None,
         })
     }
 

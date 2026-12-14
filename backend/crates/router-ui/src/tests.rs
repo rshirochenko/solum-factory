@@ -127,8 +127,86 @@ async fn ui_dashboard_renders_when_authenticated() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = body_text(response).await;
     assert!(html.contains("Router status"));
+    assert!(html.contains("Usage"));
     assert!(html.contains("API keys"));
     assert!(html.contains("BYOK provider keys"));
+    assert!(!html.contains("cloudflareinsights"));
+    assert!(!html.contains("<!--CF_WEB_ANALYTICS-->"));
+}
+
+#[tokio::test]
+async fn ui_renders_web_analytics_beacon_when_token_configured() {
+    let mut state = test_state();
+    state.cf_web_analytics_token = Some("beacon-token-xyz".into());
+    let app = admin_ui_router(state);
+
+    let login_page = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/ui/login")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_page.status(), StatusCode::OK);
+    let login_html = body_text(login_page).await;
+    assert!(login_html.contains("static.cloudflareinsights.com/beacon.min.js"));
+    assert!(login_html.contains("beacon-token-xyz"));
+
+    let (app, cookie, status) = login(app, "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+    let dash = app
+        .oneshot(
+            Request::builder()
+                .uri("/ui")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dash.status(), StatusCode::OK);
+    let dash_html = body_text(dash).await;
+    assert!(dash_html.contains("static.cloudflareinsights.com/beacon.min.js"));
+    assert!(dash_html.contains("beacon-token-xyz"));
+}
+
+#[tokio::test]
+async fn metrics_usage_requires_auth_and_returns_empty_without_db() {
+    let unauth = app()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/metrics/usage")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let (app, cookie, status) = login(app(), "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/metrics/usage")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert!(body["by_day"].as_array().unwrap().is_empty());
+    assert!(body["by_model"].as_array().unwrap().is_empty());
+    assert!(body["by_provider"].as_array().unwrap().is_empty());
+    assert_eq!(body["failover"]["request_count"], 0);
+    assert_eq!(body["failover"]["failover_count"], 0);
 }
 
 #[tokio::test]
@@ -304,11 +382,13 @@ async fn byok_stores_encrypted_and_masks_plaintext() {
         admin_auth: router_auth::AdminAuth::new("test-admin-password").unwrap(),
         encryptor: encryptor.clone(),
         store: memory.clone(),
+        usage: Arc::new(crate::EmptyUsageStore),
         cookie_secure: false,
         active_strategy: "stub".into(),
         configured_providers: vec!["openai".into()],
         catalog_summary: crate::CatalogSummary::from_catalog(&catalog),
         installation_external_id: EXT.into(),
+        cf_web_analytics_token: None,
     };
     let app = admin_ui_router(state);
 

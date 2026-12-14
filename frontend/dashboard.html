@@ -28,6 +28,47 @@
     </section>
 
     <section class="panel">
+      <h2>Usage</h2>
+      <p class="muted" style="margin:0 0 0.85rem;">Requests and cost from Postgres telemetry views (USD micros).</p>
+      <div class="statgrid" id="usage-grid">
+        <div class="stat"><span class="muted">Requests (90d)</span><strong id="us-requests">…</strong></div>
+        <div class="stat"><span class="muted">Cost (USD)</span><strong id="us-cost">…</strong></div>
+        <div class="stat"><span class="muted">Failover rate</span><strong id="us-failover">…</strong></div>
+        <div class="stat"><span class="muted">Failover count</span><strong id="us-failover-n">…</strong></div>
+      </div>
+      <div class="usage-columns">
+        <div>
+          <h3 class="usage-heading">By day</h3>
+          <table>
+            <thead>
+              <tr><th>Day</th><th>Requests</th><th>Cost</th><th>Failovers</th></tr>
+            </thead>
+            <tbody id="usage-day-body"></tbody>
+          </table>
+        </div>
+        <div>
+          <h3 class="usage-heading">By model</h3>
+          <table>
+            <thead>
+              <tr><th>Model</th><th>Requests</th><th>Cost</th></tr>
+            </thead>
+            <tbody id="usage-model-body"></tbody>
+          </table>
+        </div>
+        <div>
+          <h3 class="usage-heading">By provider</h3>
+          <table>
+            <thead>
+              <tr><th>Provider</th><th>Requests</th><th>Cost</th></tr>
+            </thead>
+            <tbody id="usage-provider-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="muted" id="usage-empty" hidden style="margin:0.85rem 0 0;">No usage rows yet — traffic will appear after requests are recorded.</p>
+    </section>
+
+    <section class="panel">
       <h2>API keys</h2>
       <form id="create-key" class="row">
         <label>Name
@@ -90,6 +131,27 @@
       el.className = "flash " + (ok ? "ok" : "err");
     }
 
+    function formatUsdMicros(micros) {
+      const n = Number(micros || 0);
+      return (n / 1_000_000).toFixed(6);
+    }
+
+    function fillUsageTable(bodyId, rows, cols) {
+      const body = document.getElementById(bodyId);
+      body.innerHTML = "";
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        for (const col of cols) {
+          const td = document.createElement("td");
+          if (col.mono) td.className = "mono";
+          if (col.muted) td.className = (td.className + " muted").trim();
+          td.textContent = col.value(row);
+          tr.appendChild(td);
+        }
+        body.appendChild(tr);
+      }
+    }
+
     async function refreshStatus() {
       const res = await api("/admin/v1/status");
       const data = await res.json();
@@ -99,6 +161,42 @@
       document.getElementById("st-models").textContent = data.catalog?.model_count ?? "—";
       document.getElementById("st-catalog").textContent =
         "Catalog providers: " + ((data.catalog?.providers || []).join(", ") || "—");
+    }
+
+    async function refreshUsage() {
+      const res = await api("/admin/v1/metrics/usage");
+      const data = await res.json();
+      const byDay = data.by_day || [];
+      const byModel = data.by_model || [];
+      const byProvider = data.by_provider || [];
+      const failover = data.failover || {};
+      const requestTotal = byDay.reduce((sum, row) => sum + Number(row.request_count || 0), 0);
+      const costTotal = byDay.reduce((sum, row) => sum + Number(row.cost_micros || 0), 0);
+      document.getElementById("us-requests").textContent = String(requestTotal);
+      document.getElementById("us-cost").textContent = formatUsdMicros(costTotal);
+      const rate = Number(failover.failover_rate || 0);
+      document.getElementById("us-failover").textContent = (rate * 100).toFixed(1) + "%";
+      document.getElementById("us-failover-n").textContent = String(failover.failover_count || 0);
+
+      fillUsageTable("usage-day-body", byDay.slice(0, 14), [
+        { value: (r) => r.day || "", mono: true },
+        { value: (r) => String(r.request_count || 0) },
+        { value: (r) => formatUsdMicros(r.cost_micros), mono: true },
+        { value: (r) => String(r.failover_count || 0) },
+      ]);
+      fillUsageTable("usage-model-body", byModel.slice(0, 12), [
+        { value: (r) => r.model || "—", mono: true },
+        { value: (r) => String(r.request_count || 0) },
+        { value: (r) => formatUsdMicros(r.cost_micros), mono: true },
+      ]);
+      fillUsageTable("usage-provider-body", byProvider.slice(0, 12), [
+        { value: (r) => r.provider || "—", mono: true },
+        { value: (r) => String(r.request_count || 0) },
+        { value: (r) => formatUsdMicros(r.cost_micros), mono: true },
+      ]);
+
+      document.getElementById("usage-empty").hidden =
+        byDay.length + byModel.length + byProvider.length > 0;
     }
 
     async function refreshKeys() {
@@ -212,9 +310,11 @@
 
     (async () => {
       await refreshStatus();
+      await refreshUsage();
       await refreshKeys();
       await refreshByok();
     })();
   </script>
+  <!--CF_WEB_ANALYTICS-->
 </body>
 </html>

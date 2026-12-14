@@ -4,6 +4,7 @@ pub mod auth;
 pub mod error;
 pub mod pins;
 pub mod telemetry;
+pub mod usage;
 
 pub use auth::{
     create_api_key, create_api_key_tx, create_installation, ensure_installation,
@@ -15,6 +16,10 @@ pub use auth::{
 pub use error::DbError;
 pub use pins::{CachedSessionPinStore, PostgresSessionPinStore};
 pub use telemetry::PostgresTelemetrySink;
+pub use usage::{
+    fetch_usage_dashboard, UsageByDayRow, UsageByModelRow, UsageByProviderRow, UsageDashboard,
+    UsageFailoverRow,
+};
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
@@ -138,6 +143,30 @@ mod tests {
             assert!(
                 names.contains(&required),
                 "missing allowlisted table {required}; have {names:?}"
+            );
+        }
+
+        let views: Vec<(String,)> = sqlx::query_as(
+            r#"
+            SELECT viewname FROM pg_views
+            WHERE schemaname = 'router'
+              AND viewname LIKE 'usage_%'
+            ORDER BY viewname
+            "#,
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("list usage views");
+        let view_names: Vec<&str> = views.iter().map(|v| v.0.as_str()).collect();
+        for required in [
+            "usage_by_day",
+            "usage_by_model",
+            "usage_by_provider",
+            "usage_failover_rate",
+        ] {
+            assert!(
+                view_names.contains(&required),
+                "missing usage view {required}; have {view_names:?}"
             );
         }
         for forbidden in [

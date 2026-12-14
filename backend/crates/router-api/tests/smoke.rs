@@ -634,6 +634,25 @@ async fn smoke_admin_ui_and_api() {
     let status_body = body_json(status).await;
     assert_eq!(status_body["healthy"], true);
 
+    let usage = env
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/metrics/usage")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(usage.status(), StatusCode::OK);
+    let usage_body = body_json(usage).await;
+    assert!(usage_body["by_day"].is_array());
+    assert!(usage_body["by_model"].is_array());
+    assert!(usage_body["by_provider"].is_array());
+    assert!(usage_body["failover"].is_object());
+
     let dashboard = env
         .app
         .oneshot(
@@ -648,4 +667,6 @@ async fn smoke_admin_ui_and_api() {
     assert_eq!(dashboard.status(), StatusCode::OK);
     let dash_html = body_text(dashboard).await;
     assert!(!dash_html.is_empty());
+    assert!(dash_html.contains("Usage"));
+    assert!(!dash_html.contains("cloudflareinsights"));
 }
