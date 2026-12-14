@@ -81,4 +81,27 @@ mod tests {
             Some("gpt-4.1")
         );
     }
+
+    #[test]
+    fn empty_force_model_falls_through_to_requested_model() {
+        assert_eq!(
+            resolve_force_model_id(Some(""), Some("gpt-4.1"), Some("claude-code"), false, false)
+                .as_deref(),
+            Some("gpt-4.1")
+        );
+        assert_eq!(
+            resolve_force_model_id(Some("  "), Some("gpt-4.1"), Some("claude-code"), false, false)
+                .as_deref(),
+            Some("gpt-4.1")
+        );
+    }
+
+    #[test]
+    fn nonempty_force_model_still_wins() {
+        assert_eq!(
+            resolve_force_model_id(Some("claude-sonnet-4-5"), Some("gpt-4.1"), None, false, false)
+                .as_deref(),
+            Some("claude-sonnet-4-5")
+        );
+    }
 }

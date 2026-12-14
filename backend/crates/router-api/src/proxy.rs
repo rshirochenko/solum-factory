@@ -1279,6 +1279,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chat_completions_passthrough_persists_request_telemetry() {
+        let env = test_env().await;
+        let upstream = json!({
+            "id": "chatcmpl_telem",
+            "object": "chat.completion",
+            "model": "gpt-4.1-mini",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "pong"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream))
+            .mount(&env.openai_mock)
+            .await;
+
+        let response = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .header(&X_SESSION_ID, "sess-passthrough-nonstream")
+                    .body(Body::from(
+                        r#"{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = body_json(response).await;
+
+        tokio::task::yield_now().await;
+        for _ in 0..20 {
+            if !env.telemetry.records().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let rows = env.telemetry.records().await;
+        assert_eq!(rows.len(), 1, "non-stream passthrough must persist request telemetry");
+        assert_eq!(rows[0].session_id, "sess-passthrough-nonstream");
+        assert_eq!(rows[0].installation_id, env.installation_id);
+        assert_eq!(rows[0].api_key_id, Some(env.api_key_id));
+        assert_eq!(rows[0].provider, "openai");
+        assert_eq!(rows[0].model, "gpt-4.1-mini");
+        assert_eq!(rows[0].strategy, "stub");
+        assert_eq!(rows[0].status_code, Some(200));
+        assert_eq!(rows[0].span_type, "request");
+        assert!(rows[0].route_latency_ms.is_some());
+    }
+
+    #[tokio::test]
     async fn chat_completions_anthropic_translated() {
         let env = test_env().await;
         Mock::given(method("POST"))

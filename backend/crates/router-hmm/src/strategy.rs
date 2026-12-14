@@ -404,6 +404,20 @@ mod tests {
         }
     }
 
+    struct FixedFactsClassifier {
+        facts: ClassificationFacts,
+    }
+
+    #[async_trait]
+    impl ClassifierClient for FixedFactsClassifier {
+        async fn classify(
+            &self,
+            _request: &ClassifyRequest,
+        ) -> Result<ClassificationFacts, ClassifierError> {
+            Ok(self.facts.clone())
+        }
+    }
+
     struct SlowClassifier;
 
     #[async_trait]
@@ -609,6 +623,38 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, RouteError::Unavailable(_)));
+    }
+
+    #[tokio::test]
+    async fn soft_ordinal_metadata_uses_medium_band_label_and_split_probs() {
+        use router_classifier::ComplexityTier;
+
+        let facts = ClassificationFacts {
+            task_domain: "code".into(),
+            complexity: ComplexityTier::Mid,
+            cost_sensitivity: 0.5,
+            latency_sensitivity: 0.5,
+            confidence: 0.7,
+        };
+        let strategy = HmmStrategy::with_defaults(Arc::new(FixedFactsClassifier {
+            facts: facts.clone(),
+        }));
+        let decision = strategy
+            .route_with_classify(&route_ctx(), sample_request(), ClassifyRequest::from_prompt("x"))
+            .await
+            .unwrap();
+        let meta = decision.metadata.expect("routing metadata");
+        assert_eq!(
+            meta.classifier_predicted_label.as_deref(),
+            Some("medium"),
+            "ordinal label must be 'medium', not ComplexityTier::as_str 'mid'"
+        );
+        let probs = meta.classifier_probabilities.expect("classifier probs");
+        assert!((probs["medium"] - 0.7).abs() < 1e-12);
+        assert!((probs["low"] - 0.15).abs() < 1e-12);
+        assert!((probs["high"] - 0.15).abs() < 1e-12);
+        let sum: f64 = probs.values().sum();
+        assert!((sum - 1.0).abs() < 1e-12);
     }
 
     #[tokio::test]

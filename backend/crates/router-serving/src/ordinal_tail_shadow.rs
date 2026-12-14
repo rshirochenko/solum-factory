@@ -311,4 +311,126 @@ mod tests {
         assert_eq!(value["candidate_lower_tail_computed"], false);
         assert_eq!(value["pin_policy_group"], "medium");
     }
+
+    #[test]
+    fn rejects_out_of_range_probability_mass() {
+        let mut bad = probs(0.25, 0.25, 0.25, 0.25);
+        bad.insert("high".into(), 1.5);
+        let fresh = fresh_decision("high", "high", bad);
+        let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
+        assert!(!shadow.computed);
+
+        let mut neg = probs(0.25, 0.25, 0.25, 0.25);
+        neg.insert("low".into(), -0.1);
+        let fresh = fresh_decision("high", "high", neg);
+        let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
+        assert!(!shadow.computed);
+    }
+
+    #[test]
+    fn accepts_total_mass_within_one_part_per_million() {
+        let probs = BTreeMap::from([
+            ("low".into(), 0.1),
+            ("medium".into(), 0.2),
+            ("high".into(), 0.3),
+            ("maximum".into(), 0.399995),
+        ]);
+        let total: f64 = probs.values().sum();
+        assert!(
+            (total - 1.0).abs() < 1e-5 && (total - 1.0).abs() > 1e-6,
+            "total must be within the 1e-5 slack band but away from exact 1.0"
+        );
+        let fresh = fresh_decision("high", "high", probs);
+        let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
+        assert!(
+            shadow.computed,
+            "near-unit mass must normalize instead of failing closed"
+        );
+    }
+
+    #[test]
+    fn rejects_total_mass_beyond_one_part_per_million_slack() {
+        let fresh = fresh_decision(
+            "high",
+            "high",
+            BTreeMap::from([
+                ("low".into(), 0.1),
+                ("medium".into(), 0.2),
+                ("high".into(), 0.3),
+                ("maximum".into(), 0.39997),
+            ]),
+        );
+        let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
+        assert!(!shadow.computed);
+    }
+
+    #[test]
+    fn normalized_upper_tail_when_mass_slightly_over_one() {
+        let extra = 5e-6;
+        let low = 0.05_f64;
+        let medium = 0.25;
+        let high = 0.45;
+        let maximum = 1.0 + extra - low - medium - high;
+        let total = low + medium + high + maximum;
+        assert!((total - (1.0 + extra)).abs() < 1e-18);
+        let fresh = fresh_decision(
+            "high",
+            "high",
+            BTreeMap::from([
+                ("low".into(), low),
+                ("medium".into(), medium),
+                ("high".into(), high),
+                ("maximum".into(), maximum),
+            ]),
+        );
+        let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
+        assert!(shadow.computed);
+        let expected_upper = (high + maximum) / total;
+        assert!(
+            (shadow.upper_tail_prob - expected_upper).abs() < 1e-12,
+            "normalization must divide each band mass by total_mass (not multiply)"
+        );
+        assert!(
+            (shadow.upper_tail_prob - 0.70).abs() > 1e-6,
+            "unnormalized 0.70 would miss /= total_mass"
+        );
+    }
+
+    #[test]
+    fn lower_tail_not_computed_when_candidate_rank_equals_pin() {
+        let fresh = fresh_decision("medium", "medium", probs(0.10, 0.50, 0.30, 0.10));
+        let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
+        assert!(shadow.computed);
+        assert!(!shadow.lower_tail_computed);
+    }
+
+    #[test]
+    fn tier_to_ordinal_group_maps_catalog_tiers() {
+        assert_eq!(tier_to_ordinal_group(Tier::Unknown), None);
+        assert_eq!(tier_to_ordinal_group(Tier::Low), Some("low"));
+        assert_eq!(tier_to_ordinal_group(Tier::Mid), Some("medium"));
+        assert_eq!(tier_to_ordinal_group(Tier::High), Some("high"));
+    }
+
+    #[test]
+    fn shadow_json_for_decision_some_when_valid() {
+        let fresh = fresh_decision("high", "high", probs(0.05, 0.25, 0.45, 0.25));
+        let json = shadow_json_for_decision(&fresh).expect("shadow json");
+        assert_eq!(json["pin_policy_group"], "high");
+        assert_eq!(json["candidate_policy_group"], "high");
+    }
+
+    #[test]
+    fn shadow_json_for_decision_none_when_policy_group_empty() {
+        let fresh = fresh_decision("", "high", probs(0.05, 0.25, 0.45, 0.25));
+        assert!(shadow_json_for_decision(&fresh).is_none());
+    }
+
+    #[test]
+    fn shadow_json_for_stay_some_when_valid() {
+        let fresh = fresh_decision("high", "high", probs(0.05, 0.25, 0.45, 0.25));
+        let json = shadow_json_for_stay("claude-sonnet-4-5", "medium", &fresh).expect("json");
+        assert_eq!(json["pin_policy_group"], "medium");
+        assert_eq!(json["candidate_policy_group"], "high");
+    }
 }

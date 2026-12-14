@@ -430,8 +430,9 @@ mod tests {
     use router_core::{
         filter_candidates, Candidates, Capabilities, Catalog, Decision, FilterRequest,
         MemorySessionPinStore, Model, NewSessionPin, Pricing, ProviderBinding, Request, RouteCtx,
-        RouteError, SessionPin, Source, StaticCatalog, Strategy, Tier,
+        RouteError, RoutingMetadata, SessionPin, Source, StaticCatalog, Strategy, Tier,
     };
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use uuid::Uuid;
 
@@ -684,5 +685,124 @@ mod tests {
         fn models(&self) -> &[Model] {
             &self.0
         }
+    }
+
+    async fn seed_pin_empty_policy_group(
+        store: &MemorySessionPinStore,
+        key: [u8; 16],
+        model: &str,
+        provider: &str,
+    ) {
+        let mut pin = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: Uuid::nil(),
+            provider: provider.into(),
+            model: model.into(),
+            reason: "seed".into(),
+            strategy: "test".into(),
+            now: Utc::now(),
+            ttl: turn_ttl(),
+        });
+        pin.policy_group = String::new();
+        store.upsert(pin).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sticky_pin_empty_policy_group_metadata_is_none() {
+        let (router, strategy, pins) = router();
+        let key = [15u8; 16];
+        seed_pin_empty_policy_group(&pins, key, "claude-sonnet-4-5", "anthropic").await;
+
+        let mut turn = base_turn(Some(key));
+        turn.cost = CostGatePolicy::default();
+
+        let decision = router.route_turn(turn).await.unwrap();
+        assert!(decision.sticky_hit);
+        assert_eq!(strategy.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            decision
+                .decision
+                .metadata
+                .as_ref()
+                .and_then(|m| m.policy_group.as_ref()),
+            None,
+            "empty pin policy_group must not become Some(\"\")"
+        );
+    }
+
+    struct ShadowFreshStrategy {
+        calls: AtomicUsize,
+        fresh: Decision,
+    }
+
+    impl ShadowFreshStrategy {
+        fn new(fresh: Decision) -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                fresh,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Strategy for ShadowFreshStrategy {
+        async fn route(&self, _ctx: &RouteCtx, _req: Request) -> Result<Decision, RouteError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.fresh.clone())
+        }
+    }
+
+    fn shadow_fresh_decision() -> Decision {
+        let probs = BTreeMap::from([
+            ("low".into(), 0.05),
+            ("medium".into(), 0.25),
+            ("high".into(), 0.45),
+            ("maximum".into(), 0.25),
+        ]);
+        Decision {
+            provider: "anthropic".into(),
+            model: "claude-opus-4-5".into(),
+            effort: String::new(),
+            reason: "shadow-test".into(),
+            metadata: Some(RoutingMetadata {
+                strategy: Some("hmm".into()),
+                policy_group: Some("high".into()),
+                paired_model: None,
+                paired_provider: None,
+                candidate_models: vec![],
+                classifier_predicted_label: Some("high".into()),
+                classifier_probabilities: Some(probs),
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn sticky_pin_cost_policy_emits_ordinal_tail_shadow() {
+        let strategy = Arc::new(ShadowFreshStrategy::new(shadow_fresh_decision()));
+        let pins = Arc::new(MemorySessionPinStore::new());
+        let catalog: Arc<dyn Catalog> = Arc::new(StaticCatalog);
+        let router = TurnRouter::new(
+            Arc::clone(&strategy),
+            pins.clone() as Arc<dyn SessionPinStore>,
+            catalog,
+        );
+        let key = [16u8; 16];
+        seed_pin_empty_policy_group(&pins, key, "claude-sonnet-4-5", "anthropic").await;
+
+        let mut turn = base_turn(Some(key));
+        turn.cost = CostGatePolicy {
+            cost_sensitivity: 0.5,
+            ..CostGatePolicy::default()
+        };
+
+        let decision = router.route_turn(turn).await.unwrap();
+        assert!(decision.sticky_hit);
+        assert_eq!(strategy.calls.load(Ordering::SeqCst), 1);
+        let shadow = decision
+            .ordinal_tail_shadow
+            .expect("cost policy should compute counterfactual shadow");
+        assert!(shadow.computed);
+        assert_eq!(shadow.pin_policy_group, "medium");
+        assert!((shadow.upper_tail_prob - 0.70).abs() < 1e-12);
     }
 }
