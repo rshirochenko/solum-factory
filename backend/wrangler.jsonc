@@ -2,6 +2,10 @@
  * Wrangler entry for Cloudflare Workers Free ($0/month).
  * Builds `backend/crates/router-worker` → wasm via workers-rs / worker-build.
  *
+ * Secrets (ROUTER_API_KEY, provider keys, ADMIN_PASSWORD, …) MUST be set with
+ * `wrangler secret put` (encrypted). Never put them under `vars` here —
+ * validate_factory.py fails the build if secret-looking keys appear in `vars`.
+ *
  * From repo root:
  *   npx wrangler@4 deploy -c backend/wrangler.jsonc
  *   npx wrangler@4 secret put OPENAI_API_KEY
@@ -11,6 +15,8 @@
  *
  * Optional free D1: see backend/deploy/cloudflare/wrangler.jsonc and backend/docs/DEPLOYMENT.md
  * (keep d1_databases commented out unless the API token has D1 Edit).
+ * CI deploy: scoped token + GitHub Environment `production` —
+ * see backend/docs/CLOUDFLARE_PRODUCTION.md.
  */
 {
   "name": "solum-router",
