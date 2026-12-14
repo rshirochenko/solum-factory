@@ -37,3 +37,10 @@ specs/tla/**/*.toolbox/
 
 # Lean / Lake build artifacts (toolchain pinned in proofs/lean/lean-toolchain)
 proofs/lean/.lake/
+
+# cargo-fuzz build / crash artifacts (seed corpora are committed)
+/fuzz/artifacts/
+/fuzz/corpus/*/hang-*
+/fuzz/corpus/*/crash-*
+# libFuzzer auto-mutated corpus entries (keep seed_* only)
+/fuzz/corpus/*/[0-9a-f][0-9a-f][0-9a-f][0-9a-f]*

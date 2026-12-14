@@ -90,6 +90,34 @@ x-pstack:
     approach: faithful-models
     noMathlib: true
     noSorry: true
+  # Property + fuzz verification skill (proptest in cargo test; cargo-fuzz via scripts/fuzz.sh).
+  fuzzVerifySkill: skills/fuzz-verify
+  verificationGates:
+    - id: cargo-test-proptest
+      description: >
+        Property-based tests (proptest) run as part of the existing Rust CI
+        job via `cargo test --workspace`. Raise cases with PROPTEST_CASES.
+      command: cargo test --workspace
+    - id: fuzz-smoke
+      description: >
+        Short libFuzzer smoke (~60s/target) on PRs touching covered crates.
+        Longer nightly schedule uploads crash artifacts and opens fuzz-finding issues.
+      command: ./scripts/fuzz.sh smoke
+      workflow: .github/workflows/fuzz.yml
+    - id: check-no-node
+      description: Zero Node.js in product tree / workflows.
+      command: bash scripts/check_no_node.sh
+    - id: validate-factory
+      description: Factory YAML/schema validation (Python OK here only).
+      command: python3 scripts/validate_factory.py
+    - id: tla-check
+      description: TLA+/TLC model checking for specs/tla (see skills/tla-verify).
+      command: ./scripts/tla_check.sh
+      workflow: .github/workflows/ci.yml
+    - id: lean-check
+      description: Lean 4 unbounded proofs (see skills/lean-verify).
+      command: ./scripts/lean_check.sh
+      workflow: .github/workflows/ci.yml
   # Mirror weave-os/router ("os-weave") releases into Solum ticket-by-ticket.
   upstreamSync:
     skill: skills/upstream-sync

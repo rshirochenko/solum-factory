@@ -18,6 +18,8 @@ members = [
     "crates/router-worker",
     "crates/router-tla-trace",
 ]
+# cargo-fuzz crate (nightly/libFuzzer) — keep out of stable workspace builds.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -58,6 +60,7 @@ bytes = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 futures-util = "0.3"
 wiremock = "0.6"
+proptest = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
