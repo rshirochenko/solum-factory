@@ -787,4 +787,108 @@ mod tests {
         assert_eq!(body["output"][0]["content"][0]["text"], "failover-ok");
         assert_eq!(body["status"], "completed");
     }
+
+    #[test]
+    fn byok_from_headers_trims_and_rejects_blank() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(byok_from_headers(&headers), None);
+
+        headers.insert(X_ROUTER_BYOK_KEY, HeaderValue::from_static("   "));
+        assert_eq!(byok_from_headers(&headers), None);
+
+        headers.insert(X_ROUTER_BYOK_KEY, HeaderValue::from_static(" sk-byok "));
+        assert_eq!(byok_from_headers(&headers), Some("sk-byok"));
+    }
+
+    #[test]
+    fn usage_from_openai_prefers_nonzero_total_else_sums() {
+        let summed = usage_from_openai(OpenAiUsage {
+            prompt_tokens: 3,
+            completion_tokens: 4,
+            total_tokens: 0,
+            ..OpenAiUsage::default()
+        });
+        assert_eq!(summed.input_tokens, 3);
+        assert_eq!(summed.output_tokens, 4);
+        assert_eq!(summed.total_tokens, 7);
+
+        let explicit = usage_from_openai(OpenAiUsage {
+            prompt_tokens: 3,
+            completion_tokens: 4,
+            total_tokens: 99,
+            ..OpenAiUsage::default()
+        });
+        assert_eq!(explicit.total_tokens, 99);
+    }
+
+    #[test]
+    fn status_from_attempt_maps_timeout_and_network() {
+        assert_eq!(
+            status_from_attempt(&AttemptError::Timeout),
+            Some(StatusCode::GATEWAY_TIMEOUT)
+        );
+        assert_eq!(
+            status_from_attempt(&AttemptError::Network("reset".into())),
+            Some(StatusCode::BAD_GATEWAY)
+        );
+        assert_eq!(
+            status_from_attempt(&AttemptError::from_status(429, "slow")),
+            Some(StatusCode::TOO_MANY_REQUESTS)
+        );
+        assert_eq!(status_from_attempt(&AttemptError::Other("x".into())), None);
+    }
+
+    #[test]
+    fn responses_to_chat_request_rejects_empty_and_drops_empty_tools() {
+        // System-only Items → BadRequest (empty non-system messages guard).
+        let system_only = ResponsesRequest {
+            model: Some("auto".into()),
+            input: ResponsesInput::Items(vec![json!({"role":"system","content":"sys"})]),
+            instructions: None,
+            max_output_tokens: None,
+            tools: Some(vec![json!({"not":"a-tool"})]),
+            metadata: None,
+            strategy: None,
+            rescue_model: None,
+        };
+        assert!(matches!(
+            responses_to_chat_request(&system_only),
+            Err(ResponsesError::BadRequest(_))
+        ));
+
+        // Empty Items → BadRequest (messages.is_empty guard).
+        let no_items = ResponsesRequest {
+            model: None,
+            input: ResponsesInput::Items(vec![]),
+            instructions: None,
+            max_output_tokens: None,
+            tools: None,
+            metadata: None,
+            strategy: None,
+            rescue_model: None,
+        };
+        assert!(matches!(
+            responses_to_chat_request(&no_items),
+            Err(ResponsesError::BadRequest(_))
+        ));
+
+        // Whitespace instructions skipped; unparseable tools filter to None.
+        let with_user = ResponsesRequest {
+            model: Some("auto".into()),
+            input: ResponsesInput::Text("hi".into()),
+            instructions: Some("  ".into()),
+            max_output_tokens: Some(16),
+            tools: Some(vec![json!({"not":"a-tool"})]),
+            metadata: None,
+            strategy: None,
+            rescue_model: None,
+        };
+        let chat = responses_to_chat_request(&with_user).expect("user text");
+        assert_eq!(chat.messages.len(), 1);
+        assert!(
+            chat.tools.is_none(),
+            "unparseable tools must filter to None"
+        );
+        assert_eq!(chat.max_tokens, Some(16));
+    }
 }

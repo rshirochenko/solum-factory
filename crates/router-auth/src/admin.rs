@@ -208,4 +208,52 @@ mod tests {
             Err(AuthError::AdminPasswordNotConfigured)
         ));
     }
+
+    #[test]
+    fn default_session_ttl_is_seven_days() {
+        assert_eq!(
+            DEFAULT_ADMIN_SESSION_TTL.as_secs(),
+            7 * 24 * 60 * 60,
+            "admin sessions must last exactly seven days"
+        );
+    }
+
+    #[test]
+    fn issue_session_uses_live_clock_and_verifies() {
+        let auth = AdminAuth::new("secret").unwrap();
+        let before = now_unix();
+        let (token, exp) = auth.issue_session().unwrap();
+        let after = now_unix();
+
+        assert!(token.contains('.'), "token must be payload.sig");
+        assert!(token.len() > 10);
+        assert!(exp >= before + i64::try_from(DEFAULT_ADMIN_SESSION_TTL.as_secs()).unwrap());
+        assert!(exp <= after + i64::try_from(DEFAULT_ADMIN_SESSION_TTL.as_secs()).unwrap() + 1);
+
+        let principal = auth.verify_session(&token).unwrap();
+        assert_eq!(principal.subject, "admin");
+        assert_eq!(principal.expires_at_unix, exp);
+    }
+
+    #[test]
+    fn verify_session_rejects_empty_payload_or_signature_parts() {
+        let auth = AdminAuth::new("secret").unwrap();
+        // Empty payload / empty sig must fail closed (kills `!p.is_empty() && !s.is_empty()` → `||`).
+        assert!(matches!(
+            auth.verify_session_at(".sig", 1_700_000_000),
+            Err(AuthError::AdminSessionInvalid)
+        ));
+        assert!(matches!(
+            auth.verify_session_at("abc.", 1_700_000_000),
+            Err(AuthError::AdminSessionInvalid)
+        ));
+        assert!(matches!(
+            auth.verify_session_at(".", 1_700_000_000),
+            Err(AuthError::AdminSessionInvalid)
+        ));
+        assert!(matches!(
+            auth.verify_session_at("nosplit", 1_700_000_000),
+            Err(AuthError::AdminSessionInvalid)
+        ));
+    }
 }

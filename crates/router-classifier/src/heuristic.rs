@@ -138,8 +138,6 @@ fn complexity_tier(request: &ClassifyRequest, tokens: u32, domain: &str) -> Comp
     }
     if request.message_count > 12 {
         score += 1;
-    } else if request.message_count > 4 {
-        score += 0; // shallow multi-turn stays at base
     }
     if request.message_count > 24 {
         score += 1;
@@ -237,6 +235,326 @@ mod tests {
         let facts = classify_features(&req);
         assert_eq!(facts.complexity, ComplexityTier::High);
         assert!(facts.cost_sensitivity < 0.4);
+    }
+
+    #[test]
+    fn clear_prompts_pick_distinct_domain_labels() {
+        assert_eq!(
+            classify_features(&ClassifyRequest::from_prompt(
+                "please prove this theorem and solve the integral equation"
+            ))
+            .task_domain,
+            "math"
+        );
+        assert_eq!(
+            classify_features(&ClassifyRequest::from_prompt(
+                "rewrite this essay tone for a marketing blog post press release"
+            ))
+            .task_domain,
+            "writing"
+        );
+        assert_eq!(
+            classify_features(&ClassifyRequest::from_prompt(
+                "summarize and compare the literature survey cite sources"
+            ))
+            .task_domain,
+            "research"
+        );
+        assert_eq!(
+            classify_features(&ClassifyRequest::from_prompt(
+                "fix the rust compile bug in this cargo stack trace pull request"
+            ))
+            .task_domain,
+            "code"
+        );
+    }
+
+    #[test]
+    fn token_thresholds_move_complexity_bands() {
+        // Exactly 1200 tokens: below the mid-length bump (> 1200).
+        // Pair with code so a `>= 1200` mutant tips Low→Mid (score 2).
+        let at_1200 = ClassifyRequest {
+            prompt: format!("{} rust compile", "x".repeat(4_787)),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        };
+        assert_eq!(at_1200.prompt.len(), 4_800);
+        assert_eq!(at_1200.estimated_tokens(), 1_200);
+        let at_1200_facts = classify_features(&at_1200);
+        assert_eq!(at_1200_facts.task_domain, "code");
+        assert_eq!(at_1200_facts.complexity, ComplexityTier::Low);
+
+        // 1201 tokens → +1 → Mid when paired with a code domain bump.
+        let just_over = ClassifyRequest {
+            prompt: format!("{} rust fn", "x".repeat(4_800)),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        };
+        assert!(just_over.estimated_tokens() > 1_200);
+        assert_eq!(just_over.estimated_tokens() < 6_000, true);
+        let facts = classify_features(&just_over);
+        assert_eq!(facts.task_domain, "code");
+        assert_eq!(facts.complexity, ComplexityTier::Mid);
+
+        // Exactly 6000 tokens stays on the mid-length (+1) path, not the +2 high path.
+        let at_6000 = ClassifyRequest {
+            prompt: "x".repeat(24_000),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        };
+        assert_eq!(at_6000.estimated_tokens(), 6_000);
+        assert_eq!(classify_features(&at_6000).complexity, ComplexityTier::Low);
+
+        // > 6000 (+2) + tools (+1) + images (+1) → High.
+        let over_6000 = ClassifyRequest {
+            prompt: "x".repeat(24_004),
+            message_count: 1,
+            tool_count: 1,
+            has_images: true,
+        };
+        assert!(over_6000.estimated_tokens() > 6_000);
+        assert_eq!(
+            classify_features(&over_6000).complexity,
+            ComplexityTier::High
+        );
+    }
+
+    #[test]
+    fn tool_and_message_thresholds_are_strict_gt() {
+        // tool_count == 4: one tool bump only (not the >4 second bump).
+        // code (+1) + tools>0 (+1) = 2 → Mid. >=4 would add the second bump → 3 still Mid,
+        // so pair with images to make the second tool bump tip into High.
+        let four_tools = ClassifyRequest {
+            prompt: "refactor this rust fn".into(),
+            message_count: 1,
+            tool_count: 4,
+            has_images: true,
+        };
+        // code + tools>0 + images = 3 → Mid. If >4 became >=4, +1 more → High.
+        assert_eq!(
+            classify_features(&four_tools).complexity,
+            ComplexityTier::Mid
+        );
+
+        let five_tools = ClassifyRequest {
+            prompt: "refactor this rust fn".into(),
+            message_count: 1,
+            tool_count: 5,
+            has_images: true,
+        };
+        // code + tools>0 + tools>4 + images = 4 → High
+        assert_eq!(
+            classify_features(&five_tools).complexity,
+            ComplexityTier::High
+        );
+
+        // message_count == 12 stays Mid; == 13 tips High when already at score 3.
+        // code (+1) + tools>0 (+1) + images (+1) = 3 Mid without >12.
+        // >=12 mutant would bump twelve → High.
+        let twelve_msgs = ClassifyRequest {
+            prompt: "refactor this rust fn".into(),
+            message_count: 12,
+            tool_count: 1,
+            has_images: true,
+        };
+        assert_eq!(
+            classify_features(&twelve_msgs).complexity,
+            ComplexityTier::Mid
+        );
+
+        let thirteen_msgs = ClassifyRequest {
+            prompt: "refactor this rust fn".into(),
+            message_count: 13,
+            tool_count: 1,
+            has_images: true,
+        };
+        // code + tools + images + >12 = 4 → High
+        assert_eq!(
+            classify_features(&thirteen_msgs).complexity,
+            ComplexityTier::High
+        );
+
+        // message_count == 24: >12 already applied, but not >24.
+        // code + tools + >12 = 3 Mid; ==25 adds >24 → High.
+        let twenty_four = ClassifyRequest {
+            prompt: "refactor this rust fn".into(),
+            message_count: 24,
+            tool_count: 1,
+            has_images: false,
+        };
+        assert_eq!(
+            classify_features(&twenty_four).complexity,
+            ComplexityTier::Mid
+        );
+
+        let twenty_five = ClassifyRequest {
+            prompt: "refactor this rust fn".into(),
+            message_count: 25,
+            tool_count: 1,
+            has_images: false,
+        };
+        assert_eq!(
+            classify_features(&twenty_five).complexity,
+            ComplexityTier::High
+        );
+    }
+
+    #[test]
+    fn mid_band_is_not_collapsed_into_high() {
+        // score == 2 must map to Mid (kills deleted 2..=3 match arm → High).
+        let req = ClassifyRequest {
+            prompt: "please refactor this rust fn".into(),
+            message_count: 1,
+            tool_count: 1,
+            has_images: false,
+        };
+        let facts = classify_features(&req);
+        assert_eq!(facts.task_domain, "code");
+        assert_eq!(facts.complexity, ComplexityTier::Mid);
+        assert!((facts.cost_sensitivity - 0.45).abs() < 1e-9);
+    }
+
+    #[test]
+    fn research_domain_bumps_complexity_like_code() {
+        let chat = ClassifyRequest {
+            prompt: "hello friend".into(),
+            message_count: 1,
+            tool_count: 1,
+            has_images: false,
+        };
+        let research = ClassifyRequest {
+            prompt: "summarize the literature and cite sources for a survey".into(),
+            message_count: 1,
+            tool_count: 1,
+            has_images: false,
+        };
+        assert_eq!(classify_features(&chat).complexity, ComplexityTier::Low);
+        assert_eq!(classify_features(&research).complexity, ComplexityTier::Mid);
+    }
+
+    #[test]
+    fn images_and_zero_tools_shift_latency_sensitivity() {
+        let base = classify_features(&ClassifyRequest {
+            prompt: "hi".into(),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        });
+        // Low complexity + short + no tools → latency boosted toward 0.85.
+        assert!((base.latency_sensitivity - 0.85).abs() < 1e-9);
+
+        let with_tools = classify_features(&ClassifyRequest {
+            prompt: "hi".into(),
+            message_count: 1,
+            tool_count: 1,
+            has_images: false,
+        });
+        // Short+tools must NOT get the boost (kills && → ||). Mid latency base 0.40.
+        // tool_count>0 alone → Mid complexity (score 1… wait score=1 is still Low!).
+        // score: tools>0 → +1 → Low (..=1). latency base 0.70, no short boost.
+        assert_eq!(with_tools.complexity, ComplexityTier::Low);
+        assert!((with_tools.latency_sensitivity - 0.70).abs() < 1e-9);
+
+        let with_images = classify_features(&ClassifyRequest {
+            prompt: "hi".into(),
+            message_count: 1,
+            tool_count: 0,
+            has_images: true,
+        });
+        // images: complexity Mid (score 1 from images… score=+1 → Low), latency 0.85-0.10.
+        // has_images → +1 → Low; short boost then -0.10 → 0.75.
+        assert!((with_images.latency_sensitivity - 0.75).abs() < 1e-9);
+
+        // tokens == 200 must not get the short-prompt boost (< 200 is strict).
+        let at_200 = classify_features(&ClassifyRequest {
+            prompt: "x".repeat(800),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        });
+        assert_eq!(at_200.complexity, ComplexityTier::Low);
+        assert!((at_200.latency_sensitivity - 0.70).abs() < 1e-9);
+    }
+
+    #[test]
+    fn confidence_bounds_track_prompt_domain_and_tools() {
+        let empty = classify_features(&ClassifyRequest {
+            prompt: "   ".into(),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        });
+        assert!((empty.confidence - 0.55).abs() < 1e-9);
+
+        let chat = classify_features(&ClassifyRequest::from_prompt("hi there friend"));
+        // non-empty +0.15 → 0.70; tokens typically ≤40 for short prompt.
+        assert!(chat.confidence >= 0.70);
+        assert!(chat.confidence < 0.90);
+
+        let code = classify_features(&ClassifyRequest {
+            prompt: "please refactor this rust fn and fix the cargo compile error stack trace"
+                .into(),
+            message_count: 1,
+            tool_count: 2,
+            has_images: false,
+        });
+        // non-empty + domain + tools; must exceed chat and stay ≤ 0.95
+        assert!(code.confidence > chat.confidence);
+        assert!(code.confidence <= 0.95);
+
+        let saturated = classify_features(&ClassifyRequest {
+            prompt: format!(
+                "please refactor this rust fn compile bug {}",
+                "word ".repeat(50)
+            ),
+            message_count: 1,
+            tool_count: 3,
+            has_images: true,
+        });
+        assert!((saturated.confidence - 0.95).abs() < 1e-9);
+    }
+
+    #[test]
+    fn confidence_token_and_modality_thresholds_are_strict() {
+        // tokens == 40: no length bump; == 41 adds +0.10.
+        // Base 0.55 + non-empty 0.15 = 0.70 (chat domain, no tools/images).
+        let at_40 = ClassifyRequest {
+            prompt: "x".repeat(160),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        };
+        assert_eq!(at_40.estimated_tokens(), 40);
+        assert!((classify_features(&at_40).confidence - 0.70).abs() < 1e-9);
+
+        let at_41 = ClassifyRequest {
+            prompt: "x".repeat(164),
+            message_count: 1,
+            tool_count: 0,
+            has_images: false,
+        };
+        assert_eq!(at_41.estimated_tokens(), 41);
+        assert!((classify_features(&at_41).confidence - 0.80).abs() < 1e-9);
+
+        // tool_count>0 OR has_images must each alone bump +0.05 (kills || → &&).
+        let tools_only = classify_features(&ClassifyRequest {
+            prompt: "hi".into(),
+            message_count: 1,
+            tool_count: 1,
+            has_images: false,
+        });
+        assert!((tools_only.confidence - 0.75).abs() < 1e-9);
+
+        let images_only = classify_features(&ClassifyRequest {
+            prompt: "hi".into(),
+            message_count: 1,
+            tool_count: 0,
+            has_images: true,
+        });
+        assert!((images_only.confidence - 0.75).abs() < 1e-9);
     }
 
     #[tokio::test]

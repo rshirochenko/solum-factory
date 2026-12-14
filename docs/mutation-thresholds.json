@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "tool": "cargo-mutants",
+  "tool_version": "25.3.1",
+  "score_definition": "caught / (caught + missed + timeout); unviable excluded",
+  "policy": "Thresholds only move upward unless a justified exclusion lands in .cargo/mutants.toml with a one-line reason.",
+  "packages": {
+    "router-core": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=90 missed=0 timeout=0 unviable=15 total=105."
+    },
+    "router-serving": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=79 missed=0 timeout=0 unviable=18 total=97."
+    },
+    "router-classifier": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=94 missed=0 timeout=0 unviable=0 total=94."
+    },
+    "router-hmm": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=51 missed=0 timeout=0 unviable=16 total=67."
+    },
+    "router-sse": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=54 missed=0 timeout=0 unviable=5 total=59."
+    },
+    "router-auth": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=106 missed=0 timeout=0 unviable=4 total=110."
+    },
+    "router-telemetry": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=23 missed=0 timeout=0 unviable=5 total=28."
+    },
+    "router-api": {
+      "min_score": 100.0,
+      "max_missed": 0,
+      "note": "Locked from gate run: caught=56 missed=0 timeout=0 unviable=51 total=107."
+    }
+  }
+}

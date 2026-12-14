@@ -370,6 +370,23 @@ mod tests {
     }
 
     #[test]
+    fn input_cost_micros_scales_with_price_not_division() {
+        // price ≠ 1.0 so tokens/1e6 * price differs from tokens/1e6 / price
+        let price = Pricing::new(3.0, 15.0);
+        assert_eq!(price.input_cost_micros(1_000_000), 3_000_000);
+        assert_eq!(price.input_cost_micros(500_000), 1_500_000);
+    }
+
+    #[test]
+    fn usd_to_micros_clamps_negative_and_non_finite() {
+        assert_eq!(usd_to_micros(-1.0), 0);
+        assert_eq!(usd_to_micros(f64::NEG_INFINITY), 0);
+        assert_eq!(usd_to_micros(f64::INFINITY), 0);
+        assert_eq!(usd_to_micros(0.0), 0);
+        assert_eq!(usd_to_micros(1.5), 1_500_000);
+    }
+
+    #[test]
     fn preferred_provider_binding() {
         let model = Model {
             id: "multi".into(),
@@ -391,5 +408,124 @@ mod tests {
             model.binding_preferring(None).unwrap().provider,
             "anthropic"
         );
+    }
+
+    fn binding(provider: &str, force: bool, overflow: bool) -> ProviderBinding {
+        ProviderBinding {
+            force_model_only: force,
+            subscription_overflow_only: overflow,
+            ..ProviderBinding::primary(provider, Pricing::new(1.0, 1.0))
+        }
+    }
+
+    #[test]
+    fn primary_binding_skips_force_and_overflow_only() {
+        let model = Model {
+            id: "skip".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![
+                binding("anthropic", true, false),
+                binding("openai", false, true),
+                binding("anthropic", false, false),
+            ],
+        };
+        let primary = model.primary_binding().expect("routable binding");
+        assert_eq!(primary.provider, "anthropic");
+        assert!(!primary.force_model_only);
+        assert!(!primary.subscription_overflow_only);
+
+        let only_non_routable = Model {
+            id: "blocked".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![
+                binding("anthropic", true, false),
+                binding("openai", false, true),
+            ],
+        };
+        assert!(only_non_routable.primary_binding().is_none());
+    }
+
+    #[test]
+    fn binding_preferring_ignores_non_routable_preferred() {
+        let model = Model {
+            id: "pref".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 100_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![
+                binding("anthropic", false, false),
+                binding("openai", true, false),
+                binding("openai", false, true),
+            ],
+        };
+        // Preferred openai has only force/overflow bindings → fall back to anthropic.
+        assert_eq!(
+            model.binding_preferring(Some("openai")).unwrap().provider,
+            "anthropic"
+        );
+        assert_eq!(
+            model
+                .binding_preferring(Some("anthropic"))
+                .unwrap()
+                .provider,
+            "anthropic"
+        );
+    }
+
+    #[test]
+    fn context_window_for_uses_provider_override() {
+        let model = Model {
+            id: "windows".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Mid,
+            context_window: 100_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![ProviderBinding {
+                context_window: Some(200_000),
+                ..ProviderBinding::primary("anthropic", Pricing::new(1.0, 1.0))
+            }],
+        };
+        assert_eq!(model.context_window_for(Some("anthropic")), 200_000);
+        assert_eq!(model.context_window_for(Some("openai")), 100_000);
+        assert_eq!(model.context_window_for(None), 100_000);
+    }
+
+    /// Uses trait-default `by_id` / `model_ids` (StaticCatalog overrides `by_id`).
+    struct DefaultMethodCatalog;
+
+    impl Catalog for DefaultMethodCatalog {
+        fn models(&self) -> &[Model] {
+            StaticCatalog.models()
+        }
+    }
+
+    #[test]
+    fn catalog_default_by_id_finds_and_misses() {
+        let catalog = DefaultMethodCatalog;
+        let hit = catalog.by_id("gpt-4.1-mini").expect("known model");
+        assert_eq!(hit.id, "gpt-4.1-mini");
+        assert!(catalog.by_id("not-a-real-model").is_none());
+    }
+
+    #[test]
+    fn catalog_default_model_ids_lists_catalog_order() {
+        let catalog = DefaultMethodCatalog;
+        let ids = catalog.model_ids();
+        let expected: Vec<String> = catalog.models().iter().map(|m| m.id.clone()).collect();
+        assert_eq!(ids, expected);
+        assert!(!ids.is_empty());
+        assert!(ids.iter().any(|id| id == "claude-haiku-4-5"));
+        assert!(ids.iter().any(|id| id == "gpt-5"));
     }
 }

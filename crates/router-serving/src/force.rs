@@ -82,3 +82,112 @@ pub fn resolve_force_model(
         }),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use router_core::{
+        Candidates, Capabilities, Catalog, Model, Pricing, ProviderBinding, Request, Source,
+        StaticCatalog,
+    };
+    use std::collections::HashSet;
+
+    fn force_turn(model_id: &str) -> TurnRequest {
+        TurnRequest::new(Request {
+            force_model: Some(model_id.into()),
+            candidates: Candidates {
+                models: vec![model_id.into()],
+                ..Candidates::default()
+            },
+            ..Request::default()
+        })
+    }
+
+    #[test]
+    fn force_honours_eligible_static_model() {
+        let turn = force_turn("gpt-4.1-mini");
+        let decision = resolve_force_model(&StaticCatalog, &turn)
+            .unwrap()
+            .expect("forced");
+        assert_eq!(decision.model, "gpt-4.1-mini");
+        assert_eq!(decision.provider, "openai");
+        assert_eq!(decision.reason, "force_model");
+    }
+
+    #[test]
+    fn force_rejects_when_provider_disabled() {
+        let mut turn = force_turn("claude-haiku-4-5");
+        turn.enabled_providers = Some(HashSet::from(["openai".to_string()]));
+        let err = resolve_force_model(&StaticCatalog, &turn).unwrap_err();
+        assert!(matches!(err, ServingError::ForceModelExcluded { .. }));
+    }
+
+    #[test]
+    fn force_rejects_missing_image_or_tool_capability() {
+        let model = Model {
+            id: "no-caps".into(),
+            source: Source::ClosedSource,
+            tier: router_core::Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities {
+                supports_images: false,
+                supports_tools: false,
+                ..Capabilities::default()
+            },
+            providers: vec![ProviderBinding::primary("openai", Pricing::new(0.1, 0.2))],
+        };
+        let catalog = FixedCatalog(vec![model]);
+
+        let mut images = force_turn("no-caps");
+        images.request.has_images = true;
+        assert!(matches!(
+            resolve_force_model(&catalog, &images),
+            Err(ServingError::ForceModelIncapable { reason, .. }) if reason == "images"
+        ));
+
+        let mut tools = force_turn("no-caps");
+        tools.request.has_tools = true;
+        assert!(matches!(
+            resolve_force_model(&catalog, &tools),
+            Err(ServingError::ForceModelIncapable { reason, .. }) if reason == "tools"
+        ));
+    }
+
+    #[test]
+    fn force_succeeds_when_request_does_not_need_missing_caps() {
+        // has_tools=false / has_images=false must not fail just because the model
+        // lacks those caps (kills `has_tools && !supports` → `||`).
+        let model = Model {
+            id: "no-caps".into(),
+            source: Source::ClosedSource,
+            tier: router_core::Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities {
+                supports_images: false,
+                supports_tools: false,
+                ..Capabilities::default()
+            },
+            providers: vec![ProviderBinding::primary("openai", Pricing::new(0.1, 0.2))],
+        };
+        let catalog = FixedCatalog(vec![model]);
+        let turn = force_turn("no-caps");
+        assert!(!turn.request.has_tools);
+        assert!(!turn.request.has_images);
+        let decision = resolve_force_model(&catalog, &turn)
+            .expect("force must succeed without tool/image demand")
+            .expect("forced");
+        assert_eq!(decision.model, "no-caps");
+        assert_eq!(decision.provider, "openai");
+        assert_eq!(decision.reason, "force_model");
+    }
+
+    struct FixedCatalog(Vec<Model>);
+
+    impl Catalog for FixedCatalog {
+        fn models(&self) -> &[Model] {
+            &self.0
+        }
+    }
+}

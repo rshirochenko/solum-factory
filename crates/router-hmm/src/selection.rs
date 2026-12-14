@@ -330,4 +330,165 @@ mod tests {
         .unwrap();
         assert_eq!(arm.provider, "openai");
     }
+
+    #[test]
+    fn target_tier_maps_each_complexity_band() {
+        assert_eq!(target_tier(ComplexityTier::Low), Tier::Low);
+        assert_eq!(target_tier(ComplexityTier::Mid), Tier::Mid);
+        assert_eq!(target_tier(ComplexityTier::High), Tier::High);
+    }
+
+    #[test]
+    fn effective_alpha_clamps_and_falls_with_cost_sensitivity() {
+        // Neutral bias, zero cost → bias itself (above floor).
+        assert!((effective_alpha(0.70, 0.0) - 0.70).abs() < 1e-12);
+        // Higher cost sensitivity lowers alpha: 0.70 * (1 - 0.55*1) = 0.315
+        assert!((effective_alpha(0.70, 1.0) - 0.315).abs() < 1e-12);
+        assert!(effective_alpha(0.70, 1.0) < effective_alpha(0.70, 0.0));
+        // Out-of-range inputs clamp before multiply; product then hits the 0.95 ceiling.
+        assert!((effective_alpha(2.0, -1.0) - 0.95).abs() < 1e-12);
+        // Floor / ceiling on the product.
+        assert!((effective_alpha(0.0, 1.0) - 0.05).abs() < 1e-12);
+        assert!((effective_alpha(1.0, 0.0) - 0.95).abs() < 1e-12);
+        // Must not collapse to the constant 1.0 mutant.
+        assert!(effective_alpha(0.5, 0.5) < 0.99);
+    }
+
+    #[test]
+    fn score_prefers_cheaper_when_cost_sensitive_and_quality_when_not() {
+        let cheap = StaticCatalog.by_id("gpt-4.1-nano").unwrap();
+        let pricey = StaticCatalog.by_id("gpt-5").unwrap();
+        let cheap_price = &cheap.providers[0].price;
+        let pricey_price = &pricey.providers[0].price;
+        let max_price = blended_price_usd(pricey_price).max(blended_price_usd(cheap_price));
+
+        let cost_sensitive = facts(ComplexityTier::Low, 0.95, 0.2);
+        let cheap_score =
+            score_components(cheap, cheap_price, &cost_sensitive, 0.55, max_price).total;
+        let pricey_score =
+            score_components(pricey, pricey_price, &cost_sensitive, 0.55, max_price).total;
+        assert!(
+            cheap_score > pricey_score,
+            "cost-sensitive Low should prefer cheap ({cheap_score}) over pricey ({pricey_score})"
+        );
+
+        let quality_first = facts(ComplexityTier::High, 0.05, 0.05);
+        let cheap_q = score_components(cheap, cheap_price, &quality_first, 0.9, max_price).total;
+        let pricey_q = score_components(pricey, pricey_price, &quality_first, 0.9, max_price).total;
+        assert!(
+            pricey_q > cheap_q,
+            "quality-first High should prefer high-tier ({pricey_q}) over cheap ({cheap_q})"
+        );
+
+        // Adjacent-tier quality must stay above the far-tier floor (kills deleted delta==1 arm).
+        let mid = StaticCatalog.by_id("gpt-4.1").unwrap();
+        let mid_components = score_components(
+            mid,
+            &mid.providers[0].price,
+            &facts(ComplexityTier::High, 0.1, 0.1),
+            0.85,
+            max_price,
+        );
+        assert!((mid_components.quality - 0.55).abs() < 1e-12);
+    }
+
+    #[test]
+    fn select_first_model_skips_hard_and_automatic_exclusions() {
+        let mut candidates = Candidates {
+            models: vec![
+                "banned-hard".into(),
+                "banned-auto".into(),
+                "gpt-4.1-nano".into(),
+            ],
+            ..Candidates::default()
+        };
+        candidates.excluded_models = HashSet::from(["banned-hard".into()]);
+        candidates.automatic_excluded_models = HashSet::from(["banned-auto".into()]);
+
+        assert_eq!(select_first_model(&candidates).unwrap(), "gpt-4.1-nano");
+
+        // If hard-filter and automatic checks were OR'd incorrectly / negated away,
+        // the first banned id would leak through.
+        candidates.models = vec!["banned-hard".into(), "banned-auto".into()];
+        assert_eq!(
+            select_first_model(&candidates).unwrap_err(),
+            HmmError::NoCandidates
+        );
+    }
+
+    #[test]
+    fn select_arm_earlier_roster_wins_exact_score_ties() {
+        // Two identical low-tier OpenAI nanos-style arms are not in catalog, so force a
+        // tiny candidate list of same-tier models and assert stable first-index wins.
+        let candidates = Candidates {
+            models: vec!["gpt-5-nano".into(), "gpt-4.1-nano".into()],
+            preferred_provider: Some("openai".into()),
+            ..Candidates::default()
+        };
+        let arm = select_arm(
+            &StaticCatalog,
+            &candidates,
+            &facts(ComplexityTier::Low, 0.9, 0.5),
+            0.5,
+        )
+        .unwrap();
+        // Both Low tier / similar pricing; roster order must prefer the earlier id.
+        assert_eq!(arm.model, "gpt-5-nano");
+
+        // Reverse roster: earlier index still wins when scores tie.
+        let reversed = Candidates {
+            models: vec!["gpt-4.1-nano".into(), "gpt-5-nano".into()],
+            preferred_provider: Some("openai".into()),
+            ..Candidates::default()
+        };
+        let arm_rev = select_arm(
+            &StaticCatalog,
+            &reversed,
+            &facts(ComplexityTier::Low, 0.9, 0.5),
+            0.5,
+        )
+        .unwrap();
+        assert_eq!(arm_rev.model, "gpt-4.1-nano");
+    }
+
+    #[test]
+    fn blended_price_orders_same_tier_arms_under_cost_pressure() {
+        // Both Low tier; nano is cheaper than mini. Cost-sensitive selection must
+        // pick the cheaper arm (kills blended_price / score comparison survivors).
+        let nano = StaticCatalog.by_id("gpt-4.1-nano").unwrap();
+        let mini = StaticCatalog.by_id("gpt-4.1-mini").unwrap();
+        let nano_price = blended_price_usd(&nano.providers[0].price);
+        let mini_price = blended_price_usd(&mini.providers[0].price);
+        assert!(
+            nano_price < mini_price,
+            "fixture requires nano cheaper than mini ({nano_price} vs {mini_price})"
+        );
+
+        let candidates = Candidates {
+            // Put the expensive arm first so roster order alone would pick mini.
+            models: vec!["gpt-4.1-mini".into(), "gpt-4.1-nano".into()],
+            preferred_provider: Some("openai".into()),
+            ..Candidates::default()
+        };
+        let arm = select_arm(
+            &StaticCatalog,
+            &candidates,
+            &facts(ComplexityTier::Low, 0.95, 0.2),
+            0.55,
+        )
+        .unwrap();
+        assert_eq!(arm.model, "gpt-4.1-nano");
+
+        // Score components must also prefer cheaper under the same facts.
+        let max_price = mini_price.max(nano_price);
+        let facts = facts(ComplexityTier::Low, 0.95, 0.2);
+        let nano_score =
+            score_components(nano, &nano.providers[0].price, &facts, 0.55, max_price).total;
+        let mini_score =
+            score_components(mini, &mini.providers[0].price, &facts, 0.55, max_price).total;
+        assert!(
+            nano_score > mini_score,
+            "cheaper same-tier arm must outscore ({nano_score} vs {mini_score})"
+        );
+    }
 }

@@ -605,13 +605,18 @@ mod tests {
     fn classifies_retryable_and_non_retryable_statuses() {
         let policy = FailoverPolicy::default();
         assert!(policy.is_retryable_status(429));
+        assert!(policy.is_retryable_status(408));
         assert!(policy.is_retryable_status(503));
         assert!(policy.is_retryable_status(529));
         assert!(policy.is_retryable_status(500));
         assert!(!policy.is_retryable_status(400));
         assert!(!policy.is_retryable_status(401));
+        assert!(!policy.is_retryable_status(402));
         assert!(!policy.is_retryable_status(403));
         assert!(!policy.is_retryable_status(404));
+        assert!(!policy.is_retryable_status(418));
+        assert_eq!(policy.classify_status(400), FailoverClass::NonRetryable);
+        assert_eq!(policy.classify_status(429), FailoverClass::Retryable);
     }
 
     #[test]
@@ -620,6 +625,16 @@ mod tests {
         assert!(policy.is_retryable_error(&AttemptError::Timeout));
         assert!(policy.is_retryable_error(&AttemptError::Network("reset".into())));
         assert!(!policy.is_retryable_error(&AttemptError::from_status(400, "bad")));
+        assert!(!policy.is_retryable_error(&AttemptError::Committed));
+    }
+
+    #[test]
+    fn attempt_error_status_mapping() {
+        assert_eq!(AttemptError::from_status(503, "down").status(), Some(503));
+        assert_eq!(AttemptError::Timeout.status(), Some(504));
+        assert_eq!(AttemptError::Committed.status(), None);
+        assert_eq!(AttemptError::Network("x".into()).status(), None);
+        assert_eq!(AttemptError::Other("x".into()).status(), None);
     }
 
     #[tokio::test]
@@ -765,7 +780,7 @@ mod tests {
             .await
             .expect_err("exhausted");
 
-        match err {
+        match &err {
             FailoverError::Exhausted {
                 attempts: 2,
                 failed_models,
@@ -773,11 +788,23 @@ mod tests {
             } => {
                 assert_eq!(
                     failed_models,
-                    vec!["claude-haiku-4-5".to_string(), "gpt-4.1-mini".to_string()]
+                    &["claude-haiku-4-5".to_string(), "gpt-4.1-mini".to_string()]
                 );
             }
             other => panic!("unexpected {other:?}"),
         }
+        assert_eq!(err.attempts(), 2);
+        assert_eq!(
+            err.failed_models(),
+            &["claude-haiku-4-5".to_string(), "gpt-4.1-mini".to_string()]
+        );
+        assert!(matches!(
+            err.last_error(),
+            Some(AttemptError::Status { status: 503, .. })
+        ));
+        assert_eq!(FailoverError::EmptyPlan.attempts(), 0);
+        assert!(FailoverError::EmptyPlan.failed_models().is_empty());
+        assert!(FailoverError::EmptyPlan.last_error().is_none());
     }
 
     #[tokio::test]

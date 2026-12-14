@@ -384,6 +384,42 @@ def main() -> int:
     if fuzz_skill and not (ROOT / fuzz_skill / "SKILL.md").is_file():
         errors.append(f"x-pstack.fuzzVerifySkill: missing {fuzz_skill}/SKILL.md")
 
+    # Mutation testing gate (cargo-mutants): skill, script, config, thresholds.
+    mutation = x_pstack.get("mutationVerify")
+    if mutation is not None:
+        if not isinstance(mutation, dict):
+            errors.append("x-pstack.mutationVerify: must be a mapping")
+        else:
+            m_skill = mutation.get("skill")
+            if not m_skill or not (ROOT / m_skill / "SKILL.md").is_file():
+                errors.append(
+                    f"x-pstack.mutationVerify.skill: missing {m_skill}/SKILL.md"
+                    if m_skill
+                    else "x-pstack.mutationVerify.skill: required"
+                )
+            for key in ("script", "config", "thresholds", "report", "workflow"):
+                rel = mutation.get(key)
+                if not rel:
+                    errors.append(f"x-pstack.mutationVerify.{key}: required")
+                elif not (ROOT / rel).is_file():
+                    errors.append(f"x-pstack.mutationVerify.{key}: missing {rel}")
+            tool_ver = mutation.get("toolVersion")
+            if tool_ver is not None and not isinstance(tool_ver, str):
+                errors.append("x-pstack.mutationVerify.toolVersion: must be a string")
+            pkgs = mutation.get("criticalPackages")
+            if pkgs is not None:
+                if not isinstance(pkgs, list) or not pkgs:
+                    errors.append(
+                        "x-pstack.mutationVerify.criticalPackages: non-empty list required"
+                    )
+                else:
+                    for pkg in pkgs:
+                        if not (ROOT / "crates" / str(pkg)).is_dir():
+                            errors.append(
+                                f"x-pstack.mutationVerify.criticalPackages: unknown crate {pkg!r}"
+                            )
+
+
     # Upstream sync (weave-os/router → Solum): state file, skill, checker, Gate models.
     upstream = x_pstack.get("upstreamSync")
     if upstream is not None:

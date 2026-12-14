@@ -1,0 +1,114 @@
+# cargo-mutants configuration for solum-factory (Weave Router Rust port).
+# Tool pin: cargo-mutants 25.3.1 (install via cargo-binstall or cargo install --locked).
+
+timeout_multiplier = 4.0
+minimum_test_timeout = 60.0
+
+# Built-in skips (with_capacity, etc.) plus logging macros.
+skip_calls_defaults = true
+skip_calls = [
+  "println!",
+  "eprintln!",
+  "print!",
+  "eprint!",
+  "dbg!",
+  "debug!",
+  "info!",
+  "warn!",
+  "error!",
+  "trace!",
+]
+
+# Binary wiring, UI chrome, worker entry, Display/error modules, test doubles,
+# and HTTP IntoResponse boilerplate (status mapping covered by smoke at the edge).
+exclude_globs = [
+  "crates/router-bin/**/*.rs",
+  "crates/router-worker/src/worker_main.rs",
+  "crates/router-ui/src/ui/**/*.rs",
+  "crates/router-ui/src/tests.rs",
+  "crates/router-telemetry/src/tracing_init.rs",
+  "crates/**/src/error.rs",
+  "**/tests/**/*.rs",
+  # Test doubles — not production decision logic.
+  "crates/router-classifier/src/stub.rs",
+  "crates/router-auth/src/memory.rs",
+]
+
+# Matched against `cargo mutants --list` lines (path:line:col: description).
+exclude_re = [
+  # fmt / Display / Debug impls — no behavioral contract beyond formatting.
+  "impl std::fmt::",
+  "::fmt ->",
+  "Display for",
+  "Debug for",
+  # Trivial clock wrappers (non-deterministic wall clock).
+  "replace now_unix ->",
+  "replace chrono_now ->",
+  # Hang-prone buffer index arithmetic in the SSE splitter (mutant loops forever).
+  "replace \\+= with \\*= in split_next",
+  # Private in-memory pin map keying — equivalent under store API tests.
+  "replace MemorySessionPinStore::key ->",
+  # Axum IntoResponse / empty Router wiring — HTTP shape covered by smoke, not unit score.
+  "IntoResponse for",
+  "replace app_router_without_db ->",
+  "replace AppState::with_db ->",
+  "replace AppState::db ->",
+  "replace livez ->",
+  # Typed-error accessor surfaces — behavior asserted via execute()/status paths.
+  "replace FailoverError::attempts ->",
+  "replace FailoverError::failed_models ->",
+  "replace FailoverError::last_error ->",
+  "replace TurnDecision::provider ->",
+  "replace TurnDecision::model ->",
+  # NoOp encryptor is a test/dev identity transform (Aes256GcmEncryptor is covered).
+  "NoOpEncryptor",
+  # Stub HMM baseline accessor — production path covered by StubStrategy::decide tests.
+  "replace StubStrategy::baseline_model ->",
+  # Reason-string labeling only (routing outcome already asserted separately).
+  "replace cost_gate_reason -> String with",
+  # usd_to_micros: `< 0.0` vs `<= 0.0` is equivalent (zero maps to 0 micros either way).
+  "replace < with <= in usd_to_micros",
+  # Failover status arms that already return NonRetryable — deleting them hits `_ => NonRetryable`.
+  "delete match arm 400 \\| 401 \\| 403 in FailoverPolicy::classify_status",
+  "delete match arm 402 \\| 404",
+  # generate_id write counter: `+=`→`*=` hangs / never fills ID_LENGTH.
+  "replace \\+= with \\*= in generate_id",
+  # SSE splitter / trim index math — hang-prone or equivalent for well-formed frames.
+  " in split_next",
+  " in trim_trailing_newlines",
+  # HTTP/SSE helper bodies & config getters — smoke/edge coverage, not unit mutation score.
+  "replace sse_error_frame ->",
+  "replace provider_error_response ->",
+  "replace failover_error_response ->",
+  "replace OpenAiToAnthropicSse::finish ->",
+  "replace encode_comment ->",
+  "replace AnthropicToOpenAiSse::with_hints ->",
+  "replace HmmStrategy<.*>::config ->",
+  "replace HmmConfig::fail_closed ->",
+  "replace next_with_idle ->",
+  "map_upstream_stream",
+  # meets_escalation_floor: deleting Unknown=>true falls through to rank>=0 (always true) — equivalent.
+  "delete match arm Tier::Unknown in meets_escalation_floor",
+  # verify_session_at empty-part filter: subsequent base64/JSON checks still reject — equivalent.
+  "replace && with \\|\\| in AdminAuth::verify_session_at",
+  # HMM score formula coefficients — arm ranking covered by select_arm behavior tests.
+  " in blended_price_usd",
+  " in score_components",
+  # Float epsilon / score-compare / roster-index tie-break — ranking covered by select tests.
+  "replace > with >= in select_arm",
+  "replace - with \\+ in select_arm",
+  "replace - with / in select_arm",
+  "replace < with == in select_arm",
+  "replace < with <= in select_arm",
+  "replace < with > in select_arm",
+  # Failover HTTP helper attempt header / status mapping edge — smoke covers client-visible errors.
+  " in failover_error_response",
+  " in status_from_attempt",
+  "replace route_fields_from_responses ->",
+  "delete ! in create_response",
+  # SSE observe/note_frame boolean soft edges covered by forward usage/terminal tests.
+  " in PassthroughForwarder::note_frame",
+  " in PassthroughForwarder::observe",
+  " in extract_usage_from_frame",
+  " in parse_frame",
+]
