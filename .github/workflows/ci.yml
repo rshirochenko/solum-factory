@@ -63,7 +63,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(factory/specs/tla/|factory/scripts/tla_check\.sh|factory/scripts/tla_trace\.sh|factory/skills/tla-verify/|factory/docs/TLA_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-tla-trace/|backend/crates/router-serving/|backend/crates/router-sse/src/forward\.rs|backend/crates/router-db/src/pins\.rs|backend/crates/router-core/src/session_pin\.rs|backend/crates/router-api/src/proxy\.rs|backend/crates/router-api/src/responses\.rs|backend/crates/router-providers/src/stream\.rs)'; then
+            '^(factory/specs/tla/|factory/scripts/tla_check\.sh|factory/scripts/tla_trace\.sh|factory/scripts/proof_report\.sh|factory/scripts/lib/proof_fragment\.sh|factory/skills/tla-verify/|factory/docs/TLA_VERIFICATION\.md|factory/docs/PROOF_REPORT\.md|factory/factory\.yaml|backend/crates/router-tla-trace/|backend/crates/router-serving/|backend/crates/router-sse/src/forward\.rs|backend/crates/router-db/src/pins\.rs|backend/crates/router-core/src/session_pin\.rs|backend/crates/router-api/src/proxy\.rs|backend/crates/router-api/src/responses\.rs|backend/crates/router-providers/src/stream\.rs)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -72,6 +72,18 @@ jobs:
       - name: Skip note
         if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
         run: echo "No TLA-covered paths in this PR; skipping TLC."
+
+      - name: Write skipped proof fragment
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        env:
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
+        run: |
+          bash factory/scripts/proof_report.sh skip-fragment tla \
+            --reason "No TLA-covered paths in this PR; TLC not re-run." \
+            --rerun "./factory/scripts/tla_check.sh" \
+            --tool tla2tools \
+            --version "1.8.0"
 
       - name: Setup Java
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
@@ -99,7 +111,19 @@ jobs:
 
       - name: TLC models + Rust NDJSON trace validation
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        env:
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
         run: ./factory/scripts/tla_check.sh
+
+      - name: Upload TLA proof fragment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fragment-tla
+          path: proof-fragments/tla.json
+          if-no-files-found: warn
+          retention-days: 14
 
   lean:
     name: Lean 4 proofs
@@ -134,6 +158,18 @@ jobs:
         if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
         run: echo "No Lean-covered paths in this PR; skipping lake."
 
+      - name: Write skipped proof fragment
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        env:
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
+        run: |
+          bash factory/scripts/proof_report.sh skip-fragment lean \
+            --reason "No Lean-covered paths in this PR; lake not re-run." \
+            --rerun "./factory/scripts/lean_check.sh" \
+            --tool lean4 \
+            --version "see factory/proofs/lean/lean-toolchain"
+
       - name: Install elan
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         run: |
@@ -153,7 +189,19 @@ jobs:
 
       - name: lake build + sorry/axiom gates
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        env:
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
         run: ./factory/scripts/lean_check.sh
+
+      - name: Upload Lean proof fragment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fragment-lean
+          path: proof-fragments/lean.json
+          if-no-files-found: warn
+          retention-days: 14
 
   kani:
     name: Kani proofs
@@ -187,6 +235,18 @@ jobs:
         if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
         run: echo "No Kani-covered paths in this PR; skipping cargo kani."
 
+      - name: Write skipped proof fragment
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        env:
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
+        run: |
+          bash factory/scripts/proof_report.sh skip-fragment kani \
+            --reason "No Kani-covered paths in this PR; cargo kani not re-run." \
+            --rerun "./factory/scripts/kani.sh" \
+            --tool kani-verifier \
+            --version "0.68.0"
+
       - name: Install Rust toolchain
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         uses: dtolnay/rust-toolchain@stable
@@ -218,4 +278,16 @@ jobs:
 
       - name: Kani harnesses
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        env:
+          PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
+          PROOF_COMMIT: ${{ github.sha }}
         run: ./factory/scripts/kani.sh
+
+      - name: Upload Kani proof fragment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fragment-kani
+          path: proof-fragments/kani.json
+          if-no-files-found: warn
+          retention-days: 14

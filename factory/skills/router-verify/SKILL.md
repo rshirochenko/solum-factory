@@ -82,6 +82,9 @@ For routing / failover / cost / classifier / HMM / SSE / auth changes, also run
 `factory/skills/mutation-verify` (`./factory/scripts/mutants.sh diff` on PRs,
 `./factory/scripts/mutants.sh full` for baselines). See `factory/docs/MUTATION_TESTING.md`.
 
+Per-PR sticky aggregate evidence: `./factory/scripts/proof_report.sh` +
+`.github/workflows/proof-report.yml` (see `factory/docs/PROOF_REPORT.md`).
+
 ## Explicit non-goals
 
 - Do **not** run `npm`, `pnpm`, `yarn`, or Node for product verification.

@@ -14,6 +14,9 @@ FACTORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$FACTORY_ROOT/.." && pwd)"
 cd "$ROOT"
 
+# shellcheck source=lib/proof_fragment.sh
+source "$FACTORY_ROOT/scripts/lib/proof_fragment.sh"
+
 TARGETS=(
   sse_parser
   aes_gcm_decrypt
@@ -25,6 +28,47 @@ TARGETS=(
 
 SMOKE_SECS="${FUZZ_SMOKE_SECS:-60}"
 NIGHTLY_TOOLCHAIN="${FUZZ_NIGHTLY_TOOLCHAIN:-nightly}"
+FUZZ_FRAGMENT_ROWS="$(mktemp)"
+trap 'rm -f "$FUZZ_FRAGMENT_ROWS"' EXIT
+
+record_fuzz_target() {
+  local name="$1" secs="$2" result="$3"
+  proof_fragment_enabled || return 0
+  jq -n --arg name "$name" --argjson secs "$secs" --arg result "$result" \
+    '{name:$name, secs:$secs, result:$result}' >>"$FUZZ_FRAGMENT_ROWS"
+}
+
+write_fuzz_fragment() {
+  local status="$1"
+  proof_fragment_enabled || return 0
+  local targets
+  if [[ -s "$FUZZ_FRAGMENT_ROWS" ]]; then
+    targets="$(jq -s '.' "$FUZZ_FRAGMENT_ROWS")"
+  else
+    targets='[]'
+  fi
+  local fuzz_ver
+  fuzz_ver="$(cargo +"$NIGHTLY_TOOLCHAIN" fuzz --version 2>/dev/null | head -1 || true)"
+  local body
+  body="$(jq -n \
+    --arg status "$status" \
+    --arg rerun "./factory/scripts/fuzz.sh smoke" \
+    --arg version "$fuzz_ver" \
+    --argjson targets "$targets" \
+    '{
+      status: $status,
+      summary: (if $status == "pass" then
+        ("fuzz smoke ok (" + ($targets|length|tostring) + " targets)")
+      else
+        "fuzz smoke failed"
+      end),
+      rerun: $rerun,
+      tool: {name: "cargo-fuzz", version: $version},
+      details: {targets: $targets, smoke_secs: '"$SMOKE_SECS"'},
+      artifact_hashes: {}
+    }')"
+  write_proof_fragment "fuzz" "$body"
+}
 
 ensure_toolchain() {
   if ! command -v rustup >/dev/null 2>&1; then
@@ -87,9 +131,25 @@ case "$cmd" in
     ;;
   smoke)
     ensure_toolchain
+    fuzz_failed=0
     for t in "${TARGETS[@]}"; do
+      set +e
       run_target "$t" "$SMOKE_SECS"
+      rc=$?
+      set -e
+      if [[ "$rc" -eq 0 ]]; then
+        record_fuzz_target "$t" "$SMOKE_SECS" "pass"
+      else
+        record_fuzz_target "$t" "$SMOKE_SECS" "fail"
+        fuzz_failed=1
+      fi
     done
+    if [[ "$fuzz_failed" -ne 0 ]]; then
+      write_fuzz_fragment "fail"
+      echo "fuzz smoke: FAILED" >&2
+      exit 1
+    fi
+    write_fuzz_fragment "pass"
     echo "fuzz smoke: ok (${#TARGETS[@]} targets × ${SMOKE_SECS}s)"
     ;;
   *)

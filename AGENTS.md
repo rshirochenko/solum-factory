@@ -51,5 +51,8 @@ cargo deny check advisories bans licenses sources
 cargo audit
 ```
 
+Per-PR sticky proof report (TLA / Lean / Kani / fuzz / mutants): `factory/docs/PROOF_REPORT.md`,
+`.github/workflows/proof-report.yml`, `./factory/scripts/proof_report.sh`.
+
 No `npm` / Node. No Python HMM sidecars. Smoke uses wiremock (no live provider keys).
 Security: `deny.toml` + `.github/workflows/security.yml` (see `factory/docs/SECURITY_SCANNING.md`).
