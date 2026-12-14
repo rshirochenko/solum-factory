@@ -27,8 +27,9 @@ if ! grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' "$tmp"; then
 fi
 echo "healthz ok"
 
-# /validate: Workers Free may run "open validate" (200) when ROUTER_KEY is unset,
-# or require a key (401). Both prove the route is live.
+# /validate: Workers Free may run "open validate" (200) when ROUTER_API_KEY is unset,
+# or require a key (401). Both prove the route is live. /v1/route and provider
+# proxies fail closed when ROUTER_API_KEY is unset (not probed here).
 code="$(curl -sS --max-time "${TIMEOUT_SECS}" -o "$tmp" -w '%{http_code}' \
   "${BASE_URL}/validate" || true)"
 case "$code" in
