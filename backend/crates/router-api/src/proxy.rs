@@ -17,7 +17,7 @@ use router_core::{add_cost_micros, Catalog};
 use router_providers::{ProviderByteStream, ProviderError};
 use router_sse::{
     map_upstream_stream, passthrough_with_persist, AnthropicToOpenAiSse, OpenAiToAnthropicSse,
-    PassthroughForwarder, SseError, StreamTelemetry, DEFAULT_SSE_IDLE_TIMEOUT,
+    SseError, StreamTelemetry, DEFAULT_SSE_IDLE_TIMEOUT,
 };
 use router_telemetry::{TelemetryRecord, TelemetrySink};
 use router_translate::{
@@ -506,12 +506,9 @@ fn estimate_stream_cost_micros(
     let Some(entry) = catalog.by_id(model) else {
         return 0;
     };
-    let Some(binding) = entry
-        .providers
-        .iter()
-        .find(|b| b.provider == provider)
-        .or_else(|| entry.primary_binding())
-    else {
+    // Exact provider match only — no primary-binding fallback (keeps `==` vs `!=`
+    // distinguishable under mutation testing).
+    let Some(binding) = entry.providers.iter().find(|b| b.provider == provider) else {
         return 0;
     };
     let input = i64::try_from(usage.input_tokens).unwrap_or(i64::MAX);
@@ -552,117 +549,23 @@ where
     P: FnMut(&[u8]) -> Result<Vec<Bytes>, SseError> + Send + 'static,
     F: FnMut() -> Result<Vec<Bytes>, SseError> + Send + 'static,
 {
-    let observer = Arc::new(Mutex::new(PassthroughForwarder::new()));
-    let observe_push = Arc::clone(&observer);
-    let mut push = push;
-    let mapped = map_upstream_stream(
-        upstream,
-        idle,
-        move |chunk| {
-            let _ = observe_push
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .observe(Bytes::copy_from_slice(chunk));
-            push(chunk)
-        },
-        finish,
-    )
-    .map(|item| {
+    // Observe + persist on the upstream wire format (same lifecycle as passthrough),
+    // then translate frames for the client. Idle is enforced once upstream.
+    let observed: Pin<Box<dyn Stream<Item = Result<Bytes, SseError>> + Send>> = Box::pin(
+        passthrough_with_persist(upstream, idle, move |_reason, telemetry, records| {
+            if let Some(ctx) = persist {
+                spawn_stream_telemetry(ctx, telemetry, records);
+            }
+        }),
+    );
+    // Upstream idle already applied; use a large idle here so translate drain is not cut short.
+    map_upstream_stream(observed, Duration::from_secs(60 * 60), push, finish).map(|item| {
         let out = match item {
             Ok(bytes) => bytes,
             Err(err) => Bytes::from(sse_error_frame(&err)),
         };
         Ok::<Bytes, Infallible>(out)
-    });
-    persist_guard_stream(mapped, observer, persist)
-}
-
-/// Ensures translate streams also call `TelemetrySink::record` exactly once.
-fn persist_guard_stream<S>(
-    inner: S,
-    observer: Arc<Mutex<PassthroughForwarder>>,
-    persist: Option<StreamPersistCtx>,
-) -> impl Stream<Item = Result<Bytes, Infallible>> + Send
-where
-    S: Stream<Item = Result<Bytes, Infallible>> + Send + 'static,
-{
-    let inner: Pin<Box<dyn Stream<Item = Result<Bytes, Infallible>> + Send>> = Box::pin(inner);
-    futures_util::stream::unfold(
-        TranslatePersistState {
-            inner: Some(inner),
-            observer,
-            persist,
-            eof_seen: false,
-        },
-        |mut state| async move {
-            let stream = state.inner.as_mut()?;
-            match stream.next().await {
-                Some(item) => Some((item, state)),
-                None => {
-                    state.finish_eof();
-                    None
-                }
-            }
-        },
-    )
-}
-
-type InfallibleByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, Infallible>> + Send>>;
-
-struct TranslatePersistState {
-    inner: Option<InfallibleByteStream>,
-    observer: Arc<Mutex<PassthroughForwarder>>,
-    persist: Option<StreamPersistCtx>,
-    eof_seen: bool,
-}
-
-impl TranslatePersistState {
-    fn finish_eof(&mut self) {
-        if self.eof_seen {
-            return;
-        }
-        self.eof_seen = true;
-        let mut guard = self
-            .observer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !guard.ended() {
-            let _ = guard.finish();
-        }
-        let records = guard.records();
-        let telemetry = guard.telemetry().clone();
-        drop(guard);
-        if let Some(ctx) = self.persist.take() {
-            spawn_stream_telemetry(ctx, telemetry, records);
-        }
-    }
-
-    fn finish_disconnect(&mut self) {
-        if self.eof_seen {
-            return;
-        }
-        self.eof_seen = true;
-        let mut guard = self
-            .observer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !guard.ended() {
-            guard.note_disconnect();
-        }
-        let records = guard.records();
-        let telemetry = guard.telemetry().clone();
-        drop(guard);
-        if let Some(ctx) = self.persist.take() {
-            spawn_stream_telemetry(ctx, telemetry, records);
-        }
-    }
-}
-
-impl Drop for TranslatePersistState {
-    fn drop(&mut self) {
-        self.finish_disconnect();
-        self.inner = None;
-    }
+    })
 }
 
 fn sse_error_frame(err: &SseError) -> Vec<u8> {
@@ -1377,8 +1280,78 @@ mod tests {
         assert_eq!(rows[0].model, "gpt-4.1-mini");
         assert_eq!(rows[0].input_tokens, 9);
         assert_eq!(rows[0].output_tokens, 2);
-        assert!(rows[0].cost_micros >= 0);
+        // gpt-4.1-mini @ openai: $0.40/$1.60 per 1M → 4 + 3 = 7 micros.
+        assert_eq!(rows[0].cost_micros, 7);
         assert_eq!(rows[0].span_type, "request");
+    }
+
+    /// Translate-path streams must also persist usage once (issue #42).
+    #[tokio::test]
+    async fn translate_stream_persists_usage_telemetry_once() {
+        let env = test_env().await;
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_u\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-4-5\",\"content\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":5,\"output_tokens\":3}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&env.anthropic_mock)
+            .await;
+
+        let response = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .header(&X_SESSION_ID, "sess-translate-42")
+                    .body(Body::from(
+                        r#"{"model":"claude-haiku-4-5","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        assert!(body.contains("data: [DONE]") || body.contains("chat.completion.chunk"));
+
+        tokio::task::yield_now().await;
+        for _ in 0..20 {
+            if !env.telemetry.records().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let rows = env.telemetry.records().await;
+        assert_eq!(
+            rows.len(),
+            1,
+            "translate SSE must persist usage exactly once (issue #42)"
+        );
+        assert_eq!(rows[0].session_id, "sess-translate-42");
+        assert_eq!(rows[0].provider, "anthropic");
+        assert_eq!(rows[0].model, "claude-haiku-4-5");
+        assert_eq!(rows[0].input_tokens, 5);
+        assert_eq!(rows[0].output_tokens, 3);
+        // claude-haiku-4-5 @ anthropic: $1/$5 per 1M → 5 + 15 = 20 micros.
+        assert_eq!(rows[0].cost_micros, 20);
     }
 
     #[tokio::test]

@@ -454,11 +454,8 @@ where
                         Ok(Some(trailing)) => state.pending.push_back(trailing),
                         Ok(None) => {}
                         Err(err) => {
-                            if !state.forwarder.ended() {
-                                state.finalize(StreamEndReason::Eof);
-                            } else {
-                                state.take_on_end(StreamEndReason::Eof);
-                            }
+                            // `finish()` always marks end (even on flush Err).
+                            state.take_on_end(StreamEndReason::Eof);
                             state.upstream = None;
                             return Some((Err(err), state));
                         }
@@ -489,9 +486,7 @@ impl PersistPassthroughState {
     fn finalize(&mut self, reason: StreamEndReason) {
         match reason {
             StreamEndReason::Eof => {
-                if !self.forwarder.ended() {
-                    let _ = self.forwarder.finish();
-                }
+                let _ = self.forwarder.finish();
             }
             StreamEndReason::Disconnect => self.forwarder.note_disconnect(),
             StreamEndReason::Idle => self.forwarder.note_idle(),
@@ -764,6 +759,59 @@ mod tests {
                 output_tokens: 0
             })
         );
+    }
+
+    #[test]
+    fn stream_end_reason_as_str_labels() {
+        assert_eq!(StreamEndReason::Eof.as_str(), "eof");
+        assert_eq!(StreamEndReason::Disconnect.as_str(), "disconnect");
+        assert_eq!(StreamEndReason::Idle.as_str(), "idle");
+    }
+
+    #[test]
+    fn note_idle_persists_when_framed() {
+        let mut empty = PassthroughForwarder::new();
+        empty.note_idle();
+        assert!(empty.ended());
+        assert_eq!(empty.records(), 0);
+
+        let mut framed = PassthroughForwarder::new();
+        let _ = framed
+            .observe(Bytes::from_static(
+                b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n",
+            ))
+            .unwrap();
+        framed.note_idle();
+        assert_eq!(framed.records(), 1);
+    }
+
+    #[tokio::test]
+    async fn passthrough_with_persist_records_on_idle() {
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        let upstream = stream::iter(vec![Ok::<Bytes, String>(Bytes::from_static(
+            b"data: {\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\n",
+        ))])
+        .chain(futures_util::stream::pending());
+        let mut s = Box::pin(passthrough_with_persist(
+            upstream,
+            Duration::from_millis(30),
+            move |reason, tel, records| {
+                *seen_c.lock().unwrap() = Some((reason, tel.framed, records));
+            },
+        ));
+        let _ = s.next().await.unwrap().unwrap();
+        let idle = s.next().await.expect("idle error item");
+        assert!(idle.is_err());
+        drop(s);
+
+        let guard = seen.lock().unwrap();
+        let (reason, framed, records) = guard.as_ref().expect("on_end fired");
+        assert_eq!(*reason, StreamEndReason::Idle);
+        assert!(*framed);
+        assert_eq!(*records, 1);
     }
 
     #[test]
