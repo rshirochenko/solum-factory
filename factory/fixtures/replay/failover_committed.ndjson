@@ -1,0 +1,1 @@
+{"event":"Dispatch","seq":1,"node":"failover","provider":"anthropic","model":"claude-haiku-4-5","outcome":"committed_fail","attemptIdx":0,"attemptsDone":1,"firstByteCommitted":true,"switchedAfterCommit":false,"terminal":"committed","lastOutcome":"committed_fail","expected_outcome":"committed"}

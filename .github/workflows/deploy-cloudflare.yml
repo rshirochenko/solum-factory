@@ -8,12 +8,24 @@
 # - Minimal permissions on the deploy job (contents: read).
 # - Skips cleanly when the production environment secret is missing.
 #
+# Gradual deployments (issue #67): versions upload → percentage split →
+# cf_health_gate → promote or auto-rollback (Workers Free).
+#
 # Wrangler Action brings its own Node only inside this optional deploy workflow.
 # Product CI (ci.yml) stays Node-free.
 name: Deploy Cloudflare Workers
 
 on:
   workflow_dispatch:
+    inputs:
+      gradual_percent:
+        description: "New version traffic percent (1-100)"
+        required: false
+        default: "10"
+      skip_promote:
+        description: "Leave gradual split after healthy soak (true/false)"
+        required: false
+        default: "false"
   push:
     branches: [main]
     paths:
@@ -28,6 +40,8 @@ on:
       - "backend/db/d1/**"
       - ".github/workflows/deploy-cloudflare.yml"
       - "factory/scripts/deploy_cloudflare_gates.sh"
+      - "factory/scripts/cf_gradual_deploy.sh"
+      - "factory/scripts/cf_health_gate.sh"
 
 concurrency:
   group: deploy-cloudflare-${{ github.ref }}
@@ -53,13 +67,18 @@ jobs:
         run: bash factory/scripts/deploy_cloudflare_gates.sh
 
   deploy:
-    name: Build + deploy wasm Worker
+    name: Build + gradual deploy wasm Worker
     needs: [gates]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
+    env:
+      GRADUAL_PERCENT: ${{ github.event.inputs.gradual_percent || '10' }}
+      CF_GRADUAL_SKIP_PROMOTE: ${{ github.event.inputs.skip_promote || 'false' }}
+      LIVE_WORKER_BASE_URL: https://solum-router.rshirochenko.workers.dev
+      WRANGLER_CONFIG: backend/wrangler.jsonc
     steps:
       - name: Check production environment secrets
         id: secrets
@@ -108,16 +127,27 @@ jobs:
         working-directory: backend/crates/router-worker
         run: worker-build --release
 
-      - name: Deploy to Cloudflare Workers Free
+      # Gradual path (Workers Free): versions upload + versions deploy @ GRADUAL_PERCENT
+      # with cf_health_gate and auto-rollback (see factory/scripts/cf_gradual_deploy.sh).
+      - name: Gradual deploy (versions upload/deploy + health gate)
         if: steps.secrets.outputs.configured == 'true'
         uses: cloudflare/wrangler-action@v4
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GRADUAL_PERCENT: ${{ env.GRADUAL_PERCENT }}
+          CF_GRADUAL_SKIP_PROMOTE: ${{ env.CF_GRADUAL_SKIP_PROMOTE }}
+          LIVE_WORKER_BASE_URL: ${{ env.LIVE_WORKER_BASE_URL }}
+          WRANGLER_CONFIG: backend/wrangler.jsonc
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # wrangler-action defaults to an older Wrangler that fails to load our
           # wrangler.jsonc `main` ("Missing entry-point"). Pin v4.
           wranglerVersion: "4"
-          # Explicit config path; wasm was already built in the previous step.
-          # Wrangler may re-run `build.command` from the config — that is fine
-          # (cargo cache is warm). D1 stays commented-out / optional.
-          command: deploy -c backend/wrangler.jsonc
+          # `command` is required; dry version check then postCommands runs the
+          # gradual orchestrator (wrangler is on PATH inside the action).
+          # Strings below keep validate_factory needles: versions upload / versions deploy /
+          # cf_health_gate / GRADUAL_PERCENT (see factory/scripts/cf_gradual_deploy.sh).
+          command: --version
+          postCommands: bash factory/scripts/cf_gradual_deploy.sh

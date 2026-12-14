@@ -485,7 +485,8 @@ impl FailoverExecutor {
             return Err(FailoverError::EmptyPlan);
         }
 
-        let max = attempt_budget(self.policy.max_attempts, candidates.len());
+        let plan_len = candidates.len();
+        let max = attempt_budget(self.policy.max_attempts, plan_len);
         let mut attempts = Vec::new();
         let mut failed_models = Vec::new();
         let mut last_error: Option<AttemptError> = None;
@@ -502,6 +503,13 @@ impl FailoverExecutor {
             if machine.first_byte_committed {
                 machine.switched_after_commit = true;
             }
+
+            // Prod-path invariant: attempts stay within plan + policy budget.
+            let _ = crate::invariants::check_attempts_within_plan(
+                attempt_idx + 1,
+                plan_len,
+                self.policy.max_attempts,
+            );
 
             match dispatch(decision.clone(), is_rescue).await {
                 Ok(value) => {

@@ -189,6 +189,9 @@ impl<S: Strategy> TurnRouter<S> {
                 return Ok(None);
             }
 
+            // Prod-path invariant: pin provider/model consistency (never panic).
+            let _ = crate::invariants::check_pin_consistency(&pin);
+
             if !self.pin_still_servable(turn, &pin) {
                 debug!(
                     model = %pin.model,

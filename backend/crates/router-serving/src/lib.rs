@@ -11,6 +11,7 @@ pub mod error;
 pub mod failover;
 pub mod failover_machine;
 pub mod force;
+pub mod invariants;
 pub mod turn;
 pub mod types;
 
@@ -24,6 +25,10 @@ pub use failover::{
 };
 pub use failover_machine::{FailoverMachine, FailoverOutcome, FailoverTerminal};
 pub use force::resolve_force_model;
+pub use invariants::{
+    check_attempts_within_plan, check_budget_non_negative, check_pin_consistency, Invariant,
+    InvariantStatus, INVARIANT_EVENT,
+};
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
 pub use turn::TurnRouter;
 pub use types::{CostGatePolicy, TurnDecision, TurnRequest, TurnSource};

@@ -606,6 +606,151 @@ def main() -> int:
                                 f"x-pstack.mutationVerify.criticalPackages: unknown crate {pkg!r}"
                             )
 
+    # Runtime verification + safe rollout (invariants, sim, replay, gradual CF deploy).
+    runtime_v = x_pstack.get("runtimeVerification")
+    if runtime_v is None:
+        errors.append("x-pstack.runtimeVerification: required")
+    elif not isinstance(runtime_v, dict):
+        errors.append("x-pstack.runtimeVerification: must be a mapping")
+    else:
+        rv_skill = runtime_v.get("skill")
+        if not rv_skill or not (ROOT / rv_skill / "SKILL.md").is_file():
+            errors.append(
+                f"x-pstack.runtimeVerification.skill: missing {rv_skill}/SKILL.md"
+                if rv_skill
+                else "x-pstack.runtimeVerification.skill: required"
+            )
+        for key in ("script", "healthGate", "gradualDeploy", "docs", "fixtures"):
+            rel = runtime_v.get(key)
+            if not rel:
+                errors.append(f"x-pstack.runtimeVerification.{key}: required")
+                continue
+            if not (ROOT / rel).exists():
+                errors.append(f"x-pstack.runtimeVerification.{key}: missing {rel}")
+        workflow = runtime_v.get("workflow")
+        if not workflow:
+            errors.append("x-pstack.runtimeVerification.workflow: required")
+        elif not (REPO_ROOT / workflow).is_file():
+            errors.append(
+                f"x-pstack.runtimeVerification.workflow: missing {workflow}"
+            )
+        else:
+            wf_text = (REPO_ROOT / workflow).read_text(encoding="utf-8")
+            for needle in (
+                "versions upload",
+                "versions deploy",
+                "cf_health_gate",
+                "GRADUAL_PERCENT",
+            ):
+                if needle not in wf_text:
+                    errors.append(
+                        f"x-pstack.runtimeVerification.workflow: must mention {needle!r}"
+                    )
+            if any(
+                tok in wf_text
+                for tok in ("setup-node", "npm ", "pnpm ", "yarn ", "npx ")
+            ):
+                errors.append(
+                    "x-pstack.runtimeVerification.workflow: must not use Node/npm/pnpm/yarn/npx"
+                )
+        telemetry = runtime_v.get("telemetry")
+        if not isinstance(telemetry, dict):
+            errors.append("x-pstack.runtimeVerification.telemetry: required mapping")
+        else:
+            allowed = {
+                str(x) for x in (telemetry.get("allowed") or []) if x is not None
+            }
+            forbidden = {
+                str(x) for x in (telemetry.get("forbidden") or []) if x is not None
+            }
+            for need in (
+                "cloudflare-workers-observability",
+                "cloudflare-analytics-engine",
+                "posthog",
+            ):
+                if need not in allowed:
+                    errors.append(
+                        f"x-pstack.runtimeVerification.telemetry.allowed: must include {need!r}"
+                    )
+            for bad in ("opentelemetry", "prometheus"):
+                if bad not in forbidden:
+                    errors.append(
+                        f"x-pstack.runtimeVerification.telemetry.forbidden: must include {bad!r}"
+                    )
+        gradual = runtime_v.get("gradual")
+        if not isinstance(gradual, dict):
+            errors.append("x-pstack.runtimeVerification.gradual: required mapping")
+        else:
+            if gradual.get("platform") != "cloudflare-workers-free":
+                errors.append(
+                    "x-pstack.runtimeVerification.gradual.platform: "
+                    "must be cloudflare-workers-free"
+                )
+            if gradual.get("healthGate") is not True:
+                errors.append(
+                    "x-pstack.runtimeVerification.gradual.healthGate: must be true"
+                )
+            if gradual.get("autoRollback") is not True:
+                errors.append(
+                    "x-pstack.runtimeVerification.gradual.autoRollback: must be true"
+                )
+            pct = gradual.get("defaultPercent")
+            if not isinstance(pct, int) or pct < 1 or pct > 100:
+                errors.append(
+                    "x-pstack.runtimeVerification.gradual.defaultPercent: int 1..100 required"
+                )
+        checks = runtime_v.get("checks")
+        if not isinstance(checks, list) or not checks:
+            errors.append(
+                "x-pstack.runtimeVerification.checks: non-empty list required"
+            )
+        else:
+            required = {
+                "invariants",
+                "simulation",
+                "replay",
+                "feature-flags",
+                "gradual-deploy",
+            }
+            missing = sorted(required.difference(str(s) for s in checks))
+            if missing:
+                errors.append(
+                    f"x-pstack.runtimeVerification.checks: missing {missing}"
+                )
+        # Invariants + simulation + replay sources must exist.
+        inv = (
+            REPO_ROOT
+            / "backend/crates/router-serving/src/invariants.rs"
+        )
+        if not inv.is_file():
+            errors.append(
+                "x-pstack.runtimeVerification: missing "
+                "backend/crates/router-serving/src/invariants.rs"
+            )
+        for test_name in ("simulation.rs", "replay.rs"):
+            tpath = REPO_ROOT / "backend/crates/router-serving/tests" / test_name
+            if not tpath.is_file():
+                errors.append(
+                    f"x-pstack.runtimeVerification: missing tests/{test_name}"
+                )
+        fixtures = runtime_v.get("fixtures")
+        if fixtures:
+            fix_dir = ROOT / fixtures
+            ndjson = list(fix_dir.glob("*.ndjson")) if fix_dir.is_dir() else []
+            if len(ndjson) < 1:
+                errors.append(
+                    f"x-pstack.runtimeVerification.fixtures: expected *.ndjson under {fixtures}"
+                )
+        gate_ids = {
+            g.get("id")
+            for g in (x_pstack.get("verificationGates") or [])
+            if isinstance(g, dict)
+        }
+        if "runtime-verification" not in gate_ids:
+            errors.append(
+                "x-pstack.verificationGates: missing runtime-verification entry"
+            )
+
     # Static analysis: Clippy/ast-grep/DAG/machete gates (no Node; no cargo-deny dupe).
 
     # Design-by-contract + SMT routing-config + statecharts (Z3 binary; no Node).

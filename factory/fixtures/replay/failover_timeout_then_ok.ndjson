@@ -1,0 +1,2 @@
+{"event":"Dispatch","seq":1,"node":"failover","provider":"anthropic","model":"claude-haiku-4-5","outcome":"timeout","attemptIdx":0,"attemptsDone":1,"firstByteCommitted":false,"switchedAfterCommit":false,"terminal":"","lastOutcome":"timeout"}
+{"event":"Dispatch","seq":2,"node":"failover","provider":"openai","model":"gpt-4.1-mini","outcome":"success","attemptIdx":1,"attemptsDone":2,"firstByteCommitted":true,"switchedAfterCommit":false,"terminal":"","lastOutcome":"success","expected_outcome":"success"}
