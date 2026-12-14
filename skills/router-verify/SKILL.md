@@ -27,6 +27,9 @@ python3 scripts/validate_factory.py
 
 # When specs/tla or covered Rust changed (see skills/tla-verify):
 ./scripts/tla_check.sh
+
+# When proofs/lean or covered pure helpers changed (see skills/lean-verify):
+./scripts/lean_check.sh
 ```
 
 `./scripts/smoke.sh` runs the wiremock end-to-end suite
@@ -49,7 +52,8 @@ No live OpenAI / Anthropic keys are required — upstreams are `wiremock`.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same set on Linux with
 Rust stable + Python3 for `validate_factory.py` only, plus a `tla` job
-(`./scripts/tla_check.sh`, Java) on main and on PRs that touch covered paths.
+(`./scripts/tla_check.sh`, Java) and a `lean` job (`./scripts/lean_check.sh`,
+elan/lake) on main and on PRs that touch covered paths.
 Workflows must not invoke `npm` / `node` / `pnpm` / `yarn`.
 
 ## Factory / schema only

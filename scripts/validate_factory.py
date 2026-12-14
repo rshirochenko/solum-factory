@@ -293,6 +293,42 @@ def main() -> int:
     if verify_skill and not (ROOT / verify_skill / "SKILL.md").is_file():
         errors.append(f"x-pstack.verifySkill: missing {verify_skill}/SKILL.md")
 
+    # Lean 4 formal verification gate (elan/lake; no Node / no Mathlib required).
+    lean = x_pstack.get("leanVerification")
+    if lean is not None:
+        if not isinstance(lean, dict):
+            errors.append("x-pstack.leanVerification: must be a mapping")
+        else:
+            skill = lean.get("skill")
+            if not skill or not (ROOT / skill / "SKILL.md").is_file():
+                errors.append(
+                    f"x-pstack.leanVerification.skill: missing {skill}/SKILL.md"
+                    if skill
+                    else "x-pstack.leanVerification.skill: required"
+                )
+            checker = lean.get("checker")
+            if not checker or not (ROOT / checker).is_file():
+                errors.append(
+                    f"x-pstack.leanVerification.checker: missing {checker}"
+                    if checker
+                    else "x-pstack.leanVerification.checker: required"
+                )
+            proofs_root = lean.get("proofsRoot")
+            if not proofs_root or not (ROOT / proofs_root).is_dir():
+                errors.append(
+                    f"x-pstack.leanVerification.proofsRoot: missing {proofs_root}"
+                    if proofs_root
+                    else "x-pstack.leanVerification.proofsRoot: required"
+                )
+            docs = lean.get("docs")
+            if docs and not (ROOT / docs).is_file():
+                errors.append(f"x-pstack.leanVerification.docs: missing {docs}")
+            toolchain = lean.get("toolchainFile")
+            if toolchain and not (ROOT / toolchain).is_file():
+                errors.append(
+                    f"x-pstack.leanVerification.toolchainFile: missing {toolchain}"
+                )
+
     # TLA+/TLC formal verification gate (shell + Java; no Node).
     formal = x_pstack.get("formalVerification")
     if formal is not None:

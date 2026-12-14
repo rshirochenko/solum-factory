@@ -100,3 +100,54 @@ jobs:
       - name: TLC models + Rust NDJSON trace validation
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         run: ./scripts/tla_check.sh
+
+  lean:
+    name: Lean 4 proofs
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect covered paths (PRs)
+        id: filter
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          files="$(git diff --name-only "$base"..."$head" || true)"
+          echo "$files"
+          if echo "$files" | grep -Eiq \
+            '^(proofs/lean/|scripts/lean_check\.sh|skills/lean-verify/|docs/LEAN_VERIFICATION\.md|factory\.yaml|crates/router-core/src/catalog\.rs|crates/router-serving/src/failover\.rs|crates/router-serving/src/cost_gate\.rs|crates/router-hmm/src/selection\.rs|crates/router-classifier/src/heuristic\.rs|crates/router-core/tests/lean_diff_|crates/router-serving/tests/lean_diff_|crates/router-hmm/tests/lean_diff_|crates/router-classifier/tests/lean_diff_)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip note
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        run: echo "No Lean-covered paths in this PR; skipping lake."
+
+      - name: Install elan
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf |
+            sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Lean toolchain + lake build
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            proofs/lean/.lake
+          key: lean-${{ hashFiles('proofs/lean/lean-toolchain', 'proofs/lean/lakefile.toml', 'proofs/lean/lake-manifest.json') }}-${{ hashFiles('proofs/lean/**/*.lean') }}
+
+      - name: lake build + sorry/axiom gates
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        run: ./scripts/lean_check.sh

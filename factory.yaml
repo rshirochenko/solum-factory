@@ -80,6 +80,16 @@ x-pstack:
       tag: "202612012002"
       artifact: CommunityModules-deps
       sha256: 8271a0f6aeba89b4491c597a19ddf9c08e38405455d767af622d887892f4d71d
+  # Lean 4 unbounded proofs (proofs/lean) — elan/lake, no Mathlib, no Node.
+  leanVerification:
+    skill: skills/lean-verify
+    checker: scripts/lean_check.sh
+    proofsRoot: proofs/lean
+    docs: docs/LEAN_VERIFICATION.md
+    toolchainFile: proofs/lean/lean-toolchain
+    approach: faithful-models
+    noMathlib: true
+    noSorry: true
   # Mirror weave-os/router ("os-weave") releases into Solum ticket-by-ticket.
   upstreamSync:
     skill: skills/upstream-sync

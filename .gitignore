@@ -27,3 +27,6 @@ specs/tla/**/*_TTrace_*
 specs/tla/**/states/
 specs/tla/**/*.toolbox/
 .tlacache/
+
+# Lean / Lake build artifacts (toolchain pinned in proofs/lean/lean-toolchain)
+proofs/lean/.lake/
