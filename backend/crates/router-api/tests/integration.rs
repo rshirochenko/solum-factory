@@ -77,7 +77,7 @@ async fn integration_env() -> Option<IntegrationEnv> {
     .await
     .expect("ensure installation");
 
-    let raw_token = generate_routing_key();
+    let raw_token = generate_routing_key().unwrap();
     let (key_hash, key_prefix, key_suffix) = api_token_fingerprint(&raw_token);
     create_api_key(
         &pool,

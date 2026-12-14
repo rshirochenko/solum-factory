@@ -205,7 +205,9 @@ async fn openapi_live_route_and_strategies_responses_match_schema() {
         Some("sk-openai".into()),
     ));
     let store = Arc::new(MemoryAuthStore::new());
-    let key = store.issue_routing_key(Uuid::from_u128(7), "__oa__", "OpenAPI");
+    let key = store
+        .issue_routing_key(Uuid::from_u128(7), "__oa__", "OpenAPI")
+        .unwrap();
     let _ = authenticate_routing_token(store.as_ref(), &key)
         .await
         .unwrap();
