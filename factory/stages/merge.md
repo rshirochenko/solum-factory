@@ -33,3 +33,10 @@ blocker and wait for `retry`, `override-merge`, or `abandon`.
 
 Never force-push. Never merge a different SHA than the verified head without a
 fresh verify pass.
+
+## Canary PRs
+
+Never merge a PR labeled `canary`. Those are planted-defect e2e drafts owned by
+`.github/workflows/canary.yml` (`x-pstack.canary.neverMergeCanaryPrs`). Close and
+delete the branch via the canary workflow only.
+

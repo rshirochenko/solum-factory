@@ -1,0 +1,33 @@
+name: session-pin-lww-race
+description: >
+  Make MemorySessionPinStore::compare_and_swap always LWW-upsert (issue #41
+  sticky session-pin race).
+source: "#41 sticky session-pin LWW race"
+gates:
+  - id: cargo-test-proptest
+    command:
+      - cargo
+      - test
+      - -p
+      - router-core
+      - compare_and_swap_rejects_stale
+      - --
+      - --nocapture
+  - id: mutants
+    command:
+      - cargo
+      - test
+      - -p
+      - router-core
+      - compare_and_swap_rejects_recreated
+      - --
+      - --nocapture
+  - id: tla_trace
+    command:
+      - cargo
+      - test
+      - -p
+      - router-core
+      - compare_and_swap_rejects_stale
+      - --
+      - --nocapture

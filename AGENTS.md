@@ -56,3 +56,4 @@ Per-PR sticky proof report (TLA / Lean / Kani / fuzz / mutants): `factory/docs/P
 
 No `npm` / Node. No Python HMM sidecars. Smoke uses wiremock (no live provider keys).
 Security: `deny.toml` + `.github/workflows/security.yml` (see `factory/docs/SECURITY_SCANNING.md`).
+Canary: daily planted-defect check (see `factory/docs/CANARY.md`); never merge `canary` PRs.

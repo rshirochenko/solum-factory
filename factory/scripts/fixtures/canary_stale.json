@@ -1,0 +1,13 @@
+{
+  "canary": "session-pin-lww-race",
+  "source": "#41 sticky session-pin LWW race",
+  "description": "Make MemorySessionPinStore::compare_and_swap always LWW-upsert (issue #41 sticky session-pin race).",
+  "started_at": "2026-12-14T03:00:00Z",
+  "status": "stale",
+  "gates": [],
+  "escapes": [],
+  "time_to_detect_ms": {},
+  "first_detect_ms": null,
+  "stale_reason": "error: patch failed: backend/crates/router-core/src/session_pin.rs:182\npatch does not apply\nCanary session-pin-lww-race no longer applies on current main.",
+  "finished_at": "2026-12-14T03:00:00Z"
+}

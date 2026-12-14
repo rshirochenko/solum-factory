@@ -1,0 +1,25 @@
+name: classifier-confidence-oob
+description: >
+  Remove the 0.95 cap on confidence_score_parts so classifier confidence can
+  exceed the documented upper bound.
+source: "Classifier confidence out of bounds"
+gates:
+  - id: cargo-test-proptest
+    command:
+      - cargo
+      - test
+      - -p
+      - router-classifier
+      - confidence_parts_never_exceed
+      - --
+      - --nocapture
+  - id: kani
+    command:
+      - cargo
+      - kani
+      - -p
+      - router-classifier
+      - -Z
+      - function-contracts
+      - --harness
+      - confidence_score_parts_bounded

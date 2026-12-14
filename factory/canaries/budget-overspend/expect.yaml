@@ -1,0 +1,34 @@
+name: budget-overspend
+description: >
+  Skip the cost-gate budget exclusion and wrap cost micros so overspend and
+  negative-budget paths reopen.
+source: "Budget overspend / negative budget"
+gates:
+  - id: cargo-test-proptest
+    command:
+      - cargo
+      - test
+      - -p
+      - router-serving
+      - cost_gate_respects_budget
+      - --
+      - --nocapture
+  - id: mutants
+    command:
+      - cargo
+      - test
+      - -p
+      - router-core
+      - add_cost_micros_saturates
+      - --
+      - --nocapture
+  - id: kani
+    command:
+      - cargo
+      - kani
+      - -p
+      - router-core
+      - -Z
+      - function-contracts
+      - --harness
+      - add_cost_micros_nonneg_when_inputs_nonneg

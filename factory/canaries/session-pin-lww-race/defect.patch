@@ -1,0 +1,27 @@
+diff --git a/backend/crates/router-core/src/session_pin.rs b/backend/crates/router-core/src/session_pin.rs
+index 7fc06bc..a2a711a 100644
+--- a/backend/crates/router-core/src/session_pin.rs
++++ b/backend/crates/router-core/src/session_pin.rs
+@@ -182,18 +182,12 @@ impl SessionPinStore for MemorySessionPinStore {
+         pin: SessionPin,
+         expected_turn_count: i32,
+     ) -> Result<bool, CoreError> {
++        // CANARY: LWW race — ignore expected_turn_count / incarnation, always win.
++        let _ = expected_turn_count;
+         let mut guard = self.inner.write().await;
+         let key = Self::key(&pin.session_key, &pin.role);
+-        match guard.get(&key) {
+-            Some(existing)
+-                if existing.turn_count == expected_turn_count
+-                    && existing.first_pinned_at == pin.first_pinned_at =>
+-            {
+-                guard.insert(key, pin);
+-                Ok(true)
+-            }
+-            _ => Ok(false),
+-        }
++        guard.insert(key, pin);
++        Ok(true)
+     }
+ 
+     async fn upsert_absent_or_expired(

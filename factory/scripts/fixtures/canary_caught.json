@@ -1,0 +1,37 @@
+{
+  "canary": "utf8-fingerprint-panic",
+  "source": "UTF-8 fingerprint panic (Kani / unit regression)",
+  "description": "Reintroduce mid-codepoint API-token slicing so multibyte tokens panic in api_token_display_affixes (historical UTF-8 fingerprint panic).",
+  "started_at": "2026-12-14T03:26:35Z",
+  "status": "caught",
+  "gates": [
+    {
+      "id": "cargo-test-proptest",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "router-auth",
+        "fingerprint_utf8",
+        "--",
+        "--nocapture"
+      ],
+      "skipped": false,
+      "failed": true,
+      "exit_code": 101,
+      "elapsed_ms": 583
+    },
+    {
+      "id": "kani",
+      "skipped": true,
+      "failed": null,
+      "elapsed_ms": 0
+    }
+  ],
+  "escapes": [],
+  "time_to_detect_ms": {
+    "cargo-test-proptest": 583
+  },
+  "first_detect_ms": 583,
+  "finished_at": "2026-12-14T03:26:35Z"
+}
