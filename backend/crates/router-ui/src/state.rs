@@ -59,13 +59,16 @@ pub struct AdminUiState {
 
 impl AdminUiState {
     /// Build a self-contained in-memory state for tests / local smoke.
-    pub fn for_tests(password: &str, encryptor: Arc<dyn Encryptor>) -> Self {
+    pub fn for_tests(
+        password: &str,
+        encryptor: Arc<dyn Encryptor>,
+    ) -> Result<Self, router_auth::AuthError> {
         use crate::store::MemoryAdminStore;
         use router_auth::ADMIN_INSTALLATION_EXTERNAL_ID;
 
         let catalog = StaticCatalog;
-        Self {
-            admin_auth: AdminAuth::new(password).expect("test password"),
+        Ok(Self {
+            admin_auth: AdminAuth::new(password)?,
             encryptor,
             store: Arc::new(MemoryAdminStore::new()),
             cookie_secure: false,
@@ -73,7 +76,7 @@ impl AdminUiState {
             configured_providers: vec!["openai".into(), "anthropic".into()],
             catalog_summary: CatalogSummary::from_catalog(&catalog),
             installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.into(),
-        }
+        })
     }
 
     pub fn status(&self) -> StatusResponse {

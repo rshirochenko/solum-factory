@@ -6,7 +6,7 @@ use crate::error::UiError;
 use crate::session::require_admin;
 use crate::state::{AdminUiState, StatusResponse};
 
-pub async fn status(
+pub(crate) async fn status(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
 ) -> Result<Json<StatusResponse>, UiError> {

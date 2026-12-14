@@ -213,14 +213,12 @@ where
         return Err(ConfigError::IncompleteDatabase);
     }
 
+    let (Some(user), Some(password), Some(host), Some(db)) = (user, password, host, db) else {
+        return Err(ConfigError::IncompleteDatabase);
+    };
+
     Ok(Some(format!(
-        "postgresql://{}:{}@{}:{}/{}?sslmode={}",
-        user.unwrap(),
-        password.unwrap(),
-        host.unwrap(),
-        port,
-        db.unwrap(),
-        sslmode
+        "postgresql://{user}:{password}@{host}:{port}/{db}?sslmode={sslmode}"
     )))
 }
 

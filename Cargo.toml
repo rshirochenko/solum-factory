@@ -65,8 +65,21 @@ proptest = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# Surface unused public API / dead exports as CI failures (`cargo clippy -D warnings`).
+unreachable_pub = "warn"
+dead_code = "warn"
 # Kani injects `cfg(kani)` when running `cargo kani`; declare it for clippy/rustc.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Runtime must not panic via unwrap/expect/panic!/todo! (tests allowed via clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+exit = "warn"
+mem_forget = "warn"
+wildcard_imports = "warn"

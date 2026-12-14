@@ -1,0 +1,15 @@
+id: no-todo-unimplemented
+language: Rust
+severity: error
+message: >
+  todo!/unimplemented! must not ship in the router runtime. Finish the path
+  or return a typed error.
+rule:
+  any:
+    - pattern: todo!()
+    - pattern: todo!($MSG)
+    - pattern: unimplemented!()
+    - pattern: unimplemented!($MSG)
+files:
+  - "backend/crates/**/*.rs"
+note: See factory/docs/STATIC_ANALYSIS.md.

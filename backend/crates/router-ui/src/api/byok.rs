@@ -12,11 +12,11 @@ use crate::state::AdminUiState;
 use crate::store::{ByokRecord, ByokView};
 
 #[derive(Debug, Deserialize)]
-pub struct UpsertByokRequest {
+pub(crate) struct UpsertByokRequest {
     pub api_key: String,
 }
 
-pub async fn list_byok(
+pub(crate) async fn list_byok(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<ByokView>>, UiError> {
@@ -24,7 +24,7 @@ pub async fn list_byok(
     Ok(Json(state.store.list_byok().await?))
 }
 
-pub async fn upsert_byok(
+pub(crate) async fn upsert_byok(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
     Path(provider): Path<String>,
@@ -60,7 +60,7 @@ pub async fn upsert_byok(
     Ok((StatusCode::OK, Json(view)))
 }
 
-pub async fn delete_byok(
+pub(crate) async fn delete_byok(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
     Path(provider): Path<String>,
