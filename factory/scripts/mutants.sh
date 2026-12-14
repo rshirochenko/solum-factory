@@ -17,7 +17,55 @@ FACTORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$FACTORY_ROOT/.." && pwd)"
 cd "$ROOT"
 
+# shellcheck source=lib/proof_fragment.sh
+source "$FACTORY_ROOT/scripts/lib/proof_fragment.sh"
+
 CARGO_MUTANTS_VERSION="${CARGO_MUTANTS_VERSION:-25.3.1}"
+MUTANTS_FRAGMENT_ROWS="$(mktemp)"
+trap 'rm -f "$MUTANTS_FRAGMENT_ROWS"' EXIT
+
+record_mutants_pkg() {
+  local name="$1" caught="$2" missed="$3" timeout="$4" result="$5"
+  proof_fragment_enabled || return 0
+  jq -n \
+    --arg name "$name" \
+    --argjson caught "$caught" \
+    --argjson missed "$missed" \
+    --argjson timeout "$timeout" \
+    --arg result "$result" \
+    '{name:$name, caught:$caught, missed:$missed, timeout:$timeout, result:$result}' \
+    >>"$MUTANTS_FRAGMENT_ROWS"
+}
+
+write_mutants_fragment() {
+  local status="$1"
+  local summary="$2"
+  proof_fragment_enabled || return 0
+  local packages
+  if [[ -s "$MUTANTS_FRAGMENT_ROWS" ]]; then
+    packages="$(jq -s '.' "$MUTANTS_FRAGMENT_ROWS")"
+  else
+    packages='[]'
+  fi
+  local tool_ver
+  tool_ver="$(cargo mutants --version 2>/dev/null | awk '{print $2}' || printf '%s' "$CARGO_MUTANTS_VERSION")"
+  local body
+  body="$(jq -n \
+    --arg status "$status" \
+    --arg summary "$summary" \
+    --arg rerun "./factory/scripts/mutants.sh diff" \
+    --arg version "$tool_ver" \
+    --argjson packages "$packages" \
+    '{
+      status: $status,
+      summary: $summary,
+      rerun: $rerun,
+      tool: {name: "cargo-mutants", version: $version},
+      details: {packages: $packages, mode: "diff"},
+      artifact_hashes: {}
+    }')"
+  write_proof_fragment "mutants" "$body"
+}
 THRESHOLDS_FILE="${MUTANTS_THRESHOLDS:-$FACTORY_ROOT/docs/mutation-thresholds.json}"
 OUTPUT_ROOT="${MUTANTS_OUTPUT:-$ROOT/mutants.out}"
 JOBS="${CARGO_MUTANTS_JOBS:-2}"
@@ -299,24 +347,33 @@ cmd_diff() {
       continue
     fi
 
-    local missed timeout
+    local missed timeout caught
     missed="$(jq -r '.missed // 0' "$outcomes")"
     timeout="$(jq -r '.timeout // 0' "$outcomes")"
+    caught="$(jq -r '.caught // 0' "$outcomes")"
     log "diff: $pkg missed=$missed timeout=$timeout (rc=$rc)"
     if [[ "$missed" -gt 0 || "$timeout" -gt 0 ]]; then
       if [[ -f "$out_dir/mutants.out/missed.txt" ]]; then
         log "missed mutants:"
         cat "$out_dir/mutants.out/missed.txt" >&2 || true
       fi
+      record_mutants_pkg "$pkg" "$caught" "$missed" "$timeout" "fail"
       failed=1
+    else
+      record_mutants_pkg "$pkg" "$caught" "$missed" "$timeout" "pass"
     fi
   done
 
   if [[ "$any" -eq 0 ]]; then
     log "diff: no critical package sources changed"
+    write_mutants_fragment "pass" "no critical package sources changed in diff"
     exit 0
   fi
-  [[ "$failed" -eq 0 ]] || die "diff mode: new missed/timeout mutants in critical crates"
+  if [[ "$failed" -ne 0 ]]; then
+    write_mutants_fragment "fail" "diff mode: new missed/timeout mutants in critical crates"
+    die "diff mode: new missed/timeout mutants in critical crates"
+  fi
+  write_mutants_fragment "pass" "diff mutation run ok (caught mutants in changed lines)"
   log "diff mutation run ok"
 }
 

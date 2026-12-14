@@ -48,3 +48,7 @@ factory/proofs/lean/.lake/
 # cargo-mutants scratch (CI uploads mutants.out as an artifact)
 /mutants.out/
 **/mutants.out/
+
+# Proof report local scratch (CI uploads proof-report / proof-fragment-* artifacts)
+/proof-fragments/
+/proof-report/
