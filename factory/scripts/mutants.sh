@@ -235,25 +235,42 @@ cmd_diff() {
     git fetch --no-tags --depth=1 origin "${base#origin/}" || true
   fi
 
-  local diff_file
-  diff_file="$(mktemp)"
-  git diff "${base}...${head_ref}" >"$diff_file" || true
-  if [[ ! -s "$diff_file" ]]; then
-    log "empty diff ${base}...${head_ref}; nothing to mutate"
-    rm -f "$diff_file"
-    exit 0
-  fi
-
   mkdir -p "$output"
   local pkg failed=0 any=0
   for pkg in "${CRITICAL_PACKAGES[@]}"; do
-    # Only run if the diff touches this package's sources.
-    if ! git diff --name-only "${base}...${head_ref}" | grep -q "^backend/crates/${pkg}/"; then
-      log "diff: skip $pkg (no path changes)"
+    # Scope --in-diff to this package only, with rename detection across the
+    # pre-/post-layout prefixes. A whole-repo move diff includes SQL/markdown
+    # `---` lines that panic cargo-mutants' patch parser; path-filtering only
+    # the new prefix also breaks rename detection and looks like full-file adds.
+    local diff_file out_dir
+    diff_file="$(mktemp)"
+    git diff -M "${base}...${head_ref}" -- \
+      "crates/${pkg}/" "backend/crates/${pkg}/" >"$diff_file" || true
+    if [[ ! -s "$diff_file" ]]; then
+      log "diff: skip $pkg (no package path changes)"
+      rm -f "$diff_file"
       continue
     fi
+    # Pure R100 renames produce rename headers but no @@ hunks — nothing to mutate.
+    if ! grep -qE '^@@ ' "$diff_file"; then
+      log "diff: skip $pkg (rename-only; no content hunks)"
+      rm -f "$diff_file"
+      continue
+    fi
+    # Only care about Rust content hunks. Test-only edits are excluded by
+    # .cargo/mutants.toml (`**/tests/**/*.rs`) and cannot yield mutants.
+    if ! grep -E '^\+\+\+ b/.*\.rs' "$diff_file" | grep -qv '/tests/'; then
+      if grep -E '^\+\+\+ b/.*\.rs' "$diff_file" | grep -q '/tests/'; then
+        log "diff: skip $pkg (only test .rs hunks; excluded from mutants)"
+      else
+        log "diff: skip $pkg (no .rs content hunks)"
+      fi
+      rm -f "$diff_file"
+      continue
+    fi
+
     any=1
-    local out_dir="$output/$pkg"
+    out_dir="$output/$pkg"
     mkdir -p "$out_dir"
     log "diff run: $pkg"
     set +e
@@ -266,6 +283,7 @@ cmd_diff() {
       2>&1 | tee "$out_dir/run.log"
     local rc=${PIPESTATUS[0]}
     set -e
+    rm -f "$diff_file"
 
     local outcomes="$out_dir/mutants.out/outcomes.json"
     if [[ ! -f "$outcomes" ]]; then
@@ -293,7 +311,6 @@ cmd_diff() {
       failed=1
     fi
   done
-  rm -f "$diff_file"
 
   if [[ "$any" -eq 0 ]]; then
     log "diff: no critical package sources changed"
