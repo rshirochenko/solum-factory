@@ -191,6 +191,35 @@ x-pstack:
       - kani
       - fuzz
       - mutants
+  # Daily planted-defect canary: expect every listed gate to fail; escape/stale → issues.
+  canary:
+    docs: docs/CANARY.md
+    workflow: .github/workflows/canary.yml
+    checker: scripts/canary.py
+    tests: scripts/test_canary.py
+    canariesRoot: canaries
+    seedCount: 8
+    scheduleCronDaily: "30 5 * * *"
+    scheduleCronWeeklyE2e: "0 9 * * 1"
+    labels:
+      canaryPr: canary
+      escape: verification-escape
+      stale: canary-stale
+    allowedGates:
+      - cargo-test-proptest
+      - fuzz-smoke
+      - kani
+      - tla_trace
+      - lean_diff
+      - mutants
+    intakeLabels:
+      - verification-escape
+      - canary-stale
+      - factory:solum
+      - factory:router
+      - factory-practice
+    neverMergeCanaryPrs: true
+    opensIssues: true
   verificationGates:
     - id: cargo-test-proptest
       description: >
@@ -248,6 +277,12 @@ x-pstack:
         Required check; fails on any gate regression. Bash + gh only.
       command: ./factory/scripts/proof_report.sh local
       workflow: .github/workflows/proof-report.yml
+    - id: planted-defect-canary
+      description: >
+        Daily planted-defect canary. Passes only when every expected gate fails.
+        Escapes open verification-escape; stale patches open canary-stale.
+      command: python3 factory/scripts/canary.py --check-apply
+      workflow: .github/workflows/canary.yml
   # Self-directed refactoring: foreman reads cheap signals and may file one `refactor` issue.
   refactoringPolicy:
     docs: docs/refactoring.md

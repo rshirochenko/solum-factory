@@ -18,3 +18,7 @@ hold (review + verify + required scorers + clean checks). Do not wait in chat fo
 routine green merges. Escalate through the `merge-blocked` gate only when a
 precondition fails or the forge rejects the merge. Never merge an unverified head
 SHA. Never force-push.
+
+Never squash-merge a PR labeled `canary` (`x-pstack.canary.neverMergeCanaryPrs`).
+Those drafts exist only to prove checks catch planted defects.
+

@@ -18,3 +18,7 @@ A pull request in `rshirochenko/solum-factory` needs adversarial review.
 Enter the blueprint at `review`. Apply `interrogate`, `blast-radius`, and
 `no-comments`. Keep only proven blockers. If clean, say what `verify` must prove
 next; if blocking, send findings back toward the matching implement path.
+
+Skip PRs labeled `canary` (ephemeral planted-defect e2e). Do not run adversarial
+review or request changes that would merge the planted defect.
+

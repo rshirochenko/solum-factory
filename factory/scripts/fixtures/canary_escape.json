@@ -1,0 +1,55 @@
+{
+  "canary": "hmm-alpha-oob",
+  "source": "HMM alpha outside [0.05, 0.95]",
+  "description": "Drop the [0.05, 0.95] clamp on effective_alpha so HMM alpha can leave the proven band.",
+  "started_at": "2026-12-14T03:00:00Z",
+  "status": "escape",
+  "gates": [
+    {
+      "id": "cargo-test-proptest",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "router-hmm",
+        "effective_alpha_clamped",
+        "--",
+        "--nocapture"
+      ],
+      "skipped": false,
+      "failed": true,
+      "exit_code": 101,
+      "elapsed_ms": 400
+    },
+    {
+      "id": "lean_diff",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "router-hmm",
+        "lean_diff_effective_alpha",
+        "--",
+        "--nocapture"
+      ],
+      "skipped": false,
+      "failed": false,
+      "exit_code": 0,
+      "elapsed_ms": 350,
+      "stdout_tail": "test lean_diff_effective_alpha ... ok",
+      "stderr_tail": ""
+    },
+    {
+      "id": "kani",
+      "skipped": true,
+      "failed": null,
+      "elapsed_ms": 0
+    }
+  ],
+  "escapes": ["lean_diff"],
+  "time_to_detect_ms": {
+    "cargo-test-proptest": 400
+  },
+  "first_detect_ms": 400,
+  "finished_at": "2026-12-14T03:00:01Z"
+}

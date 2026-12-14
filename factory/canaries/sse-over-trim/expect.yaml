@@ -1,0 +1,25 @@
+name: sse-over-trim
+description: >
+  Replace single-space SSE field strip with trim_start so values that begin
+  with intentional whitespace are over-trimmed.
+source: "SSE over-trim (Kani / unit)"
+gates:
+  - id: cargo-test-proptest
+    command:
+      - cargo
+      - test
+      - -p
+      - router-sse
+      - field_value_strips_only_one
+      - --
+      - --nocapture
+  - id: kani
+    command:
+      - cargo
+      - kani
+      - -p
+      - router-sse
+      - -Z
+      - function-contracts
+      - --harness
+      - sse_field_value_strips_at_most_one_space
