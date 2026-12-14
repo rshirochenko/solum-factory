@@ -338,12 +338,12 @@ fn soft_ordinal_label(complexity: router_classifier::ComplexityTier) -> &'static
     }
 }
 
-/// Soft four-band distribution for ordinal-tail shadow telemetry.
+/// Soft three-band distribution matching [`ComplexityTier`] (no invented `maximum`).
 fn soft_ordinal_probs(facts: &ClassificationFacts) -> std::collections::BTreeMap<String, f64> {
     let predicted = soft_ordinal_label(facts.complexity);
     let conf = facts.confidence.clamp(0.0, 1.0);
-    let labels = ["low", "medium", "high", "maximum"];
-    let rest = (1.0 - conf) / 3.0;
+    let labels = ["low", "medium", "high"];
+    let rest = (1.0 - conf) / 2.0;
     labels
         .into_iter()
         .map(|label| {

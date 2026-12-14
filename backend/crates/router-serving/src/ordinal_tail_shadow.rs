@@ -180,12 +180,41 @@ pub fn compute_ordinal_tail_shadow(
 }
 
 /// Map a catalog [`Tier`] onto an ordinal policy-group label.
-pub fn tier_to_ordinal_group(tier: Tier) -> &'static str {
+///
+/// [`Tier::Unknown`] returns `None` so callers fail closed instead of
+/// understating pin rank as `low`.
+pub fn tier_to_ordinal_group(tier: Tier) -> Option<&'static str> {
     match tier {
-        Tier::Unknown | Tier::Low => "low",
-        Tier::Mid => "medium",
-        Tier::High => "high",
+        Tier::Unknown => None,
+        Tier::Low => Some("low"),
+        Tier::Mid => Some("medium"),
+        Tier::High => Some("high"),
     }
+}
+
+/// JSON payload for a fresh decision's ordinal-tail self-shadow (served tier).
+///
+/// Used on HTTP paths that do not run [`crate::TurnRouter`]: pin group = decision
+/// `policy_group`, stay model = decision model. Upper tail is mass above the
+/// served band — shadow-only, never changes serve.
+pub fn shadow_json_for_decision(fresh: &Decision) -> Option<serde_json::Value> {
+    let group = fresh
+        .metadata
+        .as_ref()
+        .and_then(|m| m.policy_group.as_deref())
+        .filter(|g| !g.is_empty())?;
+    let shadow = compute_ordinal_tail_shadow(&fresh.model, group, fresh);
+    shadow.json_value()
+}
+
+/// JSON payload for stay-pin vs fresh decision shadow.
+pub fn shadow_json_for_stay(
+    stay_model: &str,
+    stay_policy_group: &str,
+    fresh: &Decision,
+) -> Option<serde_json::Value> {
+    let shadow = compute_ordinal_tail_shadow(stay_model, stay_policy_group, fresh);
+    shadow.json_value()
 }
 
 #[cfg(test)]

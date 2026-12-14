@@ -31,7 +31,8 @@ pub use invariants::{
     InvariantStatus, INVARIANT_EVENT,
 };
 pub use ordinal_tail_shadow::{
-    compute_ordinal_tail_shadow, normalize_ordinal_group, tier_to_ordinal_group, OrdinalTailShadow,
+    compute_ordinal_tail_shadow, normalize_ordinal_group, shadow_json_for_decision,
+    shadow_json_for_stay, tier_to_ordinal_group, OrdinalTailShadow,
 };
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
 pub use turn::TurnRouter;

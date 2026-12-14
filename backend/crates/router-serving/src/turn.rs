@@ -87,7 +87,8 @@ impl<S: Strategy> TurnRouter<S> {
         let pin_lookup = async { self.lookup_sticky_pin(&turn, &mut pin_dropped).await }
             .instrument(info_span!("route.pin_lookup"));
         if let Some(decision) = pin_lookup.await? {
-            // Cost-gate path analogue: shadow-log ordinal tails without changing serve.
+            // Cost-gate path analogue: optional counterfactual shadow (never changes serve).
+            // Sticky reuse stays strategy-free unless cost policy asks for offline eval.
             let shadow = if turn.cost.applies() {
                 self.shadow_ordinal_tail(&turn, &decision).await
             } else {
@@ -152,6 +153,16 @@ impl<S: Strategy> TurnRouter<S> {
 
         self.maybe_persist_pin(&turn, &decision).await?;
 
+        let self_shadow = {
+            let group = decision
+                .metadata
+                .as_ref()
+                .and_then(|m| m.policy_group.as_deref())
+                .unwrap_or("");
+            let shadow = compute_ordinal_tail_shadow(&decision.model, group, &decision);
+            shadow.computed.then_some(shadow)
+        };
+
         Ok(finish(
             decision,
             TurnSource::Strategy,
@@ -162,7 +173,7 @@ impl<S: Strategy> TurnRouter<S> {
                 force_honoured: false,
                 cost_gate_applied: gate.applied,
             },
-            None,
+            self_shadow,
         ))
     }
 
@@ -181,7 +192,7 @@ impl<S: Strategy> TurnRouter<S> {
             .or_else(|| {
                 self.catalog
                     .by_id(&stay.model)
-                    .map(|m| tier_to_ordinal_group(m.tier).to_string())
+                    .and_then(|m| tier_to_ordinal_group(m.tier).map(str::to_string))
             })?;
 
         let mut req = turn.request.clone();
