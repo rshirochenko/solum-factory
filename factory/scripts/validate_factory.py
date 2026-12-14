@@ -1172,14 +1172,25 @@ def main() -> int:
         fuzz_wf = REPO_ROOT / ".github/workflows/fuzz.yml"
         if fuzz_wf.is_file():
             fuzz_text = fuzz_wf.read_text(encoding="utf-8")
-            if "matrix:" not in fuzz_text or "FUZZ_SMOKE_SECS_DEFAULT" not in fuzz_text:
+            if "FUZZ_SMOKE_SECS_DEFAULT" not in fuzz_text:
                 errors.append(
-                    "x-pstack.hermeticBuilds: fuzz.yml must matrix smoke targets "
-                    "and keep FUZZ_SMOKE_SECS_DEFAULT"
+                    "x-pstack.hermeticBuilds: fuzz.yml must keep FUZZ_SMOKE_SECS_DEFAULT"
+                )
+            if "FUZZ_SMOKE_PARALLEL" not in fuzz_text:
+                errors.append(
+                    "x-pstack.hermeticBuilds: fuzz.yml must enable FUZZ_SMOKE_PARALLEL"
                 )
             if "60" not in fuzz_text:
                 errors.append(
                     "x-pstack.hermeticBuilds: fuzz smoke must retain 60s/target coverage"
+                )
+        # CI nextest job must exercise --partition sharding.
+        ci_wf = REPO_ROOT / ".github/workflows/ci.yml"
+        if ci_wf.is_file():
+            ci_text = ci_wf.read_text(encoding="utf-8")
+            if "--partition" not in ci_text or "hash:" not in ci_text:
+                errors.append(
+                    "x-pstack.hermeticBuilds: ci.yml must run nextest --partition hash:M/N"
                 )
 
     # Security scanning: cargo-deny policy + GitHub workflow/dependabot must exist.

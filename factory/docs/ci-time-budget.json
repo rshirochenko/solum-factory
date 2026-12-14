@@ -6,14 +6,11 @@
       "maxMinutes": 15,
       "notes": "fmt, clippy, smoke, expanded, validate, shape guards"
     },
-    "Compile tests (nextest)": {
-      "maxMinutes": 20,
-      "notes": "cold cache worst case; warm should be far lower"
-    },
     "nextest": {
-      "maxMinutes": 12,
-      "notes": "per shard after shared compile cache"
+      "maxMinutes": 25,
+      "notes": "compile once + hash:1/N and hash:2/N in one job"
     },
+
     "Static analysis": {
       "maxMinutes": 12,
       "notes": "clippy + ast-grep + dag + machete"

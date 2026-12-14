@@ -48,7 +48,7 @@ CI job: **repro-build** in `.github/workflows/ci.yml`.
 | Runner | `cargo nextest` (pinned), config in `.config/nextest.toml` |
 | Dependency / target cache | `Swatinem/rust-cache@v2` with a shared key across build + shards |
 | Compiler cache | `sccache` via `cargo-binstall` + `actions/cache` on `SCCACHE_DIR` (no Node install action) |
-| Sharding | CI builds once (`nextest run --no-run --locked`), then runs `--partition hash:M/N` shards |
+| Sharding | CI builds once (`nextest run --no-run --locked`), then runs `--partition hash:1/N` … `hash:N/N` in the same job |
 
 Property tests (`proptest`) still ride along in the workspace nextest run.
 Smoke and expanded suites keep their dedicated scripts (also `--locked`).
@@ -64,10 +64,10 @@ cargo nextest run --workspace --locked --partition hash:1/2
 
 ## Fuzz smoke wall-clock
 
-PR fuzz smoke still runs **~60s per target** (coverage unchanged) but targets
-run in a **matrix** so wall-clock tracks the slowest target + compile, not
-`6 × 60s` sequentially. Local `./factory/scripts/fuzz.sh smoke` remains
-sequential for simplicity.
+PR fuzz smoke still runs **~60s per target** (coverage unchanged). CI sets
+`FUZZ_SMOKE_PARALLEL=1` so targets run concurrently in one job (wall-clock ≈
+slowest target + compile, not `6 × 60s`). Local `./factory/scripts/fuzz.sh smoke`
+stays sequential unless `FUZZ_SMOKE_PARALLEL=1` is set.
 
 ## CI time-budget gate
 

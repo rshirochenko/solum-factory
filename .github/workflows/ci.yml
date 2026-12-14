@@ -14,9 +14,10 @@ env:
   NEXTEST_SHARDS: "2"
 
 jobs:
-  # Compile test binaries once; shards restore the same rust-cache key.
-  nextest-build:
-    name: Compile tests (nextest)
+  # One job: compile once, then run hash shards in-process (avoids extra runners /
+  # billing fan-out while still exercising --partition sharding).
+  nextest:
+    name: nextest
     runs-on: ubuntu-latest
     env:
       RUSTC_WRAPPER: sccache
@@ -33,7 +34,6 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          components: rustfmt, clippy
 
       - name: Install cargo-binstall
         uses: cargo-bins/cargo-binstall@main
@@ -54,80 +54,31 @@ jobs:
           restore-keys: |
             sccache-nextest-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
 
-      - name: Cache cargo (shared with shards)
+      - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: hermetic-nextest
-          cache-targets: "true"
 
       - name: Compile test binaries (nextest --no-run --locked)
         run: cargo nextest run --workspace --locked --no-run --profile ci
 
-      - name: sccache stats
-        if: always()
-        run: sccache --show-stats || true
-
-      - name: CI time budget
-        if: always()
-        run: |
-          set -euo pipefail
-          elapsed=$(( $(date +%s) - JOB_START ))
-          ./factory/scripts/ci_time_budget.sh "Compile tests (nextest)" "$elapsed"
-
-  nextest:
-    name: nextest (${{ matrix.partition }}/2)
-    needs: nextest-build
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        partition: [1, 2]
-    env:
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Record job start
-        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Install Rust toolchain (pinned)
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-
-      - name: Install cargo-binstall
-        uses: cargo-bins/cargo-binstall@main
-
-      - name: Install nextest + sccache (pinned)
-        run: |
-          set -euo pipefail
-          cargo binstall -y "cargo-nextest@${CARGO_NEXTEST_VERSION}"
-          cargo binstall -y "sccache@${SCCACHE_VERSION}"
-
-      - name: Cache sccache
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: sccache-nextest-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            sccache-nextest-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
-
-      - name: Cache cargo (read-only restore)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: hermetic-nextest
-          save-if: "false"
-
       # Keep DATABASE_URL unset: optional router-db Postgres unit tests race when
       # sharing a migrated DB with parallel lib tests / migrate-down.
-      - name: cargo nextest (shard)
+      - name: cargo nextest shard 1/${{ env.NEXTEST_SHARDS }}
         run: |
           set -euo pipefail
           cargo nextest run --workspace --locked --profile ci \
-            --partition "hash:${{ matrix.partition }}/${NEXTEST_SHARDS}"
+            --partition "hash:1/${NEXTEST_SHARDS}"
+
+      - name: cargo nextest shard 2/${{ env.NEXTEST_SHARDS }}
+        run: |
+          set -euo pipefail
+          cargo nextest run --workspace --locked --profile ci \
+            --partition "hash:2/${NEXTEST_SHARDS}"
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats || true
 
       - name: CI time budget
         if: always()
