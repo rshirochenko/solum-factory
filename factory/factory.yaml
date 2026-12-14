@@ -110,6 +110,25 @@ x-pstack:
       - router-telemetry
   # Property + fuzz verification skill (proptest in cargo test; cargo-fuzz via factory/scripts/fuzz.sh).
   fuzzVerifySkill: skills/fuzz-verify
+  # Expanded tests: integration/e2e, insta, model-based, differential, OpenAPI.
+  expandedTesting:
+    skill: skills/expanded-tests-verify
+    script: scripts/expanded_tests.sh
+    liveWorkerScript: scripts/live_worker_smoke.sh
+    docs: docs/EXPANDED_TESTING.md
+    openapi: ../backend/openapi/v1.yaml
+    fixtures: fixtures/differential
+    workflow: .github/workflows/live-worker-smoke.yml
+    liveWorkerBaseUrl: https://solum-router.rshirochenko.workers.dev
+    suites:
+      - integration
+      - snapshots
+      - model-based-failover
+      - model-based-pin
+      - model-based-sse
+      - differential
+      - openapi-contract
+      - live-worker-smoke
   # Mutation testing gate (cargo-mutants). Diff on PRs; full+threshold on schedule.
   mutationVerify:
     skill: skills/mutation-verify
@@ -254,6 +273,17 @@ x-pstack:
         Property-based tests (proptest) run as part of the existing Rust CI
         job via `cargo test --workspace`. Raise cases with PROPTEST_CASES.
       command: cargo test --workspace
+    - id: expanded-tests
+      description: >
+        Integration/e2e (Postgres+wiremock), insta snapshots, model-based
+        failover/pin/SSE, differential goldens, OpenAPI /v1 contract.
+      command: ./factory/scripts/expanded_tests.sh
+      workflow: .github/workflows/ci.yml
+    - id: live-worker-smoke
+      description: >
+        Scheduled/post-deploy smoke against solum-router.workers.dev.
+      command: ./factory/scripts/live_worker_smoke.sh
+      workflow: .github/workflows/live-worker-smoke.yml
     - id: fuzz-smoke
       description: >
         Short libFuzzer smoke (~60s/target) on PRs touching covered crates.

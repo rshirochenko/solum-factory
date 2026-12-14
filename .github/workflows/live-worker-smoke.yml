@@ -1,0 +1,28 @@
+name: Live Worker smoke
+# Target: https://solum-router.rshirochenko.workers.dev (see factory/scripts/live_worker_smoke.sh)
+
+on:
+  schedule:
+    # Daily — public workers.dev availability.
+    - cron: "15 6 * * *"
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Deploy Cloudflare Worker"]
+    types: [completed]
+
+jobs:
+  smoke:
+    name: solum-router.workers.dev
+    runs-on: ubuntu-latest
+    # After deploy workflow: only when that run succeeded.
+    if: >
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Live Worker smoke
+        env:
+          LIVE_WORKER_SMOKE_STRICT: "1"
+        run: bash factory/scripts/live_worker_smoke.sh

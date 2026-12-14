@@ -1,0 +1,17 @@
+{
+  "source": "Solum RouteHttpResponse stable subset shared with weave-os/router decision headers",
+  "upstream_paths": [
+    "internal/policyclient/route_response.go",
+    "internal/proxy"
+  ],
+  "required_fields": ["provider", "model", "effort", "reason", "route_latency_ms"],
+  "required_headers": ["x-router-model"],
+  "example_stub_decision": {
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5",
+    "effort": "",
+    "reason": "stub_baseline",
+    "route_latency_ms": 0,
+    "metadata": null
+  }
+}

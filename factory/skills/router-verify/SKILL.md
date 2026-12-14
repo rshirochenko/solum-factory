@@ -24,6 +24,9 @@ cargo test --workspace
 
 ./factory/scripts/smoke.sh
 
+# Expanded layers (integration needs DATABASE_URL; see expanded-tests-verify):
+./factory/scripts/expanded_tests.sh
+
 python3 factory/scripts/validate_factory.py
 
 # Static analysis gates (stricter Clippy + ast-grep + crate DAG + machete):

@@ -46,6 +46,7 @@ cargo fmt --check
 cargo clippy --workspace -- -D warnings
 cargo test --workspace
 ./factory/scripts/smoke.sh
+./factory/scripts/expanded_tests.sh
 python3 factory/scripts/validate_factory.py
 cargo deny check advisories bans licenses sources
 cargo audit

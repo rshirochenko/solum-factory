@@ -62,6 +62,10 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 futures-util = "0.3"
 wiremock = "0.6"
 proptest = "1"
+proptest-state-machine = "0.9"
+insta = { version = "1", features = ["json", "redactions", "yaml"] }
+jsonschema = "0.66"
+serde_yaml = "0.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
