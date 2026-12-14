@@ -107,10 +107,13 @@ fn extra_merge_never_reintroduces_secrets() {
 }
 
 #[test]
-fn emit_request_completed_is_callable() {
-    // Smoke: macro path must compile and not panic without a subscriber.
+fn emit_request_completed_returns_json_line() {
     let log = RequestLog::new("r", "/healthz", "", "", 200, 0, false, false);
-    emit_request_completed(&log);
+    let line = emit_request_completed(&log);
+    assert_eq!(line, log.to_json_line());
+    let parsed: Value = serde_json::from_str(&line).expect("json");
+    assert_eq!(parsed[STATUS], json!(200));
+    assert_eq!(parsed[ROUTE], json!("/healthz"));
 }
 
 #[test]

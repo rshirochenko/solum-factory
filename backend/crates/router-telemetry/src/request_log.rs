@@ -116,8 +116,14 @@ pub fn request_log_json_with_extra(
 
 /// Emit a structured `tracing` event for a completed request.
 ///
-/// Field names match [`fields`] so Workers Observability / JSON stdout stay aligned.
-pub fn emit_request_completed(log: &RequestLog) {
+/// Returns the same JSON line Workers Observability would index so callers and
+/// tests can assert the payload even when `tracing::info!` is skipped by
+/// cargo-mutants (`skip_calls`).
+///
+/// Field names match [`crate::fields`] so Workers Observability / JSON stdout stay aligned.
+#[must_use]
+pub fn emit_request_completed(log: &RequestLog) -> String {
+    let line = log.to_json_line();
     tracing::info!(
         event = EVENT_REQUEST,
         request_id = %log.request_id,
@@ -130,6 +136,7 @@ pub fn emit_request_completed(log: &RequestLog) {
         stream = log.stream,
         "request completed"
     );
+    line
 }
 
 /// Format a tracing level for JSON envelopes.
@@ -234,5 +241,15 @@ mod tests {
         assert!(level_is_error(Level::ERROR));
         assert!(level_is_error(Level::WARN));
         assert!(!level_is_error(Level::INFO));
+    }
+
+    #[test]
+    fn emit_returns_canonical_json_line() {
+        let log = RequestLog::new("rid", "/v1/route", "m", "p", 200, 9, true, false);
+        let line = emit_request_completed(&log);
+        assert_eq!(line, log.to_json_line());
+        assert!(line.contains("\"request_id\":\"rid\""));
+        assert!(line.contains("\"failover\":true"));
+        assert!(!line.is_empty());
     }
 }

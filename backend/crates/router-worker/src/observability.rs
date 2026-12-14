@@ -49,7 +49,7 @@ pub(crate) fn log_request(
     failover: bool,
     stream: bool,
 ) {
-    emit_request_completed(&RequestLog::new(
+    let _ = emit_request_completed(&RequestLog::new(
         Uuid::new_v4().to_string(),
         route,
         model,

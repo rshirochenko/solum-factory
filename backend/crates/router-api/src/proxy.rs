@@ -590,7 +590,7 @@ fn sse_response<S>(
 where
     S: Stream<Item = Result<Bytes, Infallible>> + Send + 'static,
 {
-    emit_request_completed(&RequestLog::new(
+    let _ = emit_request_completed(&RequestLog::new(
         Uuid::new_v4().to_string(),
         route,
         model,
@@ -639,7 +639,7 @@ fn proxy_success(
     strategy: &str,
     latency_ms: u64,
 ) -> impl IntoResponse {
-    emit_request_completed(&RequestLog::new(
+    let _ = emit_request_completed(&RequestLog::new(
         Uuid::new_v4().to_string(),
         route,
         model,

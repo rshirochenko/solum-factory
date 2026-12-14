@@ -166,7 +166,7 @@ pub async fn route(
         .map_err(RouteApiError::from)?;
     let latency_ms = started.elapsed().as_millis() as u64;
     let response = RouteHttpResponse::from((decision, latency_ms));
-    emit_request_completed(&RequestLog::new(
+    let _ = emit_request_completed(&RequestLog::new(
         Uuid::new_v4().to_string(),
         "/v1/route",
         response.model.clone(),
