@@ -182,6 +182,8 @@ fn force_model_decision(
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     }))
 }
@@ -213,6 +215,8 @@ fn pin_fallback(req: &Request) -> Option<Decision> {
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     })
 }
@@ -244,6 +248,8 @@ fn baseline_fallback(
                             paired_model: None,
                             paired_provider: None,
                             candidate_models: req.candidates.models.clone(),
+                            classifier_predicted_label: None,
+                            classifier_probabilities: None,
                         }),
                     });
                 }
@@ -290,6 +296,8 @@ fn baseline_fallback(
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     })
 }
@@ -300,6 +308,7 @@ fn decision_from_arm(
     candidate_models: &[String],
     reason_prefix: &str,
 ) -> Decision {
+    let predicted = soft_ordinal_label(facts.complexity);
     Decision {
         provider: arm.provider.into(),
         model: arm.model.into(),
@@ -315,8 +324,33 @@ fn decision_from_arm(
             paired_model: None,
             paired_provider: None,
             candidate_models: candidate_models.to_vec(),
+            classifier_predicted_label: Some(predicted.to_string()),
+            classifier_probabilities: Some(soft_ordinal_probs(facts)),
         }),
     }
+}
+
+fn soft_ordinal_label(complexity: router_classifier::ComplexityTier) -> &'static str {
+    match complexity {
+        router_classifier::ComplexityTier::Low => "low",
+        router_classifier::ComplexityTier::Mid => "medium",
+        router_classifier::ComplexityTier::High => "high",
+    }
+}
+
+/// Soft four-band distribution for ordinal-tail shadow telemetry.
+fn soft_ordinal_probs(facts: &ClassificationFacts) -> std::collections::BTreeMap<String, f64> {
+    let predicted = soft_ordinal_label(facts.complexity);
+    let conf = facts.confidence.clamp(0.0, 1.0);
+    let labels = ["low", "medium", "high", "maximum"];
+    let rest = (1.0 - conf) / 3.0;
+    labels
+        .into_iter()
+        .map(|label| {
+            let mass = if label == predicted { conf } else { rest };
+            (label.to_string(), mass)
+        })
+        .collect()
 }
 
 /// Build a classify request from routing knobs when the serving layer has no prompt body.

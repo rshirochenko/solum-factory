@@ -108,6 +108,8 @@ pub struct TurnDecision {
     pub force_honoured: bool,
     pub cost_gate_applied: bool,
     pub route_latency_ms: u64,
+    /// Shadow-only ordinal tail observation (never changes the served model).
+    pub ordinal_tail_shadow: Option<crate::OrdinalTailShadow>,
 }
 
 impl TurnDecision {

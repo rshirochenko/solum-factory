@@ -8,7 +8,7 @@ description = "Turn loop, credentials ports, dispatch orchestration"
 
 [features]
 default = []
-tla-trace = ["dep:router-tla-trace", "router-tla-trace/enabled", "dep:serde_json"]
+tla-trace = ["dep:router-tla-trace", "router-tla-trace/enabled"]
 
 [dependencies]
 async-trait.workspace = true
@@ -16,7 +16,7 @@ chrono.workspace = true
 router-core = { path = "../router-core" }
 router-tla-trace = { path = "../router-tla-trace", optional = true }
 serde.workspace = true
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "time"] }
 tracing.workspace = true

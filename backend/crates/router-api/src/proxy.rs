@@ -58,7 +58,11 @@ pub async fn chat_completions(
     let route_body = route_fields_from_openai(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
-    let domain_req = build_domain_request(&route_body, state.routing.route_ctx.catalog.as_ref());
+    let domain_req = build_domain_request(
+        &route_body,
+        &headers,
+        state.routing.route_ctx.catalog.as_ref(),
+    );
     let strategy = select_strategy(&state.routing, &strategy_name)?;
     let decision = strategy
         .route(&state.routing.route_ctx, domain_req)
@@ -166,7 +170,11 @@ pub async fn messages(
     let route_body = route_fields_from_anthropic(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
-    let domain_req = build_domain_request(&route_body, state.routing.route_ctx.catalog.as_ref());
+    let domain_req = build_domain_request(
+        &route_body,
+        &headers,
+        state.routing.route_ctx.catalog.as_ref(),
+    );
     let strategy = select_strategy(&state.routing, &strategy_name)?;
     let decision = strategy
         .route(&state.routing.route_ctx, domain_req)

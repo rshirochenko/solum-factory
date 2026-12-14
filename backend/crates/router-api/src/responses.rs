@@ -125,7 +125,11 @@ pub async fn create_response(
     let route_body = route_fields_from_responses(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
-    let domain_req = build_domain_request(&route_body, state.routing.route_ctx.catalog.as_ref());
+    let domain_req = build_domain_request(
+        &route_body,
+        &headers,
+        state.routing.route_ctx.catalog.as_ref(),
+    );
     let candidate_models = domain_req.candidates.models.clone();
     let preferred = domain_req.preferred_provider.clone();
     let strategy = select_strategy(&state.routing, &strategy_name)?;

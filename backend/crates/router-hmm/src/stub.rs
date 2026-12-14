@@ -78,6 +78,8 @@ fn force_model_decision(
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     }))
 }
@@ -106,6 +108,8 @@ fn pick_baseline(
                         paired_model: None,
                         paired_provider: None,
                         candidate_models: req.candidates.models.clone(),
+                        classifier_predicted_label: None,
+                        classifier_probabilities: None,
                     }),
                 });
             }
@@ -148,6 +152,8 @@ fn pick_baseline(
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     })
 }

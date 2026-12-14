@@ -2,6 +2,7 @@
 
 pub mod analytics;
 pub mod health;
+pub mod model_passthrough;
 pub mod proxy;
 pub mod responses;
 pub mod route;

@@ -284,10 +284,12 @@ fn build_domain_request(body: &RouteBody, catalog: &dyn router_core::Catalog) ->
 }
 
 fn is_auto_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
     matches!(
-        model.to_ascii_lowercase().as_str(),
+        lower.as_str(),
         "auto" | "weave-auto" | "router" | "router-auto"
-    )
+    ) || lower.starts_with("codex-auto-")
+        || lower.starts_with("gpt-daybreak-")
 }
 
 fn messages_have_images(messages: Option<&[Value]>) -> bool {

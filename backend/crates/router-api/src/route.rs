@@ -165,7 +165,8 @@ pub async fn route(
 ) -> Result<impl IntoResponse, RouteApiError> {
     let started = Instant::now();
     let strategy_name = resolve_strategy_name(&body, &headers, &state.routing.default_strategy);
-    let domain_req = build_domain_request(&body, state.routing.route_ctx.catalog.as_ref());
+    let domain_req =
+        build_domain_request(&body, &headers, state.routing.route_ctx.catalog.as_ref());
     let strategy = select_strategy(&state.routing, &strategy_name)?;
     let decision = strategy
         .route(&state.routing.route_ctx, domain_req)
@@ -237,6 +238,7 @@ pub(crate) fn select_strategy<'a>(
 
 pub(crate) fn build_domain_request(
     body: &RouteHttpRequest,
+    headers: &HeaderMap,
     catalog: &dyn router_core::Catalog,
 ) -> RouteRequest {
     let require_tools = body.tools.as_ref().is_some_and(|tools| !tools.is_empty())
@@ -271,16 +273,11 @@ pub(crate) fn build_domain_request(
         };
     }
 
-    let force_model = body.force_model.clone().or_else(|| {
-        body.model.as_ref().and_then(|m| {
-            let trimmed = m.trim();
-            if trimmed.is_empty() || is_auto_model(trimmed) {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        })
-    });
+    let force_model = crate::model_passthrough::resolve_force_model(
+        body.force_model.as_deref(),
+        body.model.as_deref(),
+        headers,
+    );
 
     RouteRequest {
         candidates,
@@ -291,13 +288,6 @@ pub(crate) fn build_domain_request(
         preferred_provider: body.preferred_provider.clone().map(Into::into),
         session_pin: None,
     }
-}
-
-fn is_auto_model(model: &str) -> bool {
-    matches!(
-        model.to_ascii_lowercase().as_str(),
-        "auto" | "weave-auto" | "router" | "router-auto"
-    )
 }
 
 fn messages_have_images(messages: Option<&[Value]>) -> bool {
@@ -586,7 +576,7 @@ mod tests {
             tools: Some(vec![json!({"type":"function"})]),
             ..RouteHttpRequest::default()
         };
-        let with_tools = build_domain_request(&tools_body, &catalog);
+        let with_tools = build_domain_request(&tools_body, &HeaderMap::new(), &catalog);
         assert!(with_tools.has_tools);
         assert!(!with_tools.has_images);
 
@@ -594,7 +584,7 @@ mod tests {
             capabilities: Some(vec!["IMAGES".into(), "tools".into()]),
             ..RouteHttpRequest::default()
         };
-        let with_caps = build_domain_request(&caps_body, &catalog);
+        let with_caps = build_domain_request(&caps_body, &HeaderMap::new(), &catalog);
         assert!(with_caps.has_tools);
         assert!(with_caps.has_images);
 
@@ -605,7 +595,7 @@ mod tests {
             })]),
             ..RouteHttpRequest::default()
         };
-        let with_msgs = build_domain_request(&image_msgs, &catalog);
+        let with_msgs = build_domain_request(&image_msgs, &HeaderMap::new(), &catalog);
         assert!(with_msgs.has_images);
         assert!(!with_msgs.has_tools);
     }

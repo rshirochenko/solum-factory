@@ -322,8 +322,13 @@ CREATE TABLE router.model_router_request_telemetry (
   reasoning_tokens                     INT,
   failover_attempted                   BOOLEAN,
   context_snapshot                     JSONB,
-  effective_strategy                   VARCHAR
+  effective_strategy                   VARCHAR,
+  -- Upstream 0181: ordinal tail probability shadow (switch_shadow offline eval).
+  ordinal_tail_shadow                  JSONB
 );
+
+COMMENT ON COLUMN router.model_router_request_telemetry.ordinal_tail_shadow IS
+  'Shadow-only ordinal tail probabilities (pin vs fresh). NULL when not computed.';
 
 CREATE INDEX model_router_request_telemetry_installation_timestamp_idx
   ON router.model_router_request_telemetry (installation_id, timestamp DESC);

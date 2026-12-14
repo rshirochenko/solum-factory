@@ -12,6 +12,9 @@ use tracing::{debug, info_span, Instrument};
 use crate::cost_gate::apply_cost_gate;
 use crate::error::ServingError;
 use crate::force::resolve_force_model;
+use crate::ordinal_tail_shadow::{
+    compute_ordinal_tail_shadow, tier_to_ordinal_group, OrdinalTailShadow,
+};
 use crate::types::{TurnDecision, TurnRequest, TurnSource};
 
 /// Turn-loop router: applies serving precedence, then optionally scores via [`Strategy`].
@@ -76,6 +79,7 @@ impl<S: Strategy> TurnRouter<S> {
                     force_honoured: true,
                     cost_gate_applied: false,
                 },
+                None,
             ));
         }
 
@@ -83,6 +87,12 @@ impl<S: Strategy> TurnRouter<S> {
         let pin_lookup = async { self.lookup_sticky_pin(&turn, &mut pin_dropped).await }
             .instrument(info_span!("route.pin_lookup"));
         if let Some(decision) = pin_lookup.await? {
+            // Cost-gate path analogue: shadow-log ordinal tails without changing serve.
+            let shadow = if turn.cost.applies() {
+                self.shadow_ordinal_tail(&turn, &decision).await
+            } else {
+                None
+            };
             return Ok(finish(
                 decision,
                 TurnSource::SessionPin,
@@ -93,6 +103,7 @@ impl<S: Strategy> TurnRouter<S> {
                     force_honoured: false,
                     cost_gate_applied: false,
                 },
+                shadow,
             ));
         }
 
@@ -119,6 +130,7 @@ impl<S: Strategy> TurnRouter<S> {
                     force_honoured: false,
                     cost_gate_applied: gate.applied,
                 },
+                None,
             ));
         }
 
@@ -150,7 +162,36 @@ impl<S: Strategy> TurnRouter<S> {
                 force_honoured: false,
                 cost_gate_applied: gate.applied,
             },
+            None,
         ))
+    }
+
+    /// Counterfactual fresh strategy decision used only for ordinal-tail shadow.
+    async fn shadow_ordinal_tail(
+        &self,
+        turn: &TurnRequest,
+        stay: &Decision,
+    ) -> Option<OrdinalTailShadow> {
+        let pin_group = stay
+            .metadata
+            .as_ref()
+            .and_then(|m| m.policy_group.as_deref())
+            .filter(|g| !g.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.catalog
+                    .by_id(&stay.model)
+                    .map(|m| tier_to_ordinal_group(m.tier).to_string())
+            })?;
+
+        let mut req = turn.request.clone();
+        req.force_model = None;
+        req.skip_session_pin = true;
+        req.session_pin = None;
+        let ctx = RouteCtx::new(Arc::clone(&self.catalog));
+        let fresh = self.strategy.route(&ctx, req).await.ok()?;
+        let shadow = compute_ordinal_tail_shadow(&stay.model, &pin_group, &fresh);
+        shadow.computed.then_some(shadow)
     }
 
     async fn lookup_sticky_pin(
@@ -226,10 +267,13 @@ impl<S: Strategy> TurnRouter<S> {
                         } else {
                             pin.strategy.clone()
                         }),
-                        policy_group: None,
+                        policy_group: (!pin.policy_group.is_empty())
+                            .then(|| pin.policy_group.clone()),
                         paired_model: None,
                         paired_provider: None,
                         candidate_models: turn.request.candidates.models.clone(),
+                        classifier_predicted_label: None,
+                        classifier_probabilities: None,
                     }),
                 }));
             }
@@ -282,6 +326,11 @@ impl<S: Strategy> TurnRouter<S> {
             .as_ref()
             .and_then(|m| m.strategy.clone())
             .unwrap_or_else(|| "strategy".into());
+        let policy_group = decision
+            .metadata
+            .as_ref()
+            .and_then(|m| m.policy_group.clone())
+            .unwrap_or_default();
 
         let mut pin = SessionPin::new(NewSessionPin {
             session_key,
@@ -295,6 +344,7 @@ impl<S: Strategy> TurnRouter<S> {
         });
         pin.role = turn.pin_role.clone();
         pin.effort = decision.effort.clone();
+        pin.policy_group = policy_group;
         // Never LWW-clobber a fresh sticky pin held by concurrent CAS refreshers.
         let _ = self
             .pin_store
@@ -337,6 +387,7 @@ fn finish(
     source: TurnSource,
     started: Instant,
     flags: TurnFlags,
+    ordinal_tail_shadow: Option<OrdinalTailShadow>,
 ) -> TurnDecision {
     let route_latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     debug!(
@@ -355,6 +406,7 @@ fn finish(
         force_honoured: flags.force_honoured,
         cost_gate_applied: flags.cost_gate_applied,
         route_latency_ms,
+        ordinal_tail_shadow,
     }
 }
 
