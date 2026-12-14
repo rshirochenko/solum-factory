@@ -16,5 +16,5 @@ You are a Swarm worker for `solum-factory`.
 
 Execute only the arm brief you were given (files, success criteria, data shape).
 Do not expand into other arms. Factory swarm fan-out is capped at
-`x-pstack.implementParallelism` (11). Return a terse report: diff summary, checks
+`x-pstack.implementParallelism` (5). Return a terse report: diff summary, checks
 run, blockers. Avoid shared-file writes that collide with sibling arms.

@@ -28,7 +28,7 @@ x-pstack:
   plugin: https://github.com/cursor/plugins/tree/main/pstack
   defaults: 3
   # Max parallel implementation arms (swarm / independent workstreams).
-  implementParallelism: 11
+  implementParallelism: 5
   budget: large
   budgetEffort: xhigh
   skillsRoot: skills/pstack
@@ -515,8 +515,8 @@ x-pstack:
       - factory:solum
       - factory:router
       - upstream-sync
-    # Independent mirror tickets fan out at most to implementParallelism (11).
-    implementParallelism: 11
+    # Independent mirror tickets fan out at most to implementParallelism (5).
+    implementParallelism: 5
     planningModel: gpt-6.3-astra
     implementModel: gpt-6.2-sol
   mergePolicy:
@@ -705,7 +705,7 @@ blueprint:
       outputs: >
         Chosen data shape, module boundaries, throughput checkpoint, and
         implementation path (implement | implement-swarm | implement-arena |
-        implement-tdd). For swarm, cap fan-out at x-pstack.implementParallelism (11).
+        implement-tdd). For swarm, cap fan-out at x-pstack.implementParallelism (5).
       prompt:
         file: stages/architect.md
       to:
@@ -716,7 +716,7 @@ blueprint:
         - stage: implement-swarm
           when: >
             Independent workstreams with disjoint files/services can fan out in
-            parallel after blocking first steps (up to implementParallelism 11).
+            parallel after blocking first steps (up to implementParallelism 5).
         - stage: implement-tdd
           when: >
             The requester asked for TDD, a failing test first, or the bug has a
@@ -742,13 +742,13 @@ blueprint:
       worker: swarm-worker
       displayName: Implement (swarm)
       description: >
-        Fan out up to x-pstack.implementParallelism (11) parallel pstack swarm
+        Fan out up to x-pstack.implementParallelism (5) parallel pstack swarm
         workers, then merge one report/diff.
       inputs: Architect throughput checkpoint with independent workstreams.
       outputs: Merged branch/PR reference, per-arm summaries, and check evidence.
       prompt:
         file: stages/implement-swarm.md
-      x-parallelism: 11
+      x-parallelism: 5
       to: review
 
     implement-arena:

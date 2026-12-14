@@ -609,7 +609,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.append("## Next steps")
     lines.append("1. Run the `upstream-sync` skill (Spec → Gate → Breakdown).")
     lines.append("2. File issues from the template above.")
-    lines.append("3. Implement with parallelism ≤ 11 (`gpt-6.2-sol`), verify, review (`gpt-6.3-astra`), auto-merge.")
+    lines.append("3. Implement with parallelism ≤ 5 (`gpt-6.2-sol`), verify, review (`gpt-6.3-astra`), auto-merge.")
     lines.append("4. Final ticket advances `.factory/upstream-sync.json`.")
     lines.append("")
     return "\n".join(lines)

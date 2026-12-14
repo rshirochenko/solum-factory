@@ -1759,8 +1759,8 @@ def main() -> int:
                     "x-pstack.upstreamSync.implementParallelism must equal "
                     f"x-pstack.implementParallelism ({factory_par})"
                 )
-            if impl_par is not None and impl_par > 11:
-                errors.append("x-pstack.upstreamSync.implementParallelism: max 11 (Gate)")
+            if impl_par is not None and impl_par > 5:
+                errors.append("x-pstack.upstreamSync.implementParallelism: max 5 (Gate)")
             if upstream.get("planningModel") and upstream["planningModel"] != "gpt-6.3-astra":
                 errors.append(
                     "x-pstack.upstreamSync.planningModel: must be gpt-6.3-astra (Gate)"
