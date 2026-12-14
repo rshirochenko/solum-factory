@@ -32,6 +32,8 @@ PATH_CRATE_RULES: list[tuple[str, str]] = [
     ("frontend/", "EXCLUDED"),
     ("sidecars/", "EXCLUDED"),
     ("internal/translate", "router-translate"),
+    # More specific than internal/proxy → serving.
+    ("internal/proxy/sse", "router-sse"),
     ("internal/proxy", "router-serving"),
     ("internal/routingpolicy", "router-serving"),
     ("internal/router", "router-core"),
@@ -52,6 +54,8 @@ PATH_CRATE_RULES: list[tuple[str, str]] = [
 KEYWORD_CRATE_RULES: list[tuple[str, str]] = [
     ("sse", "router-sse"),
     ("stream", "router-sse"),
+    ("translate", "router-translate"),
+    ("anthropic", "router-translate"),
     ("failover", "router-serving"),
     ("rescue", "router-serving"),
     ("hmm", "router-hmm"),
@@ -60,6 +64,7 @@ KEYWORD_CRATE_RULES: list[tuple[str, str]] = [
     ("otel", "router-telemetry"),
     ("admin", "router-ui"),
     ("/ui", "router-ui"),
+    ("dashboard", "EXCLUDED"),  # upstream Next.js dashboard
     # Upstream Node UI / tooling — never mirror as product code.
     ("frontend", "EXCLUDED"),
     ("next.js", "EXCLUDED"),
@@ -182,9 +187,11 @@ def categorize_text(text: str, files: list[str] | None = None) -> dict[str, Any]
                     break
 
     keyword_crates: list[str] = []
+    keyword_excluded = False
     for needle, crate in KEYWORD_CRATE_RULES:
         if needle in hay:
             if crate == "EXCLUDED":
+                keyword_excluded = True
                 excluded_reasons.append(f"keyword:{needle}")
             elif crate not in keyword_crates:
                 keyword_crates.append(crate)
@@ -192,6 +199,16 @@ def categorize_text(text: str, files: list[str] | None = None) -> dict[str, Any]
     # Path exclusions win: a change that only touches Gate-excluded trees is excluded,
     # even if commit message keywords mention HMM/UI mirror crates.
     if path_hits and not path_crates and excluded_reasons:
+        return {
+            "crates": [],
+            "excluded_reasons": sorted(set(excluded_reasons)),
+            "gate_flag": "excluded",
+        }
+
+    # Message-only / strong Gate excludes (frontend, Next.js, dashboard, …): do not
+    # let incidental words like "admin" promote an excluded change into mixed/mirror.
+    strong_msg_exclude = keyword_excluded and not path_crates
+    if strong_msg_exclude:
         return {
             "crates": [],
             "excluded_reasons": sorted(set(excluded_reasons)),
@@ -259,14 +276,23 @@ def normalize_tag(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def extract_commit_files(item: dict[str, Any]) -> list[str]:
+    files: list[str] = []
+    if isinstance(item.get("files"), list):
+        for entry in item["files"]:
+            if isinstance(entry, dict) and entry.get("filename"):
+                files.append(str(entry["filename"]))
+            elif isinstance(entry, str):
+                files.append(entry)
+    return files
+
+
 def normalize_commit(item: dict[str, Any]) -> dict[str, Any]:
     sha = item.get("sha") or ""
     commit = item.get("commit") or {}
     message = (commit.get("message") or "").strip()
     title = message.split("\n", 1)[0]
-    files = []
-    if isinstance(item.get("files"), list):
-        files = [f.get("filename", "") for f in item["files"] if isinstance(f, dict)]
+    files = extract_commit_files(item)
     cats = categorize_text(message, files)
     author = ((commit.get("author") or {}).get("date")) or ((commit.get("committer") or {}).get("date"))
     return {
@@ -280,8 +306,50 @@ def normalize_commit(item: dict[str, Any]) -> dict[str, Any]:
         "prerelease": False,
         "body": message,
         "files": files,
+        "files_enriched": bool(files) or bool(item.get("_files_enriched")),
         **cats,
     }
+
+
+def commit_needs_file_enrichment(item: dict[str, Any]) -> bool:
+    """GitHub commit *list* payloads omit files; detail/compare include them."""
+    return not extract_commit_files(item)
+
+
+def enrich_commit_files(
+    owner: str,
+    repo: str,
+    commits: list[dict[str, Any]],
+    *,
+    dry_run: bool = False,
+) -> list[dict[str, Any]]:
+    """Fetch per-commit file lists when the list endpoint omitted them."""
+    enriched: list[dict[str, Any]] = []
+    for item in commits:
+        if not commit_needs_file_enrichment(item):
+            item = dict(item)
+            item["_files_enriched"] = True
+            enriched.append(item)
+            continue
+        sha = item.get("sha")
+        if not sha:
+            enriched.append(item)
+            continue
+        detail = api_get(owner, repo, f"commits/{sha}", dry_run=dry_run)
+        if not isinstance(detail, dict):
+            enriched.append(item)
+            continue
+        merged = dict(item)
+        merged["files"] = detail.get("files") or []
+        merged["stats"] = detail.get("stats") or item.get("stats")
+        merged["_files_enriched"] = True
+        # Prefer detail message/html_url when present.
+        if detail.get("html_url"):
+            merged["html_url"] = detail["html_url"]
+        if detail.get("commit"):
+            merged["commit"] = detail["commit"]
+        enriched.append(merged)
+    return enriched
 
 
 def filter_new_since(items: list[dict[str, Any]], last_sha: str, last_tag: str | None) -> list[dict[str, Any]]:
@@ -313,6 +381,7 @@ def fetch_updates(
     if fixture is not None:
         releases = [normalize_release(r) for r in fixture.get("releases") or []]
         tags = [normalize_tag(t) for t in fixture.get("tags") or []]
+        # Fixtures may omit files to exercise message-only categorization.
         commits = [normalize_commit(c) for c in fixture.get("commits") or []]
         head_sha = fixture.get("head_sha") or (commits[0]["sha"] if commits else last_sha)
         source = "fixture"
@@ -329,9 +398,24 @@ def fetch_updates(
         )
         releases = [normalize_release(r) for r in releases_raw]
         tags = [normalize_tag(t) for t in tags_raw]
-        commits = [normalize_commit(c) for c in commits_raw]
         head = api_get(owner, repo, f"commits/{branch}")
-        head_sha = head.get("sha") or (commits[0]["sha"] if commits else last_sha)
+        head_sha = head.get("sha") or (
+            (commits_raw[0].get("sha") if commits_raw else None) or last_sha
+        )
+
+        # List payloads lack `files`. Enrich only commits newer than the watermark.
+        newer_raw: list[dict[str, Any]] = []
+        for raw in commits_raw:
+            if raw.get("sha") == last_sha:
+                break
+            newer_raw.append(raw)
+        enriched_raw = enrich_commit_files(owner, repo, newer_raw, dry_run=dry_run)
+        # Keep watermark sentinel (unenriched) so slicing still works if needed.
+        commits = [normalize_commit(c) for c in enriched_raw]
+        for raw in commits_raw:
+            if raw.get("sha") == last_sha:
+                commits.append(normalize_commit(raw))
+                break
         source = "github"
 
     # Prefer formal releases; if none newer than watermark, fall back to router-* tags, then commits.
@@ -362,8 +446,14 @@ def fetch_updates(
         primary = router_releases
         mode = "releases"
     elif new_tags:
-        primary = new_tags
-        mode = "tags"
+        # Tag names alone lack path context. Prefer enriched commits in the
+        # watermark→head window for ticket breakdown; keep tag as version label.
+        if new_commits:
+            primary = new_commits
+            mode = "tag-commits"
+        else:
+            primary = new_tags
+            mode = "tags"
     else:
         primary = new_commits
         mode = "commits"
@@ -371,7 +461,9 @@ def fetch_updates(
     up_to_date = head_sha == last_sha and not primary
 
     version_label = None
-    if primary and primary[0].get("tag"):
+    if mode == "tag-commits" and new_tags:
+        version_label = new_tags[0].get("tag") or f"main@{head_sha[:12]}"
+    elif primary and primary[0].get("tag"):
         version_label = primary[0]["tag"]
     elif primary and mode == "commits":
         version_label = f"main@{head_sha[:12]}"
@@ -531,8 +623,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_STATE,
         help="Path to .factory/upstream-sync.json",
     )
-    p.add_argument("--json", action="store_true", help="Emit JSON report")
+    p.add_argument("--json", action="store_true", help="Emit JSON report on stdout")
     p.add_argument("--markdown", action="store_true", help="Emit Markdown report (default)")
+    p.add_argument(
+        "--json-out",
+        type=Path,
+        help="Also write the JSON report to this path (single fetch; use with --markdown)",
+    )
     p.add_argument(
         "--check-only",
         action="store_true",
@@ -575,6 +672,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    if args.json_out:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
     want_json = args.json
     want_md = args.markdown or not args.json
 
@@ -582,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
         json.dump(report, sys.stdout, indent=2, sort_keys=True)
         sys.stdout.write("\n")
     elif want_json and args.markdown:
-        # Both: markdown to stdout, mention JSON via structure — prefer markdown primary
+        # Both on stdout: markdown primary, JSON in an HTML comment.
         sys.stdout.write(render_markdown(report))
         sys.stdout.write("\n<!-- JSON\n")
         json.dump(report, sys.stdout, indent=2, sort_keys=True)

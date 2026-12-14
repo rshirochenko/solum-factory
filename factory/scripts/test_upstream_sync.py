@@ -15,6 +15,7 @@ SCRIPT = ROOT / "scripts" / "check_upstream_releases.py"
 STATE = ROOT / ".factory" / "upstream-sync.json"
 FIXTURE_AHEAD = ROOT / "scripts" / "fixtures" / "upstream_ahead.json"
 FIXTURE_CURRENT = ROOT / "scripts" / "fixtures" / "upstream_current.json"
+FIXTURE_MESSAGE_ONLY = ROOT / "scripts" / "fixtures" / "upstream_commits_message_only.json"
 
 
 def run_checker(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -90,10 +91,9 @@ class TestCheckUpstreamReleasesOffline(unittest.TestCase):
         report = json.loads(proc.stdout)
         self.assertFalse(report["up_to_date"])
         self.assertGreater(report["update_count"], 0)
-        # Prefer tags when router-* tags are newer than watermark tag
-        self.assertEqual(report["mode"], "tags")
-        tags = [u["tag"] for u in report["updates"]]
-        self.assertIn("router-v0.2.45", tags)
+        # Newer router-* tags expand into commits for actionable tickets.
+        self.assertEqual(report["mode"], "tag-commits")
+        self.assertTrue(any(u.get("kind") == "commit" for u in report["updates"]))
 
     def test_ahead_always_ok(self) -> None:
         proc = run_checker(
@@ -145,17 +145,47 @@ class TestCheckUpstreamReleasesOffline(unittest.TestCase):
             self.assertTrue(any("watermark" in t.lower() for t in titles))
             self.assertFalse(any("Next.js" in t for t in titles))
 
+    def test_message_only_commits_match_live_list_shape(self) -> None:
+        """GitHub commit *list* payloads omit files — fixtures must cover that."""
+        proc = run_checker(
+            [
+                "--dry-run",
+                "--fixture",
+                str(FIXTURE_MESSAGE_ONLY),
+                "--json",
+                "--always-ok",
+            ]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["mode"], "commits")
+        updates = {u["name"]: u for u in report["updates"]}
+        dash = updates["fix: tweak dashboard layout for Next.js admin"]
+        self.assertEqual(dash["gate_flag"], "excluded")
+        self.assertEqual(dash["files"], [])
+        translate = updates["feat(translate): anthropic tool schema parity"]
+        self.assertEqual(translate["crates"][0], "router-translate")
+        sse = updates["feat(proxy): improve SSE prelude commit framing"]
+        self.assertIn("router-sse", sse["crates"])
+        titles = [t["title"] for t in report["tickets"]]
+        self.assertFalse(any("dashboard" in t.lower() or "Next.js" in t for t in titles))
+
     def test_categorize_helpers(self) -> None:
         # Import module functions without executing main.
         sys.path.insert(0, str(ROOT / "scripts"))
         import check_upstream_releases as mod  # noqa: WPS433
 
         sse = mod.categorize_text("feat", ["internal/proxy/sse.go"])
-        self.assertIn("router-serving", sse["crates"])
+        self.assertEqual(sse["crates"][0], "router-sse")
+        serving = mod.categorize_text("feat", ["internal/proxy/failover.go"])
+        self.assertEqual(serving["crates"][0], "router-serving")
         ui = mod.categorize_text("chore", ["frontend/app/page.tsx"])
         self.assertEqual(ui["gate_flag"], "excluded")
         hmm = mod.categorize_text("hmm sidecar python", ["sidecars/hmm/server.py"])
         self.assertEqual(hmm["gate_flag"], "excluded")
+        # Message-only path (no files) must not default frontend churn to router-core.
+        msg = mod.categorize_text("fix: tweak dashboard layout for Next.js admin", [])
+        self.assertEqual(msg["gate_flag"], "excluded")
 
 
 class TestValidateFactorySeesUpstream(unittest.TestCase):
