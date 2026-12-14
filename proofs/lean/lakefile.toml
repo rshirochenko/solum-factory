@@ -1,0 +1,6 @@
+name = "solum-router-proofs"
+version = "0.1.0"
+defaultTargets = ["Router"]
+
+[[lean_lib]]
+name = "Router"
