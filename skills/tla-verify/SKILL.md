@@ -29,7 +29,7 @@ CommunityModules-deps `202612012002` (SHA256 in the scripts / `factory.yaml`).
 Specs + instrumentation last confirmed at:
 
 ```
-SYNC_COMMIT: 77ceba36e8ef70158e51204638acaf8f25c997ac
+SYNC_COMMIT: cf943768d5f10d8d97b55e8f44915af4fda1ca30
 ```
 
 Move `SYNC_COMMIT` forward **only after** covered functions, emit sites, and
@@ -40,7 +40,7 @@ Trace modules still match, and `./scripts/tla_check.sh` is green.
 | Spec dir | Model configs | Trace module | Rust + emit sites |
 |---|---|---|---|
 | `specs/tla/failover/` | `Failover.cfg` pass · `_Buggy.cfg` fail | `FailoverTrace.tla` | `FailoverExecutor::execute` — `crates/router-serving/src/failover.rs` (`tla_failover_dispatch`); bug switch `SOLUM_TLA_TRACE_BUGGY` |
-| `specs/tla/session_pin/` | `SessionPin.cfg` fail (finding) · `_Fixed.cfg` pass | `SessionPinTrace.tla` | `TurnRouter::lookup_sticky_pin` — `turn.rs` (`Load`/`Decide`/`Upsert`/`DeletePin`/`MarkIneligible`); stores in `router-db` / `session_pin.rs` |
+| `specs/tla/session_pin/` | `SessionPin.cfg` pass (CAS) · `_Buggy.cfg` fail (LWW) · `_Fixed.cfg` pass | `SessionPinTrace.tla` | `TurnRouter::lookup_sticky_pin` — `turn.rs` (`Load`/`Decide`/`Upsert`/`DeletePin`/`MarkIneligible`); `SessionPinStore::compare_and_swap` in `router-db` / `session_pin.rs` |
 | `specs/tla/sse_lifecycle/` | `SseLifecycle.cfg` pass · `_Buggy` / `_NoPersist` fail | `SseLifecycleTrace.tla` | `PassthroughForwarder::{observe,finish,tla_note_disconnect,tla_note_idle}` — `router-sse/src/forward.rs` |
 
 Sink: `crates/router-tla-trace` (feature `enabled`). Dependents enable via
@@ -87,7 +87,8 @@ writers to the same state. Diff against `SYNC_COMMIT`, then run
 Same as before for `*_Buggy.cfg` / finding configs. Known findings:
 
 - [#41](https://github.com/rshirochenko/solum-factory/issues/41) —
-  `session_pin/SessionPin.cfg` — LWW lost updates / stale resurrection.
+  `session_pin/SessionPin_Buggy.cfg` — historical LWW lost updates / stale
+  resurrection (**fixed** in code; buggy cfg kept as regression oracle).
 - [#42](https://github.com/rshirochenko/solum-factory/issues/42) —
   `sse_lifecycle/SseLifecycle_NoPersist.cfg` — no telemetry persist on
   passthrough end.

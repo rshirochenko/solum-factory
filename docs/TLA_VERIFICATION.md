@@ -47,9 +47,9 @@ mutable runtime ledger yet, and HMM routing is per-request pure selection.
 | `NoStaleResurrection` | After `delete` of an ineligible pin, a stale in-flight `upsert` brings the pin back. |
 | `WorkersFinish` | Workers never finish their bounded sticky attempts (liveness on the CAS model). |
 
-`SessionPin.cfg` / `_Buggy.cfg` model **today’s** LWW upsert and are
-**expected to fail** (see findings). `SessionPin_Fixed.cfg` uses compare-and-swap
-and must pass.
+`SessionPin.cfg` / `SessionPin_Fixed.cfg` model **today’s** compare-and-swap
+sticky refresh and must **pass**. `SessionPin_Buggy.cfg` keeps the historical
+LWW upsert and must still **fail** (demonstrates the #41 race).
 
 ### SSE lifecycle (`specs/tla/sse_lifecycle/`)
 
@@ -83,7 +83,7 @@ is **expected to fail** `MustPersistFramed`.
 
 TLC against models of **current** code (not weakened):
 
-1. **[#41](https://github.com/rshirochenko/solum-factory/issues/41) Session pin LWW race** (`tla-finding`) — `PinConsistentWhenStable` / `NoStaleResurrection` fail on `SessionPin.cfg`. Counterexample shape: two workers both `get` the same `turn_count`, both `touch`, both `upsert`; DB keeps a single increment; or one `delete`s while the other `upsert`s and the pin returns.
+1. **[#41](https://github.com/rshirochenko/solum-factory/issues/41) Session pin LWW race** (`tla-finding`) — **fixed**: sticky refresh uses `SessionPinStore::compare_and_swap` (UPDATE … WHERE `turn_count` = expected; no INSERT). `SessionPin.cfg` passes; `SessionPin_Buggy.cfg` still fails on historical LWW.
 2. **[#42](https://github.com/rshirochenko/solum-factory/issues/42) Passthrough usage not persisted** (`tla-finding`) — `MustPersistFramed` fails on `SseLifecycle_NoPersist.cfg`. `passthrough_byte_stream` observes frames but never records telemetry on disconnect/EOF (translate path finishes the translator, not a `TelemetrySink`).
 
 ## Trace validation (closing the model↔code gap)
