@@ -5,6 +5,7 @@ deploys only run from `main` after verification gates.
 
 Related workflow: [`.github/workflows/deploy-cloudflare.yml`](../../.github/workflows/deploy-cloudflare.yml).
 General Workers Free guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
+Protect `/ui` + admin with Access: [`CLOUDFLARE_ACCESS.md`](CLOUDFLARE_ACCESS.md).
 
 ## Owner checklist (manual — one-time)
 

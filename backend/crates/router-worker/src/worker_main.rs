@@ -1,14 +1,21 @@
 //! Cloudflare Workers `fetch` entrypoint (wasm32 only).
 //!
 //! Auth (`ROUTER_API_KEY` fail-closed) and inbound rate limiting live in this
-//! layer. Cloudflare Access (#98) should stay on `/ui` / admin routes only —
-//! do not fold Access JWT checks into the `/v1/*` guards below.
+//! layer for `/v1/*`. Cloudflare Access JWT gates `/ui` and `/admin*` only
+//! (fail closed when Access vars are unset) — do not fold Access into the
+//! `/v1/*` guards below.
 //!
 //! Per-request usage analytics (`ROUTER_EVENTS`) is fire-and-forget and must
 //! never fail or slow the HTTP response.
 
+use std::cell::RefCell;
+
 use worker::*;
 
+use crate::access::{
+    requires_access, AccessConfig, AccessError, AccessIdentity, Jwks, ACCESS_JWT_HEADER, VAR_AUD,
+    VAR_TEAM_DOMAIN,
+};
 use crate::analytics_event::{
     model_and_stream_from_json_bytes, RouterUsageEvent, UsageMeta, ANALYTICS_BINDING,
 };
@@ -21,6 +28,19 @@ use crate::route::{RouteBody, WorkerRouting};
 use crate::ui::status_page_html;
 
 const SERVICE_NAME: &str = "solum-router";
+
+/// JWKS cache entry (per isolate). Refresh after TTL.
+struct JwksCache {
+    issuer: String,
+    fetched_ms: u64,
+    jwks: Jwks,
+}
+
+thread_local! {
+    static JWKS_CACHE: RefCell<Option<JwksCache>> = const { RefCell::new(None) };
+}
+
+const JWKS_TTL_MS: u64 = 60 * 60 * 1000; // 1 hour
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
@@ -90,6 +110,14 @@ async fn dispatch(
     meta: &mut UsageMeta,
     request_id: &str,
 ) -> Result<Response> {
+    // Human-facing surfaces: Cloudflare Access JWT (fail closed).
+    if requires_access(path) {
+        if let Err(err) = require_access_jwt(&req, env).await {
+            emit_obs(ObsLevel::Warn, "access_reject", request_id, path, 403, None);
+            return access_denied(err);
+        }
+    }
+
     match (method.clone(), path) {
         (Method::Get, "/healthz") | (Method::Get, "/livez") => healthz(),
         (Method::Get, "/ui") | (Method::Get, "/") => ui_page(env),
@@ -102,6 +130,11 @@ async fn dispatch(
             proxy_openai(req, env, "/v1/responses", meta, request_id).await
         }
         (Method::Post, "/v1/messages") => proxy_anthropic(req, env, meta, request_id).await,
+        (_, admin_path) if admin_path == "/admin" || admin_path.starts_with("/admin/") => {
+            // Access already enforced above; Worker has no admin API surface yet.
+            emit_obs(ObsLevel::Warn, "not_found", request_id, path, 404, None);
+            Response::error(format!("not found: {method:?} {path}"), 404)
+        }
         _ => {
             emit_obs(ObsLevel::Warn, "not_found", request_id, path, 404, None);
             Response::error(format!("not found: {method:?} {path}"), 404)
@@ -182,6 +215,86 @@ fn var_or_empty(env: &Env, name: &str) -> String {
         .ok()
         .map(|v| v.to_string())
         .unwrap_or_default()
+}
+
+fn access_denied(err: AccessError) -> Result<Response> {
+    Response::error(err.as_str(), 403)
+}
+
+fn access_config(env: &Env) -> Result<AccessConfig, AccessError> {
+    let team = var_or_empty(env, VAR_TEAM_DOMAIN);
+    let aud = var_or_empty(env, VAR_AUD);
+    // Also accept secrets if the operator stored them encrypted instead of vars.
+    let team = if team.is_empty() {
+        secret_or_empty(env, VAR_TEAM_DOMAIN)
+    } else {
+        team
+    };
+    let aud = if aud.is_empty() {
+        secret_or_empty(env, VAR_AUD)
+    } else {
+        aud
+    };
+    AccessConfig::from_parts(&team, &aud)
+}
+
+async fn require_access_jwt(req: &Request, env: &Env) -> Result<AccessIdentity, AccessError> {
+    let config = access_config(env)?;
+    let token = req
+        .headers()
+        .get(ACCESS_JWT_HEADER)
+        .map_err(|_| AccessError::MissingToken)?
+        .unwrap_or_default();
+    if token.trim().is_empty() {
+        return Err(AccessError::MissingToken);
+    }
+    let jwks = load_jwks(&config).await?;
+    let now = (Date::now().as_millis() / 1000) as u64;
+    jwks.verify(&token, &config, now)
+}
+
+async fn load_jwks(config: &AccessConfig) -> Result<Jwks, AccessError> {
+    let now_ms = Date::now().as_millis();
+    let cached = JWKS_CACHE.with(|c| {
+        c.borrow().as_ref().and_then(|entry| {
+            if entry.issuer == config.issuer
+                && now_ms.saturating_sub(entry.fetched_ms) < JWKS_TTL_MS
+            {
+                Some(entry.jwks.clone())
+            } else {
+                None
+            }
+        })
+    });
+    if let Some(jwks) = cached {
+        return Ok(jwks);
+    }
+
+    let url = config.certs_url();
+    let mut resp =
+        Fetch::Url(Url::parse(&url).map_err(|e| AccessError::Jwks(format!("bad certs url: {e}")))?)
+            .send()
+            .await
+            .map_err(|e| AccessError::Jwks(format!("jwks fetch failed: {e}")))?;
+    if resp.status_code() < 200 || resp.status_code() >= 300 {
+        return Err(AccessError::Jwks(format!(
+            "jwks http {}",
+            resp.status_code()
+        )));
+    }
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| AccessError::Jwks(format!("jwks body: {e}")))?;
+    let jwks = Jwks::parse(&body)?;
+    JWKS_CACHE.with(|c| {
+        *c.borrow_mut() = Some(JwksCache {
+            issuer: config.issuer.clone(),
+            fetched_ms: now_ms,
+            jwks: jwks.clone(),
+        });
+    });
+    Ok(jwks)
 }
 
 /// Auth for routing / provider proxy surfaces.
