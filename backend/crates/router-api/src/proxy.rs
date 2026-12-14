@@ -15,6 +15,7 @@ use futures_util::stream::{Stream, StreamExt};
 use router_auth::AuthContext;
 use router_core::{add_cost_micros, Catalog};
 use router_providers::{ProviderByteStream, ProviderError};
+use router_serving::shadow_json_for_decision;
 use router_sse::{
     map_upstream_stream, passthrough_with_persist, AnthropicToOpenAiSse, OpenAiToAnthropicSse,
     SseError, StreamTelemetry, DEFAULT_SSE_IDLE_TIMEOUT,
@@ -58,7 +59,11 @@ pub async fn chat_completions(
     let route_body = route_fields_from_openai(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
-    let domain_req = build_domain_request(&route_body, state.routing.route_ctx.catalog.as_ref());
+    let domain_req = build_domain_request(
+        &route_body,
+        &headers,
+        state.routing.route_ctx.catalog.as_ref(),
+    );
     let strategy = select_strategy(&state.routing, &strategy_name)?;
     let decision = strategy
         .route(&state.routing.route_ctx, domain_req)
@@ -68,6 +73,8 @@ pub async fn chat_completions(
     let byok = byok_from_headers(&headers);
     let client_model = body.model.clone();
     let streaming = body.stream == Some(true);
+
+    let ordinal_tail_shadow = shadow_json_for_decision(&decision);
 
     if streaming {
         let latency_ms = started.elapsed().as_millis() as u64;
@@ -83,6 +90,7 @@ pub async fn chat_completions(
             byok,
             latency_ms,
             started,
+            ordinal_tail_shadow.clone(),
         )
         .await;
     }
@@ -142,6 +150,20 @@ pub async fn chat_completions(
         latency_ms,
         "/v1/chat/completions",
     );
+    persist_request_telemetry(
+        PersistArgs {
+            state: &state,
+            auth: &auth,
+            headers: &headers,
+            provider: decision.provider.as_str(),
+            model: decision.model.as_str(),
+            strategy: &strategy_name,
+            latency_ms,
+            route: "/v1/chat/completions",
+            ordinal_tail_shadow,
+        },
+        Some(200),
+    );
     Ok(proxy_success(
         "/v1/chat/completions",
         response_json,
@@ -166,7 +188,11 @@ pub async fn messages(
     let route_body = route_fields_from_anthropic(&body);
     let strategy_name =
         resolve_strategy_name(&route_body, &headers, &state.routing.default_strategy);
-    let domain_req = build_domain_request(&route_body, state.routing.route_ctx.catalog.as_ref());
+    let domain_req = build_domain_request(
+        &route_body,
+        &headers,
+        state.routing.route_ctx.catalog.as_ref(),
+    );
     let strategy = select_strategy(&state.routing, &strategy_name)?;
     let decision = strategy
         .route(&state.routing.route_ctx, domain_req)
@@ -176,6 +202,7 @@ pub async fn messages(
     let byok = byok_from_headers(&headers);
     let client_model = body.model.clone();
     let streaming = body.stream == Some(true);
+    let ordinal_tail_shadow = shadow_json_for_decision(&decision);
 
     if streaming {
         let latency_ms = started.elapsed().as_millis() as u64;
@@ -191,6 +218,7 @@ pub async fn messages(
             byok,
             latency_ms,
             started,
+            ordinal_tail_shadow.clone(),
         )
         .await;
     }
@@ -252,6 +280,20 @@ pub async fn messages(
         latency_ms,
         "/v1/messages",
     );
+    persist_request_telemetry(
+        PersistArgs {
+            state: &state,
+            auth: &auth,
+            headers: &headers,
+            provider: decision.provider.as_str(),
+            model: decision.model.as_str(),
+            strategy: &strategy_name,
+            latency_ms,
+            route: "/v1/messages",
+            ordinal_tail_shadow,
+        },
+        Some(200),
+    );
     Ok(proxy_success(
         "/v1/messages",
         response_json,
@@ -278,9 +320,10 @@ async fn stream_chat_completions(
     byok: Option<&str>,
     latency_ms: u64,
     request_started: Instant,
+    ordinal_tail_shadow: Option<serde_json::Value>,
 ) -> Result<Response, ProxyError> {
     let idle = DEFAULT_SSE_IDLE_TIMEOUT;
-    let persist = stream_persist_ctx(
+    let persist = stream_persist_ctx(PersistArgs {
         state,
         auth,
         headers,
@@ -288,8 +331,9 @@ async fn stream_chat_completions(
         model,
         strategy,
         latency_ms,
-        "/v1/chat/completions",
-    );
+        route: "/v1/chat/completions",
+        ordinal_tail_shadow,
+    });
     let request_id = correlation_id(headers);
     match provider {
         "openai" => {
@@ -385,9 +429,10 @@ async fn stream_messages(
     byok: Option<&str>,
     latency_ms: u64,
     request_started: Instant,
+    ordinal_tail_shadow: Option<serde_json::Value>,
 ) -> Result<Response, ProxyError> {
     let idle = DEFAULT_SSE_IDLE_TIMEOUT;
-    let persist = stream_persist_ctx(
+    let persist = stream_persist_ctx(PersistArgs {
         state,
         auth,
         headers,
@@ -395,8 +440,9 @@ async fn stream_messages(
         model,
         strategy,
         latency_ms,
-        "/v1/messages",
-    );
+        route: "/v1/messages",
+        ordinal_tail_shadow,
+    });
     let request_id = correlation_id(headers);
     match provider {
         "anthropic" => {
@@ -492,31 +538,61 @@ struct StreamPersistCtx {
     strategy: String,
     route_latency_ms: i64,
     route: String,
+    ordinal_tail_shadow: Option<serde_json::Value>,
 }
 
-#[allow(clippy::too_many_arguments)] // packs stream telemetry + analytics context
-fn stream_persist_ctx(
-    state: &AppState,
-    auth: &AuthContext,
-    headers: &HeaderMap,
-    provider: &str,
-    model: &str,
-    strategy: &str,
+struct PersistArgs<'a> {
+    state: &'a AppState,
+    auth: &'a AuthContext,
+    headers: &'a HeaderMap,
+    provider: &'a str,
+    model: &'a str,
+    strategy: &'a str,
     latency_ms: u64,
-    route: &str,
-) -> StreamPersistCtx {
+    route: &'a str,
+    ordinal_tail_shadow: Option<serde_json::Value>,
+}
+
+fn stream_persist_ctx(args: PersistArgs<'_>) -> StreamPersistCtx {
     StreamPersistCtx {
-        sink: state.telemetry.clone(),
-        analytics: state.analytics.clone(),
-        installation_id: auth.installation_id,
-        api_key_id: auth.api_key_id,
-        session_id: session_id_from_headers(headers),
-        provider: provider.to_string(),
-        model: model.to_string(),
-        strategy: strategy.to_string(),
-        route_latency_ms: latency_ms as i64,
-        route: route.to_string(),
+        sink: args.state.telemetry.clone(),
+        analytics: args.state.analytics.clone(),
+        installation_id: args.auth.installation_id,
+        api_key_id: args.auth.api_key_id,
+        session_id: session_id_from_headers(args.headers),
+        provider: args.provider.to_string(),
+        model: args.model.to_string(),
+        strategy: args.strategy.to_string(),
+        route_latency_ms: args.latency_ms as i64,
+        route: args.route.to_string(),
+        ordinal_tail_shadow: args.ordinal_tail_shadow,
     }
+}
+
+fn persist_request_telemetry(args: PersistArgs<'_>, status_code: Option<i32>) {
+    let Some(sink) = args.state.telemetry.clone() else {
+        return;
+    };
+    let mut row = TelemetryRecord::request(
+        args.auth.installation_id,
+        Some(args.auth.api_key_id),
+        session_id_from_headers(args.headers),
+        args.provider.to_string(),
+        args.model.to_string(),
+        args.strategy.to_string(),
+    );
+    row.route_latency_ms = Some(args.latency_ms as i64);
+    row.status_code = status_code;
+    row.ordinal_tail_shadow = args.ordinal_tail_shadow;
+    let Some(handle) = tokio::runtime::Handle::try_current().ok() else {
+        tracing::warn!("no tokio runtime; dropping request telemetry persist");
+        return;
+    };
+    handle.spawn(async move {
+        if let Err(err) = sink.record(row).await {
+            tracing::warn!(error = %err, "failed to persist request telemetry");
+        }
+    });
 }
 
 fn session_id_from_headers(headers: &HeaderMap) -> String {
@@ -580,6 +656,7 @@ fn spawn_stream_telemetry(persist: StreamPersistCtx, telemetry: StreamTelemetry,
         row.output_tokens = output_tokens;
         row.cost_micros = cost_micros;
         row.status_code = Some(200);
+        row.ordinal_tail_shadow = persist.ordinal_tail_shadow;
         if let Err(err) = sink.record(row).await {
             tracing::warn!(error = %err, "failed to persist SSE stream telemetry");
         }
@@ -1199,6 +1276,72 @@ mod tests {
         let body = body_json(response).await;
         assert_eq!(body["choices"][0]["message"]["content"], "pong");
         assert_eq!(body["model"], "gpt-4.1-mini");
+    }
+
+    #[tokio::test]
+    async fn chat_completions_passthrough_persists_request_telemetry() {
+        let env = test_env().await;
+        let upstream = json!({
+            "id": "chatcmpl_telem",
+            "object": "chat.completion",
+            "model": "gpt-4.1-mini",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "pong"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream))
+            .mount(&env.openai_mock)
+            .await;
+
+        let response = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .header(&X_SESSION_ID, "sess-passthrough-nonstream")
+                    .body(Body::from(
+                        r#"{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = body_json(response).await;
+
+        tokio::task::yield_now().await;
+        for _ in 0..20 {
+            if !env.telemetry.records().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let rows = env.telemetry.records().await;
+        assert_eq!(
+            rows.len(),
+            1,
+            "non-stream passthrough must persist request telemetry"
+        );
+        assert_eq!(rows[0].session_id, "sess-passthrough-nonstream");
+        assert_eq!(rows[0].installation_id, env.installation_id);
+        assert_eq!(rows[0].api_key_id, Some(env.api_key_id));
+        assert_eq!(rows[0].provider, "openai");
+        assert_eq!(rows[0].model, "gpt-4.1-mini");
+        assert_eq!(rows[0].strategy, "stub");
+        assert_eq!(rows[0].status_code, Some(200));
+        assert_eq!(rows[0].span_type, "request");
+        assert!(rows[0].route_latency_ms.is_some());
     }
 
     #[tokio::test]

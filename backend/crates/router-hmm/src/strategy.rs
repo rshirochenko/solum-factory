@@ -182,6 +182,8 @@ fn force_model_decision(
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     }))
 }
@@ -213,6 +215,8 @@ fn pin_fallback(req: &Request) -> Option<Decision> {
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     })
 }
@@ -244,6 +248,8 @@ fn baseline_fallback(
                             paired_model: None,
                             paired_provider: None,
                             candidate_models: req.candidates.models.clone(),
+                            classifier_predicted_label: None,
+                            classifier_probabilities: None,
                         }),
                     });
                 }
@@ -290,6 +296,8 @@ fn baseline_fallback(
             paired_model: None,
             paired_provider: None,
             candidate_models: req.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     })
 }
@@ -300,6 +308,7 @@ fn decision_from_arm(
     candidate_models: &[String],
     reason_prefix: &str,
 ) -> Decision {
+    let predicted = soft_ordinal_label(facts.complexity);
     Decision {
         provider: arm.provider.into(),
         model: arm.model.into(),
@@ -315,8 +324,33 @@ fn decision_from_arm(
             paired_model: None,
             paired_provider: None,
             candidate_models: candidate_models.to_vec(),
+            classifier_predicted_label: Some(predicted.to_string()),
+            classifier_probabilities: Some(soft_ordinal_probs(facts)),
         }),
     }
+}
+
+fn soft_ordinal_label(complexity: router_classifier::ComplexityTier) -> &'static str {
+    match complexity {
+        router_classifier::ComplexityTier::Low => "low",
+        router_classifier::ComplexityTier::Mid => "medium",
+        router_classifier::ComplexityTier::High => "high",
+    }
+}
+
+/// Soft three-band distribution matching [`ComplexityTier`] (no invented `maximum`).
+fn soft_ordinal_probs(facts: &ClassificationFacts) -> std::collections::BTreeMap<String, f64> {
+    let predicted = soft_ordinal_label(facts.complexity);
+    let conf = facts.confidence.clamp(0.0, 1.0);
+    let labels = ["low", "medium", "high"];
+    let rest = (1.0 - conf) / 2.0;
+    labels
+        .into_iter()
+        .map(|label| {
+            let mass = if label == predicted { conf } else { rest };
+            (label.to_string(), mass)
+        })
+        .collect()
 }
 
 /// Build a classify request from routing knobs when the serving layer has no prompt body.
@@ -367,6 +401,20 @@ mod tests {
             _request: &ClassifyRequest,
         ) -> Result<ClassificationFacts, ClassifierError> {
             Err(ClassifierError::Failed("boom".into()))
+        }
+    }
+
+    struct FixedFactsClassifier {
+        facts: ClassificationFacts,
+    }
+
+    #[async_trait]
+    impl ClassifierClient for FixedFactsClassifier {
+        async fn classify(
+            &self,
+            _request: &ClassifyRequest,
+        ) -> Result<ClassificationFacts, ClassifierError> {
+            Ok(self.facts.clone())
         }
     }
 
@@ -575,6 +623,42 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, RouteError::Unavailable(_)));
+    }
+
+    #[tokio::test]
+    async fn soft_ordinal_metadata_uses_medium_band_label_and_split_probs() {
+        use router_classifier::ComplexityTier;
+
+        let facts = ClassificationFacts {
+            task_domain: "code".into(),
+            complexity: ComplexityTier::Mid,
+            cost_sensitivity: 0.5,
+            latency_sensitivity: 0.5,
+            confidence: 0.7,
+        };
+        let strategy = HmmStrategy::with_defaults(Arc::new(FixedFactsClassifier {
+            facts: facts.clone(),
+        }));
+        let decision = strategy
+            .route_with_classify(
+                &route_ctx(),
+                sample_request(),
+                ClassifyRequest::from_prompt("x"),
+            )
+            .await
+            .unwrap();
+        let meta = decision.metadata.expect("routing metadata");
+        assert_eq!(
+            meta.classifier_predicted_label.as_deref(),
+            Some("medium"),
+            "ordinal label must be 'medium', not ComplexityTier::as_str 'mid'"
+        );
+        let probs = meta.classifier_probabilities.expect("classifier probs");
+        assert!((probs["medium"] - 0.7).abs() < 1e-12);
+        assert!((probs["low"] - 0.15).abs() < 1e-12);
+        assert!((probs["high"] - 0.15).abs() < 1e-12);
+        let sum: f64 = probs.values().sum();
+        assert!((sum - 1.0).abs() < 1e-12);
     }
 
     #[tokio::test]

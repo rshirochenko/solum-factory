@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::candidates::Candidates;
@@ -17,7 +19,9 @@ pub struct Request {
 }
 
 /// Strategy routing decision.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+///
+/// `PartialEq` only: metadata may carry classifier probability floats.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Decision {
     pub provider: ProviderId,
     pub model: ModelId,
@@ -43,11 +47,17 @@ impl Decision {
 }
 
 /// Optional routing metadata attached to a decision.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RoutingMetadata {
     pub strategy: Option<String>,
     pub policy_group: Option<String>,
     pub paired_model: Option<String>,
     pub paired_provider: Option<String>,
     pub candidate_models: Vec<String>,
+    /// Classifier predicted ordinal / complexity label (e.g. `high`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classifier_predicted_label: Option<String>,
+    /// Soft ordinal-band probabilities used by ordinal-tail shadow telemetry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classifier_probabilities: Option<BTreeMap<String, f64>>,
 }

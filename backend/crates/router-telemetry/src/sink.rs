@@ -28,7 +28,7 @@ pub enum TelemetryError {
 /// Persistence adapters map these fields onto the squashed schema
 /// (`decision_provider` / `decision_model` / `upstream_status_code` /
 /// `error_class` / `actual_*_cost_usd`, plus required span identity columns).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TelemetryRecord {
     pub installation_id: Uuid,
     pub api_key_id: Option<Uuid>,
@@ -51,6 +51,9 @@ pub struct TelemetryRecord {
     /// Span kind; defaults to `"request"` via [`TelemetryRecord::request`].
     pub span_type: String,
     pub trace_id: String,
+    /// Optional ordinal-tail shadow JSON (upstream `ordinal_tail_shadow`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordinal_tail_shadow: Option<serde_json::Value>,
 }
 
 impl TelemetryRecord {
@@ -84,6 +87,7 @@ impl TelemetryRecord {
             request_id: request_id.clone(),
             span_type: "request".to_string(),
             trace_id: request_id,
+            ordinal_tail_shadow: None,
         }
     }
 }

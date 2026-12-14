@@ -133,6 +133,19 @@ impl WorkerRouting {
         body: &RouteBody,
         strategy_override: Option<&str>,
     ) -> Result<RouteResponse, String> {
+        self.route_with_client(body, strategy_override, None, false, false)
+            .await
+    }
+
+    /// Route with Codex / client passthrough flags (mirrors `router-api` headers).
+    pub async fn route_with_client(
+        &self,
+        body: &RouteBody,
+        strategy_override: Option<&str>,
+        client_app: Option<&str>,
+        model_passthrough: bool,
+        catalog_header: bool,
+    ) -> Result<RouteResponse, String> {
         let started = RouteClock::start();
         let strategy_name = strategy_override
             .map(str::trim)
@@ -147,7 +160,13 @@ impl WorkerRouting {
             })
             .unwrap_or_else(|| self.default_strategy.to_ascii_lowercase());
 
-        let domain_req = build_domain_request(body, self.route_ctx.catalog.as_ref());
+        let domain_req = build_domain_request(
+            body,
+            self.route_ctx.catalog.as_ref(),
+            client_app,
+            model_passthrough,
+            catalog_header,
+        );
         let decision = match strategy_name.as_str() {
             "stub" | "baseline" => self
                 .stub
@@ -230,7 +249,13 @@ fn extract_prompt(messages: Option<&[Value]>) -> Option<String> {
     }
 }
 
-fn build_domain_request(body: &RouteBody, catalog: &dyn router_core::Catalog) -> RouteRequest {
+fn build_domain_request(
+    body: &RouteBody,
+    catalog: &dyn router_core::Catalog,
+    client_app: Option<&str>,
+    model_passthrough: bool,
+    catalog_header: bool,
+) -> RouteRequest {
     let require_tools = body.tools.as_ref().is_some_and(|tools| !tools.is_empty())
         || body
             .capabilities
@@ -261,16 +286,13 @@ fn build_domain_request(body: &RouteBody, catalog: &dyn router_core::Catalog) ->
         };
     }
 
-    let force_model = body.force_model.clone().or_else(|| {
-        body.model.as_ref().and_then(|m| {
-            let trimmed = m.trim();
-            if trimmed.is_empty() || is_auto_model(trimmed) {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        })
-    });
+    let force_model = router_core::resolve_force_model_id(
+        body.force_model.as_deref(),
+        body.model.as_deref(),
+        client_app,
+        model_passthrough,
+        catalog_header,
+    );
 
     RouteRequest {
         candidates,
@@ -281,13 +303,6 @@ fn build_domain_request(body: &RouteBody, catalog: &dyn router_core::Catalog) ->
         preferred_provider: body.preferred_provider.clone().map(Into::into),
         session_pin: None,
     }
-}
-
-fn is_auto_model(model: &str) -> bool {
-    matches!(
-        model.to_ascii_lowercase().as_str(),
-        "auto" | "weave-auto" | "router" | "router-auto"
-    )
 }
 
 fn messages_have_images(messages: Option<&[Value]>) -> bool {

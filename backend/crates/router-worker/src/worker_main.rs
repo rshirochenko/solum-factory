@@ -624,13 +624,33 @@ async fn route_decision(
     if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/route", request_id).await? {
         return Ok(rejected);
     }
+    let client_app = req.headers().get("x-app")?.filter(|s| !s.trim().is_empty());
+    let model_passthrough = req
+        .headers()
+        .get("x-weave-model-passthrough")?
+        .as_deref()
+        .is_some_and(|v| v.trim() == "1");
+    let catalog_header = req
+        .headers()
+        .get("x-weave-codex-model-catalog")?
+        .as_deref()
+        .is_some_and(|v| v.trim() == "1");
     let body: RouteBody = req.json().await.unwrap_or_default();
     let strategy_hdr = req
         .headers()
         .get("x-router-strategy")?
         .filter(|s| !s.trim().is_empty());
     let routing = WorkerRouting::default();
-    match routing.route(&body, strategy_hdr.as_deref()).await {
+    match routing
+        .route_with_client(
+            &body,
+            strategy_hdr.as_deref(),
+            client_app.as_deref(),
+            model_passthrough,
+            catalog_header,
+        )
+        .await
+    {
         Ok(resp) => {
             meta.model = resp.model.clone();
             meta.provider = resp.provider.clone();

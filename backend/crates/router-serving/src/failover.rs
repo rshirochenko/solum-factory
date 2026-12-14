@@ -235,7 +235,7 @@ impl From<AttemptError> for AttemptFailure {
 }
 
 /// One recorded dispatch attempt.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FailoverAttempt {
     pub model: ModelId,
     pub provider: ProviderId,
@@ -246,7 +246,7 @@ pub struct FailoverAttempt {
 }
 
 /// Trace produced by a successful or exhausted failover run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FailoverTrace {
     pub attempts: Vec<FailoverAttempt>,
     pub failed_models: Vec<ModelId>,
@@ -262,7 +262,7 @@ impl FailoverTrace {
 }
 
 /// Ordered failover plan: primary → fallbacks → optional rescue.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FailoverPlan {
     pub primary: Decision,
     pub fallbacks: Vec<Decision>,
@@ -352,6 +352,8 @@ pub fn build_failover_plan(
                 paired_model: None,
                 paired_provider: None,
                 candidate_models: candidate_models.to_vec(),
+                classifier_predicted_label: None,
+                classifier_probabilities: None,
             }),
         };
         if binding.provider == primary.provider {
@@ -378,6 +380,8 @@ pub fn build_failover_plan(
                 paired_model: None,
                 paired_provider: None,
                 candidate_models: candidate_models.to_vec(),
+                classifier_predicted_label: None,
+                classifier_probabilities: None,
             }),
         })
     });

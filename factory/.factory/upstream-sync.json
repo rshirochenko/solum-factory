@@ -3,9 +3,9 @@
   "upstream_repo": "weave-os/router",
   "default_branch": "main",
   "last_synced_tag": "router-v0.2.44",
-  "last_synced_sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
-  "last_synced_date": "2026-12-13T02:54:04Z",
-  "notes": "Stage 1 inventory baseline from docs/specs/weave-router-rust-port.md (shallow clone of weave-os/router on Spec date). last_synced_tag is the nearest formal router-* tag at inspection; last_synced_sha is main tip inspected for that Spec. Advance both when a mirrored release closes.",
+  "last_synced_sha": "0dd89b9153634957702d96064c40629106aafccf",
+  "last_synced_date": "2026-12-14T00:14:24Z",
+  "notes": "Mirrored main@0dd89b915363 (issue #54): Codex model passthrough, ordinal_tail_shadow telemetry (squashed), OSS SECURITY/COC + CI concurrency. Excluded install/ npm+shell and weave CODEOWNERS. Nearest formal tag remains router-v0.2.44.",
   "mirror_rules": {
     "include": [
       "self-hosted router core (internal/router, strategies, candidates)",

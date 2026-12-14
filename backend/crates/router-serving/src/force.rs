@@ -79,6 +79,8 @@ pub fn resolve_force_model(
             paired_model: None,
             paired_provider: None,
             candidate_models: turn.request.candidates.models.clone(),
+            classifier_predicted_label: None,
+            classifier_probabilities: None,
         }),
     }))
 }

@@ -1,5 +1,5 @@
 {
-  "head_sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
+  "head_sha": "0dd89b9153634957702d96064c40629106aafccf",
   "releases": [
     {
       "tag_name": "hmm-model-v1",
@@ -7,7 +7,7 @@
       "prerelease": true,
       "published_at": "2026-07-13T00:44:31Z",
       "html_url": "https://github.com/weave-os/router/releases/tag/hmm-model-v1",
-      "body": "Portable frozen HMM artifact for Python sidecar."
+      "body": "Portable frozen model artifact for Python sidecar."
     }
   ],
   "tags": [
@@ -18,11 +18,11 @@
   ],
   "commits": [
     {
-      "sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
-      "html_url": "https://github.com/weave-os/router/commit/193ce0592d40f043ac84ef1fafd85e1874a80a84",
+      "sha": "0dd89b9153634957702d96064c40629106aafccf",
+      "html_url": "https://github.com/weave-os/router/commit/0dd89b9153634957702d96064c40629106aafccf",
       "commit": {
-        "message": "fix: explain exhausted subscription allowance in funding errors (#3247)",
-        "author": { "date": "2026-12-13T02:54:04Z" }
+        "message": "fix(install): preserve Codex model selection on update and raise Claude hook timeout (#3264)",
+        "author": { "date": "2026-12-14T00:14:24Z" }
       },
       "files": []
     }

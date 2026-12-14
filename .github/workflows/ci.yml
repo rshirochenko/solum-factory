@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+
+# Newer PR commits cancel older runs; every main / merge_group SHA gets a full run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

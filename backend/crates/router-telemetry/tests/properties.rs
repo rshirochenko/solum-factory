@@ -66,6 +66,7 @@ fn record_from_op(session_id: &str, op: &CostOp) -> TelemetryRecord {
         request_id: Uuid::new_v4().to_string(),
         span_type: "request".into(),
         trace_id: Uuid::new_v4().to_string(),
+        ordinal_tail_shadow: None,
     }
 }
 

@@ -12,6 +12,9 @@ use tracing::{debug, info_span, Instrument};
 use crate::cost_gate::apply_cost_gate;
 use crate::error::ServingError;
 use crate::force::resolve_force_model;
+use crate::ordinal_tail_shadow::{
+    compute_ordinal_tail_shadow, tier_to_ordinal_group, OrdinalTailShadow,
+};
 use crate::types::{TurnDecision, TurnRequest, TurnSource};
 
 /// Turn-loop router: applies serving precedence, then optionally scores via [`Strategy`].
@@ -76,6 +79,7 @@ impl<S: Strategy> TurnRouter<S> {
                     force_honoured: true,
                     cost_gate_applied: false,
                 },
+                None,
             ));
         }
 
@@ -83,6 +87,13 @@ impl<S: Strategy> TurnRouter<S> {
         let pin_lookup = async { self.lookup_sticky_pin(&turn, &mut pin_dropped).await }
             .instrument(info_span!("route.pin_lookup"));
         if let Some(decision) = pin_lookup.await? {
+            // Cost-gate path analogue: optional counterfactual shadow (never changes serve).
+            // Sticky reuse stays strategy-free unless cost policy asks for offline eval.
+            let shadow = if turn.cost.applies() {
+                self.shadow_ordinal_tail(&turn, &decision).await
+            } else {
+                None
+            };
             return Ok(finish(
                 decision,
                 TurnSource::SessionPin,
@@ -93,6 +104,7 @@ impl<S: Strategy> TurnRouter<S> {
                     force_honoured: false,
                     cost_gate_applied: false,
                 },
+                shadow,
             ));
         }
 
@@ -119,6 +131,7 @@ impl<S: Strategy> TurnRouter<S> {
                     force_honoured: false,
                     cost_gate_applied: gate.applied,
                 },
+                None,
             ));
         }
 
@@ -140,6 +153,16 @@ impl<S: Strategy> TurnRouter<S> {
 
         self.maybe_persist_pin(&turn, &decision).await?;
 
+        let self_shadow = {
+            let group = decision
+                .metadata
+                .as_ref()
+                .and_then(|m| m.policy_group.as_deref())
+                .unwrap_or("");
+            let shadow = compute_ordinal_tail_shadow(&decision.model, group, &decision);
+            shadow.computed.then_some(shadow)
+        };
+
         Ok(finish(
             decision,
             TurnSource::Strategy,
@@ -150,7 +173,26 @@ impl<S: Strategy> TurnRouter<S> {
                 force_honoured: false,
                 cost_gate_applied: gate.applied,
             },
+            self_shadow,
         ))
+    }
+
+    /// Counterfactual fresh strategy decision used only for ordinal-tail shadow.
+    async fn shadow_ordinal_tail(
+        &self,
+        turn: &TurnRequest,
+        stay: &Decision,
+    ) -> Option<OrdinalTailShadow> {
+        let pin_group = resolve_shadow_pin_group(stay, self.catalog.as_ref())?;
+
+        let mut req = turn.request.clone();
+        req.force_model = None;
+        req.skip_session_pin = true;
+        req.session_pin = None;
+        let ctx = RouteCtx::new(Arc::clone(&self.catalog));
+        let fresh = self.strategy.route(&ctx, req).await.ok()?;
+        let shadow = compute_ordinal_tail_shadow(&stay.model, &pin_group, &fresh);
+        shadow.computed.then_some(shadow)
     }
 
     async fn lookup_sticky_pin(
@@ -226,10 +268,13 @@ impl<S: Strategy> TurnRouter<S> {
                         } else {
                             pin.strategy.clone()
                         }),
-                        policy_group: None,
+                        policy_group: (!pin.policy_group.is_empty())
+                            .then(|| pin.policy_group.clone()),
                         paired_model: None,
                         paired_provider: None,
                         candidate_models: turn.request.candidates.models.clone(),
+                        classifier_predicted_label: None,
+                        classifier_probabilities: None,
                     }),
                 }));
             }
@@ -282,6 +327,11 @@ impl<S: Strategy> TurnRouter<S> {
             .as_ref()
             .and_then(|m| m.strategy.clone())
             .unwrap_or_else(|| "strategy".into());
+        let policy_group = decision
+            .metadata
+            .as_ref()
+            .and_then(|m| m.policy_group.clone())
+            .unwrap_or_default();
 
         let mut pin = SessionPin::new(NewSessionPin {
             session_key,
@@ -295,6 +345,7 @@ impl<S: Strategy> TurnRouter<S> {
         });
         pin.role = turn.pin_role.clone();
         pin.effort = decision.effort.clone();
+        pin.policy_group = policy_group;
         // Never LWW-clobber a fresh sticky pin held by concurrent CAS refreshers.
         let _ = self
             .pin_store
@@ -332,11 +383,28 @@ fn tla_pin_event(event: &str, turn_count: i64, pin_present: bool) {
     }
 }
 
+/// Resolve the ordinal pin group for a stay decision: prefer a non-empty
+/// `policy_group`, else catalog tier. Empty `Some("")` must fall through so
+/// `delete !` in the emptiness filter cannot pin an invalid blank group.
+fn resolve_shadow_pin_group(stay: &Decision, catalog: &dyn Catalog) -> Option<String> {
+    stay.metadata
+        .as_ref()
+        .and_then(|m| m.policy_group.as_deref())
+        .filter(|g| !g.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            catalog
+                .by_id(&stay.model)
+                .and_then(|m| tier_to_ordinal_group(m.tier).map(str::to_string))
+        })
+}
+
 fn finish(
     decision: Decision,
     source: TurnSource,
     started: Instant,
     flags: TurnFlags,
+    ordinal_tail_shadow: Option<OrdinalTailShadow>,
 ) -> TurnDecision {
     let route_latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     debug!(
@@ -355,6 +423,7 @@ fn finish(
         force_honoured: flags.force_honoured,
         cost_gate_applied: flags.cost_gate_applied,
         route_latency_ms,
+        ordinal_tail_shadow,
     }
 }
 
@@ -367,8 +436,9 @@ mod tests {
     use router_core::{
         filter_candidates, Candidates, Capabilities, Catalog, Decision, FilterRequest,
         MemorySessionPinStore, Model, NewSessionPin, Pricing, ProviderBinding, Request, RouteCtx,
-        RouteError, SessionPin, Source, StaticCatalog, Strategy, Tier,
+        RouteError, RoutingMetadata, SessionPin, Source, StaticCatalog, Strategy, Tier,
     };
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use uuid::Uuid;
 
@@ -621,5 +691,147 @@ mod tests {
         fn models(&self) -> &[Model] {
             &self.0
         }
+    }
+
+    async fn seed_pin_empty_policy_group(
+        store: &MemorySessionPinStore,
+        key: [u8; 16],
+        model: &str,
+        provider: &str,
+    ) {
+        let mut pin = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: Uuid::nil(),
+            provider: provider.into(),
+            model: model.into(),
+            reason: "seed".into(),
+            strategy: "test".into(),
+            now: Utc::now(),
+            ttl: turn_ttl(),
+        });
+        pin.policy_group = String::new();
+        store.upsert(pin).await.unwrap();
+    }
+
+    #[test]
+    fn empty_policy_group_string_falls_through_to_catalog_tier() {
+        // Stay decisions can carry Some("") (defensive); deleting `!` in the
+        // emptiness filter would keep the blank group and skip catalog lookup.
+        let stay = Decision {
+            provider: "anthropic".into(),
+            model: "claude-sonnet-4-5".into(),
+            effort: String::new(),
+            reason: "session_pin".into(),
+            metadata: Some(RoutingMetadata {
+                strategy: Some("session_pin".into()),
+                policy_group: Some(String::new()),
+                paired_model: None,
+                paired_provider: None,
+                candidate_models: vec![],
+                classifier_predicted_label: None,
+                classifier_probabilities: None,
+            }),
+        };
+        let group = resolve_shadow_pin_group(&stay, &StaticCatalog);
+        assert_eq!(group.as_deref(), Some("medium"));
+    }
+
+    #[tokio::test]
+    async fn sticky_pin_empty_policy_group_metadata_is_none() {
+        let (router, strategy, pins) = router();
+        let key = [15u8; 16];
+        seed_pin_empty_policy_group(&pins, key, "claude-sonnet-4-5", "anthropic").await;
+
+        let mut turn = base_turn(Some(key));
+        turn.cost = CostGatePolicy::default();
+
+        let decision = router.route_turn(turn).await.unwrap();
+        assert!(decision.sticky_hit);
+        assert_eq!(strategy.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            decision
+                .decision
+                .metadata
+                .as_ref()
+                .and_then(|m| m.policy_group.as_ref()),
+            None,
+            "empty pin policy_group must not become Some(\"\")"
+        );
+    }
+
+    struct ShadowFreshStrategy {
+        calls: AtomicUsize,
+        fresh: Decision,
+    }
+
+    impl ShadowFreshStrategy {
+        fn new(fresh: Decision) -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                fresh,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Strategy for ShadowFreshStrategy {
+        async fn route(&self, _ctx: &RouteCtx, _req: Request) -> Result<Decision, RouteError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.fresh.clone())
+        }
+    }
+
+    fn shadow_fresh_decision() -> Decision {
+        let probs = BTreeMap::from([
+            ("low".into(), 0.05),
+            ("medium".into(), 0.25),
+            ("high".into(), 0.45),
+            ("maximum".into(), 0.25),
+        ]);
+        Decision {
+            provider: "anthropic".into(),
+            model: "claude-opus-4-5".into(),
+            effort: String::new(),
+            reason: "shadow-test".into(),
+            metadata: Some(RoutingMetadata {
+                strategy: Some("hmm".into()),
+                policy_group: Some("high".into()),
+                paired_model: None,
+                paired_provider: None,
+                candidate_models: vec![],
+                classifier_predicted_label: Some("high".into()),
+                classifier_probabilities: Some(probs),
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn sticky_pin_cost_policy_emits_ordinal_tail_shadow() {
+        let strategy = Arc::new(ShadowFreshStrategy::new(shadow_fresh_decision()));
+        let pins = Arc::new(MemorySessionPinStore::new());
+        let catalog: Arc<dyn Catalog> = Arc::new(StaticCatalog);
+        let router = TurnRouter::new(
+            Arc::clone(&strategy),
+            pins.clone() as Arc<dyn SessionPinStore>,
+            catalog,
+        );
+        let key = [16u8; 16];
+        seed_pin_empty_policy_group(&pins, key, "claude-sonnet-4-5", "anthropic").await;
+
+        let mut turn = base_turn(Some(key));
+        turn.cost = CostGatePolicy {
+            cost_sensitivity: 0.5,
+            ..CostGatePolicy::default()
+        };
+
+        let decision = router.route_turn(turn).await.unwrap();
+        assert!(decision.sticky_hit);
+        assert_eq!(strategy.calls.load(Ordering::SeqCst), 1);
+        let shadow = decision
+            .ordinal_tail_shadow
+            .expect("cost policy should compute counterfactual shadow");
+        assert!(shadow.computed);
+        assert_eq!(shadow.pin_policy_group, "medium");
+        assert!((shadow.upper_tail_prob - 0.70).abs() < 1e-12);
     }
 }

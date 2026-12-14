@@ -85,7 +85,8 @@ impl TelemetrySink for PostgresTelemetrySink {
               api_key_id,
               strategy,
               effective_strategy,
-              error_class
+              error_class,
+              ordinal_tail_shadow
             ) VALUES (
               $1, $2, $3, $4, $5,
               $6, $6, $7,
@@ -93,7 +94,8 @@ impl TelemetrySink for PostgresTelemetrySink {
               $10, 0,
               $11, $12, $13,
               $14, $15,
-              $16, $17, $18, $18, $19
+              $16, $17, $18, $18, $19,
+              $20
             )
             "#,
         )
@@ -116,6 +118,7 @@ impl TelemetrySink for PostgresTelemetrySink {
         .bind(api_key_id)
         .bind(&record.strategy)
         .bind(record.error_code.as_deref())
+        .bind(record.ordinal_tail_shadow.clone())
         .execute(&self.pool)
         .await
         .map_err(map_err)?;

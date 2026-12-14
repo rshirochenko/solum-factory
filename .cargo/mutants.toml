@@ -113,6 +113,9 @@ exclude_re = [
   "delete match arm Tier::Unknown in meets_escalation_floor",
   # verify_session_at empty-part filter: subsequent base64/JSON checks still reject — equivalent.
   "replace && with \\|\\| in AdminAuth::verify_session_at",
+  # ordinal_mass_by_rank mass slack: IEEE leaves no float where abs(total-1)==1e-5
+  # after subtraction, so `>` and `>=` are observationally equivalent.
+  "replace > with >= in ordinal_mass_by_rank",
   # Float epsilon / score-compare / roster-index tie-break — ranking covered by select tests.
   "replace > with >= in select_arm",
   "replace - with \\+ in select_arm",

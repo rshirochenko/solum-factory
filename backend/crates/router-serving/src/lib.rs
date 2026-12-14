@@ -12,6 +12,7 @@ pub mod failover;
 pub mod failover_machine;
 pub mod force;
 pub mod invariants;
+pub mod ordinal_tail_shadow;
 pub mod turn;
 pub mod types;
 
@@ -28,6 +29,10 @@ pub use force::resolve_force_model;
 pub use invariants::{
     check_attempts_within_plan, check_budget_non_negative, check_pin_consistency, Invariant,
     InvariantStatus, INVARIANT_EVENT,
+};
+pub use ordinal_tail_shadow::{
+    compute_ordinal_tail_shadow, normalize_ordinal_group, shadow_json_for_decision,
+    shadow_json_for_stay, tier_to_ordinal_group, OrdinalTailShadow,
 };
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
 pub use turn::TurnRouter;
