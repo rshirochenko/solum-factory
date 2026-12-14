@@ -27,7 +27,8 @@ TARGETS=(
 )
 
 SMOKE_SECS="${FUZZ_SMOKE_SECS:-60}"
-NIGHTLY_TOOLCHAIN="${FUZZ_NIGHTLY_TOOLCHAIN:-nightly}"
+# Prefer a dated nightly for hermetic CI; local default follows FUZZ_NIGHTLY_TOOLCHAIN.
+NIGHTLY_TOOLCHAIN="${FUZZ_NIGHTLY_TOOLCHAIN:-nightly-2026-11-26}"
 FUZZ_FRAGMENT_ROWS="$(mktemp)"
 trap 'rm -f "$FUZZ_FRAGMENT_ROWS"' EXIT
 

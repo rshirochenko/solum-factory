@@ -1034,6 +1034,154 @@ def main() -> int:
                 if not (ROOT / script).is_file():
                     errors.append(f"x-pstack.codebaseShape.checks: missing {script}")
 
+    # Hermetic builds / fast loops / agent evals (Issue #68).
+    hermetic = x_pstack.get("hermeticBuilds")
+    if hermetic is None:
+        errors.append("x-pstack.hermeticBuilds: required")
+    elif not isinstance(hermetic, dict):
+        errors.append("x-pstack.hermeticBuilds: must be a mapping")
+    else:
+        docs = hermetic.get("docs")
+        if not docs or not (ROOT / docs).is_file():
+            errors.append(
+                f"x-pstack.hermeticBuilds.docs: missing {docs}"
+                if docs
+                else "x-pstack.hermeticBuilds.docs: required"
+            )
+        for key in (
+            "timeBudget",
+            "reproScript",
+            "timeBudgetScript",
+            "agentEvalsScript",
+            "agentEvalsTests",
+        ):
+            rel = hermetic.get(key)
+            if not rel or not (ROOT / rel).is_file():
+                errors.append(
+                    f"x-pstack.hermeticBuilds.{key}: missing {rel}"
+                    if rel
+                    else f"x-pstack.hermeticBuilds.{key}: required"
+                )
+        for key in ("rustToolchain", "nextestConfig"):
+            rel = hermetic.get(key)
+            if not rel:
+                errors.append(f"x-pstack.hermeticBuilds.{key}: required")
+                continue
+            # factory-relative (`../rust-toolchain.toml`) or repo-relative.
+            path = (ROOT / rel).resolve()
+            if not path.is_file():
+                alt = REPO_ROOT / str(rel).lstrip("./")
+                path = alt if alt.is_file() else path
+            if not path.is_file():
+                errors.append(f"x-pstack.hermeticBuilds.{key}: missing {rel}")
+        for key in ("workflow", "agentEvalsWorkflow"):
+            rel = hermetic.get(key)
+            if not rel:
+                errors.append(f"x-pstack.hermeticBuilds.{key}: required")
+                continue
+            wf_path = (
+                REPO_ROOT / rel
+                if str(rel).startswith(".github/")
+                else ROOT / rel
+            )
+            if not wf_path.is_file():
+                errors.append(f"x-pstack.hermeticBuilds.{key}: missing {rel}")
+            else:
+                wf_text = wf_path.read_text(encoding="utf-8")
+                if key == "workflow":
+                    for needle in (
+                        "cargo nextest",
+                        "--locked",
+                        "repro_build.sh",
+                        "ci_time_budget.sh",
+                        "sccache",
+                    ):
+                        if needle not in wf_text:
+                            errors.append(
+                                f"x-pstack.hermeticBuilds.workflow: must mention {needle!r}"
+                            )
+                if key == "agentEvalsWorkflow":
+                    for needle in ("agent_evals.py", "schedule", "workflow_dispatch"):
+                        if needle not in wf_text:
+                            errors.append(
+                                "x-pstack.hermeticBuilds.agentEvalsWorkflow: "
+                                f"must mention {needle!r}"
+                            )
+                if re.search(
+                    r"setup-node|actions/setup-node|(^|\s)(npm|pnpm|yarn|npx)\s",
+                    wf_text,
+                    re.MULTILINE,
+                ):
+                    errors.append(
+                        f"x-pstack.hermeticBuilds.{key}: must not use Node/npm/pnpm/yarn/npx"
+                    )
+        channel = hermetic.get("rustToolchainChannel")
+        if not channel or not isinstance(channel, str):
+            errors.append("x-pstack.hermeticBuilds.rustToolchainChannel: required string")
+        else:
+            rt = REPO_ROOT / "rust-toolchain.toml"
+            if rt.is_file() and channel not in rt.read_text(encoding="utf-8"):
+                errors.append(
+                    "x-pstack.hermeticBuilds.rustToolchainChannel: "
+                    f"must match rust-toolchain.toml ({channel!r} not found)"
+                )
+        shards = hermetic.get("nextestShards")
+        if shards != 2:
+            errors.append("x-pstack.hermeticBuilds.nextestShards: must be 2")
+        if hermetic.get("fuzzSmokeParallel") is not True:
+            errors.append("x-pstack.hermeticBuilds.fuzzSmokeParallel: must be true")
+        if hermetic.get("fuzzSmokeSecs") != 60:
+            errors.append("x-pstack.hermeticBuilds.fuzzSmokeSecs: must be 60")
+        tools = hermetic.get("tools")
+        if not isinstance(tools, dict):
+            errors.append("x-pstack.hermeticBuilds.tools: must be a mapping")
+        else:
+            for tool in ("cargo-nextest", "sccache"):
+                entry = tools.get(tool)
+                if not isinstance(entry, dict) or not entry.get("version"):
+                    errors.append(
+                        f"x-pstack.hermeticBuilds.tools.{tool}.version: required"
+                    )
+        expected_checks = {
+            "locked-builds",
+            "repro-build",
+            "nextest-sharded",
+            "sccache-rust-cache",
+            "ci-time-budget",
+            "agent-evals",
+        }
+        checks = hermetic.get("checks")
+        if not isinstance(checks, list) or expected_checks - set(checks):
+            errors.append(
+                "x-pstack.hermeticBuilds.checks: must include "
+                + ", ".join(sorted(expected_checks))
+            )
+        # verificationGates must reference hermetic ids.
+        gates = x_pstack.get("verificationGates") or []
+        gate_ids = {
+            g.get("id")
+            for g in gates
+            if isinstance(g, dict) and isinstance(g.get("id"), str)
+        }
+        for gid in ("hermetic-repro-build", "ci-time-budget", "agent-evals"):
+            if gid not in gate_ids:
+                errors.append(
+                    f"x-pstack.verificationGates: missing required gate id {gid}"
+                )
+        # Fuzz workflow must parallelize smoke without cutting per-target seconds.
+        fuzz_wf = REPO_ROOT / ".github/workflows/fuzz.yml"
+        if fuzz_wf.is_file():
+            fuzz_text = fuzz_wf.read_text(encoding="utf-8")
+            if "matrix:" not in fuzz_text or "FUZZ_SMOKE_SECS_DEFAULT" not in fuzz_text:
+                errors.append(
+                    "x-pstack.hermeticBuilds: fuzz.yml must matrix smoke targets "
+                    "and keep FUZZ_SMOKE_SECS_DEFAULT"
+                )
+            if "60" not in fuzz_text:
+                errors.append(
+                    "x-pstack.hermeticBuilds: fuzz smoke must retain 60s/target coverage"
+                )
+
     # Security scanning: cargo-deny policy + GitHub workflow/dependabot must exist.
     security = x_pstack.get("securityScan")
     if security is not None:

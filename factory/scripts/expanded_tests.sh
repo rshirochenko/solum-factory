@@ -8,24 +8,24 @@ ROOT="$(cd "$FACTORY_ROOT/.." && pwd)"
 cd "$ROOT"
 
 echo "==> model-based failover (TLA mirror)"
-cargo test -p router-serving --test model_based_failover -- --nocapture
+cargo test -p router-serving --locked --test model_based_failover -- --nocapture
 
 echo "==> model-based session pin (TLA mirror)"
-cargo test -p router-core --test model_based_pin -- --nocapture
+cargo test -p router-core --locked --test model_based_pin -- --nocapture
 
 echo "==> model-based SSE lifecycle (TLA mirror)"
-cargo test -p router-sse --test model_based_sse -- --nocapture
+cargo test -p router-sse --locked --test model_based_sse -- --nocapture
 
 echo "==> insta snapshots"
-cargo test -p router-api --test snapshots -- --nocapture
+cargo test -p router-api --locked --test snapshots -- --nocapture
 
 echo "==> differential goldens"
-cargo test -p router-api --test differential -- --nocapture
+cargo test -p router-api --locked --test differential -- --nocapture
 
 echo "==> OpenAPI contract"
-cargo test -p router-api --test openapi_contract -- --nocapture
+cargo test -p router-api --locked --test openapi_contract -- --nocapture
 
 echo "==> integration / e2e (Postgres + wiremock; skips if DATABASE_URL unset unless REQUIRE)"
-cargo test -p router-api --test integration -- --nocapture
+cargo test -p router-api --locked --test integration -- --nocapture
 
 echo "==> expanded_tests ok"

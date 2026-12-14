@@ -1,0 +1,67 @@
+name: Agent evals
+
+on:
+  schedule:
+    # Weekly Monday 07:00 UTC (Issue #68).
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "factory/skills/**"
+      - "factory/stages/**"
+      - "factory/workers/**"
+      - "factory/scripts/agent_evals.py"
+      - "factory/scripts/test_agent_evals.py"
+      - "factory/evals/**"
+      - "factory/docs/HERMETIC_BUILDS.md"
+      - "factory/docs/ci-time-budget.json"
+      - "factory/factory.yaml"
+      - "AGENTS.md"
+      - ".github/workflows/agent-evals.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-evals-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-evals:
+    name: Agent evals
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Offline unit tests
+        run: |
+          set -euo pipefail
+          cd factory/scripts
+          python3 -m unittest test_agent_evals -v
+
+      - name: Run agent evals
+        run: |
+          set -euo pipefail
+          mkdir -p agent-evals-out
+          python3 factory/scripts/agent_evals.py --out-dir agent-evals-out
+          cat agent-evals-out/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-evals
+          path: agent-evals-out/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: CI time budget
+        if: always()
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - JOB_START ))
+          ./factory/scripts/ci_time_budget.sh "Agent evals" "$elapsed"

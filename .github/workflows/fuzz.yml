@@ -26,43 +26,122 @@ permissions:
   contents: read
   issues: write
 
+env:
+  # Pin nightly for hermetic fuzz builds (Issue #68). Bump with HERMETIC_BUILDS.md.
+  FUZZ_NIGHTLY_TOOLCHAIN: "nightly-2026-11-26"
+  FUZZ_SMOKE_SECS_DEFAULT: "60"
+
 jobs:
   fuzz-smoke:
-    name: Fuzz smoke
+    name: Fuzz smoke (${{ matrix.target }})
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - sse_parser
+          - aes_gcm_decrypt
+          - strictify_schema
+          - bearer_token
+          - classify_prompt
+          - worker_openai_chat
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install nightly + rust-src
-        uses: dtolnay/rust-toolchain@nightly
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Install nightly + rust-src (pinned)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           components: rust-src
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "factory/fuzz -> factory/fuzz/target"
+          shared-key: fuzz-smoke-${{ matrix.target }}
 
       - name: Install C++ toolchain (libFuzzer)
         run: sudo apt-get update && sudo apt-get install -y g++ build-essential
 
-      - name: Install cargo-fuzz
+      - name: Install cargo-fuzz (--locked)
         run: cargo install cargo-fuzz --locked
 
-      - name: Fuzz smoke
+      - name: Fuzz ${{ matrix.target }}
         env:
-          FUZZ_SMOKE_SECS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.secs || '60' }}
-          FUZZ_NIGHTLY_TOOLCHAIN: nightly
+          FUZZ_SMOKE_SECS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.secs || env.FUZZ_SMOKE_SECS_DEFAULT }}
+          FUZZ_NIGHTLY_TOOLCHAIN: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           CXX: g++
+        run: |
+          set -euo pipefail
+          secs="${FUZZ_SMOKE_SECS}"
+          ./factory/scripts/fuzz.sh "${{ matrix.target }}" "$secs"
+
+      - name: CI time budget
+        if: always()
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - JOB_START ))
+          ./factory/scripts/ci_time_budget.sh "Fuzz smoke" "$elapsed"
+
+  fuzz-smoke-report:
+    name: Fuzz smoke
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    needs: fuzz-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Write aggregate fuzz proof fragment
+        if: github.event_name == 'pull_request'
+        env:
           PROOF_FRAGMENT_DIR: ${{ github.workspace }}/proof-fragments
           PROOF_COMMIT: ${{ github.sha }}
-        run: ./factory/scripts/fuzz.sh smoke
+          MATRIX_RESULT: ${{ needs.fuzz-smoke.result }}
+          FUZZ_SMOKE_SECS: ${{ env.FUZZ_SMOKE_SECS_DEFAULT }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=factory/scripts/lib/proof_fragment.sh
+          source factory/scripts/lib/proof_fragment.sh
+          status="pass"
+          if [[ "$MATRIX_RESULT" != "success" ]]; then
+            status="fail"
+          fi
+          targets="$(jq -n --arg status "$status" --argjson secs "${FUZZ_SMOKE_SECS}" '[
+            "sse_parser","aes_gcm_decrypt","strictify_schema","bearer_token","classify_prompt","worker_openai_chat"
+          ] | map({name:., secs:$secs, result:$status})')"
+          body="$(jq -n \
+            --arg status "$status" \
+            --arg rerun "./factory/scripts/fuzz.sh smoke" \
+            --argjson targets "$targets" \
+            --argjson smoke_secs "${FUZZ_SMOKE_SECS}" \
+            '{
+              status: $status,
+              summary: (if $status == "pass" then
+                ("fuzz smoke ok (" + ($targets|length|tostring) + " targets, parallel matrix)")
+              else
+                "fuzz smoke failed"
+              end),
+              rerun: $rerun,
+              tool: {name: "cargo-fuzz", version: "locked"},
+              details: {targets: $targets, smoke_secs: $smoke_secs, parallel: true},
+              artifact_hashes: {}
+            }')"
+          write_proof_fragment "fuzz" "$body"
+          if [[ "$status" != "pass" ]]; then
+            echo "fuzz smoke aggregate: FAILED (matrix result=${MATRIX_RESULT})" >&2
+            exit 1
+          fi
+          echo "fuzz smoke aggregate: ok"
 
       - name: Upload fuzz proof fragment
         if: always() && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: proof-fragment-fuzz
           path: proof-fragments/fuzz.json
@@ -87,33 +166,35 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install nightly + rust-src
-        uses: dtolnay/rust-toolchain@nightly
+      - name: Install nightly + rust-src (pinned)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           components: rust-src
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "factory/fuzz -> factory/fuzz/target"
+          shared-key: fuzz-nightly-${{ matrix.target }}
 
       - name: Install C++ toolchain (libFuzzer)
         run: sudo apt-get update && sudo apt-get install -y g++ build-essential
 
-      - name: Install cargo-fuzz
+      - name: Install cargo-fuzz (--locked)
         run: cargo install cargo-fuzz --locked
 
       - name: Fuzz ${{ matrix.target }} (10m)
         id: fuzz
         continue-on-error: true
         env:
-          FUZZ_NIGHTLY_TOOLCHAIN: nightly
+          FUZZ_NIGHTLY_TOOLCHAIN: ${{ env.FUZZ_NIGHTLY_TOOLCHAIN }}
           CXX: g++
         run: ./factory/scripts/fuzz.sh "${{ matrix.target }}" 600
 
       - name: Upload crash artifacts
         if: steps.fuzz.outcome == 'failure'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
           path: |
@@ -123,7 +204,7 @@ jobs:
 
       - name: Open fuzz-finding issue
         if: steps.fuzz.outcome == 'failure'
-        uses: actions/github-script@v9
+        uses: actions/github-script@v7
         with:
           script: |
             const target = '${{ matrix.target }}';
@@ -145,7 +226,6 @@ jobs:
               'Label: `fuzz-finding`. Do not weaken the harness — minimize and fix or triage.',
             ].join('\n');
             const labels = ['fuzz-finding'];
-            // Ensure label exists (ignore errors if missing permissions / already exists).
             try {
               await github.rest.issues.createLabel({
                 owner: context.repo.owner,

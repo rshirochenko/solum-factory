@@ -52,7 +52,7 @@ run_clippy() {
   echo "=== clippy (workspace lints + clippy.toml) ==="
   # Lib/bin targets only: unwrap/expect/panic are allowed in tests via clippy.toml
   # when unit tests are compiled; integration tests stay under `cargo test`.
-  cargo clippy --workspace -- -D warnings
+  cargo clippy --workspace --locked -- -D warnings
 }
 
 run_ast_grep() {

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "unit": "minutes",
+  "jobs": {
+    "Rust + factory validate": {
+      "maxMinutes": 15,
+      "notes": "fmt, clippy, smoke, expanded, validate, shape guards"
+    },
+    "Compile tests (nextest)": {
+      "maxMinutes": 20,
+      "notes": "cold cache worst case; warm should be far lower"
+    },
+    "nextest": {
+      "maxMinutes": 12,
+      "notes": "per shard after shared compile cache"
+    },
+    "Static analysis": {
+      "maxMinutes": 12,
+      "notes": "clippy + ast-grep + dag + machete"
+    },
+    "repro-build": {
+      "maxMinutes": 25,
+      "notes": "two independent release builds + hash compare"
+    },
+    "Fuzz smoke": {
+      "maxMinutes": 12,
+      "notes": "per-target matrix; 60s fuzz time unchanged, wall-clock parallel"
+    },
+    "Agent evals": {
+      "maxMinutes": 5,
+      "notes": "stdlib structural eval of skills/prompts"
+    }
+  }
+}
