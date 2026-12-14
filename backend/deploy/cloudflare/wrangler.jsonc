@@ -20,6 +20,9 @@
  *
  * CI: scoped Cloudflare token + GitHub Environment `production` —
  * see backend/docs/CLOUDFLARE_PRODUCTION.md.
+ *
+ * Workers Observability (free): logs + traces enabled with full head sampling
+ * while traffic is low (pairs with backend/wrangler.jsonc).
  */
 {
   "name": "solum-router",
@@ -27,6 +30,18 @@
   "compatibility_date": "2025-11-01",
   "workers_dev": true,
   "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
   "vars": {
     "RATE_LIMIT_PERIOD_SECONDS": "60",
     "RATE_LIMIT_PER_KEY": "60",

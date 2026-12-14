@@ -7,6 +7,7 @@
 
 pub mod analytics_event;
 pub mod d1_store;
+pub mod obs_log;
 pub mod rate_limit;
 pub mod route;
 pub mod sse_util;

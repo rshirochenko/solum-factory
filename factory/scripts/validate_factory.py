@@ -52,6 +52,7 @@ _wrangler_gate = _load_wrangler_secrets_gate()
 wrangler_secret_looking_vars = _wrangler_gate.wrangler_secret_looking_vars
 wrangler_preview_urls_disabled = _wrangler_gate.wrangler_preview_urls_disabled
 wrangler_rate_limit_bindings_aligned = _wrangler_gate.wrangler_rate_limit_bindings_aligned
+wrangler_observability_errors = _wrangler_gate.wrangler_observability_errors
 
 
 def load_yaml(path: Path):
@@ -1797,6 +1798,9 @@ def main() -> int:
         )
         errors.extend(
             wrangler_rate_limit_bindings_aligned(wrangler_path, repo_root=REPO_ROOT)
+        )
+        errors.extend(
+            wrangler_observability_errors(wrangler_path, repo_root=REPO_ROOT)
         )
     errors.extend(check_deploy_cloudflare_workflow())
 
