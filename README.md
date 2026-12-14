@@ -13,6 +13,7 @@ Repository: `https://github.com/rshirochenko/solum-factory`
 | [`backend/docs/SELF_HOSTED.md`](backend/docs/SELF_HOSTED.md) | Operator guide: architecture, Compose/`--seed`, env vars, API curls, verify |
 | [`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md) | Cloudflare Workers Free ($0/mo) + Grok Build cloud staging |
 | [`factory/docs/UPSTREAM_SYNC.md`](factory/docs/UPSTREAM_SYNC.md) | Track `weave-os/router` releases; ticket-by-ticket Rust mirror |
+| [`factory/docs/SECURITY_SCANNING.md`](factory/docs/SECURITY_SCANNING.md) | cargo-deny + cargo-audit + Dependabot; `security-finding` issues |
 | [`factory/docs/specs/weave-router-rust-port.md`](factory/docs/specs/weave-router-rust-port.md) | Stage 1 port spec (Gate-approved) |
 | [`NOTICE`](NOTICE) | Apache-2.0 attribution for upstream [`weave-os/router`](https://github.com/weave-os/router) |
 | [`LICENSE`](LICENSE) | Apache License 2.0 |

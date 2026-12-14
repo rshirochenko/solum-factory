@@ -133,6 +133,28 @@ x-pstack:
       - router-auth
       - router-telemetry
       - router-api
+  # Dependency security: cargo-deny + cargo-audit on PRs; daily cron opens security-finding issues.
+  securityScan:
+    docs: docs/SECURITY_SCANNING.md
+    policy: deny.toml
+    workflow: .github/workflows/security.yml
+    dependabot: .github/dependabot.yml
+    tools:
+      cargo-deny:
+        version: "0.22.3"
+        checks:
+          - advisories
+          - licenses
+          - bans
+          - sources
+      cargo-audit:
+        version: "0.23.0"
+    scheduleCron: "20 6 * * *"
+    issueLabel: security-finding
+    intakeLabels:
+      - security-finding
+      - factory:solum
+      - factory:router
   verificationGates:
     - id: cargo-test-proptest
       description: >
@@ -168,6 +190,16 @@ x-pstack:
       description: Kani bounded model checks of real Rust helpers (see skills/kani-verify).
       command: ./factory/scripts/kani.sh
       workflow: .github/workflows/ci.yml
+    - id: cargo-deny
+      description: >
+        cargo-deny advisories/licenses/bans/sources (deny.toml). Daily schedule
+        opens security-finding issues (one per advisory ID).
+      command: cargo deny check advisories bans licenses sources
+      workflow: .github/workflows/security.yml
+    - id: cargo-audit
+      description: cargo-audit RustSec scan of Cargo.lock (PRs + daily cron).
+      command: cargo audit
+      workflow: .github/workflows/security.yml
   # Self-directed refactoring: foreman reads cheap signals and may file one `refactor` issue.
   refactoringPolicy:
     docs: docs/refactoring.md
