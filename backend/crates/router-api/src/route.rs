@@ -13,8 +13,10 @@ use router_core::{
     RouteError, RoutingMetadata, StaticCatalog, Strategy,
 };
 use router_hmm::{HmmStrategy, StubStrategy, DEFAULT_BASELINE_MODEL};
+use router_telemetry::{emit_request_completed, RequestLog};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 /// Response header carrying the selected model id.
 pub const X_ROUTER_MODEL: HeaderName = HeaderName::from_static("x-router-model");
@@ -164,6 +166,16 @@ pub async fn route(
         .map_err(RouteApiError::from)?;
     let latency_ms = started.elapsed().as_millis() as u64;
     let response = RouteHttpResponse::from((decision, latency_ms));
+    emit_request_completed(&RequestLog::new(
+        Uuid::new_v4().to_string(),
+        "/v1/route",
+        response.model.clone(),
+        response.provider.clone(),
+        StatusCode::OK.as_u16(),
+        latency_ms,
+        false,
+        false,
+    ));
 
     let mut header_map = HeaderMap::new();
     header_map.insert(

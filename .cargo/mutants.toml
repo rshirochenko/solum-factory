@@ -28,6 +28,9 @@ exclude_globs = [
   "backend/crates/router-ui/src/ui/**/*.rs",
   "backend/crates/router-ui/src/tests.rs",
   "backend/crates/router-telemetry/src/tracing_init.rs",
+  # Subscriber / console sink wiring — JSON shape + redaction covered in request_log + tests.
+  "backend/crates/router-telemetry/src/json_layer.rs",
+  "backend/crates/router-worker/src/observability.rs",
   "backend/crates/**/src/error.rs",
   "**/tests/**/*.rs",
   # Test doubles — not production decision logic.

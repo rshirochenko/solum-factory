@@ -2373,6 +2373,7 @@ dependencies = [
  "chrono",
  "proptest",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",
@@ -2425,11 +2426,14 @@ dependencies = [
  "router-core",
  "router-hmm",
  "router-sse",
+ "router-telemetry",
  "router-translate",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "tracing",
+ "uuid",
  "worker",
 ]
 

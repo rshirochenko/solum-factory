@@ -25,6 +25,7 @@ const SERVICE_NAME: &str = "solum-router";
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     console_error_panic_hook::set_once();
+    crate::observability::init_worker_tracing();
 
     let started_ms = Date::now().as_millis();
     // Prefer Bearer for the Analytics Engine index; auth still OR-checks x-api-key.
@@ -51,12 +52,31 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 
     match outcome {
         Ok(response) => {
-            emit_usage_event(&env, &meta, response.status_code(), latency_ms, &tenant_raw);
+            let status = response.status_code();
+            emit_usage_event(&env, &meta, status, latency_ms, &tenant_raw);
+            crate::observability::log_request(
+                &path,
+                &meta.model,
+                &meta.provider,
+                status,
+                latency_ms as u64,
+                meta.failover,
+                meta.stream,
+            );
             Ok(response)
         }
         Err(err) => {
             // Still record a 5xx-class point; never let analytics fail the request path.
             emit_usage_event(&env, &meta, 500, latency_ms, &tenant_raw);
+            crate::observability::log_request(
+                &path,
+                &meta.model,
+                &meta.provider,
+                500,
+                latency_ms as u64,
+                meta.failover,
+                meta.stream,
+            );
             Err(err)
         }
     }

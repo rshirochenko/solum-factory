@@ -19,7 +19,7 @@ use router_sse::{
     map_upstream_stream, passthrough_with_persist, AnthropicToOpenAiSse, OpenAiToAnthropicSse,
     SseError, StreamTelemetry, DEFAULT_SSE_IDLE_TIMEOUT,
 };
-use router_telemetry::{TelemetryRecord, TelemetrySink};
+use router_telemetry::{emit_request_completed, RequestLog, TelemetryRecord, TelemetrySink};
 use router_translate::{
     anthropic_to_openai_request, anthropic_to_openai_response, openai_to_anthropic_request,
     openai_to_anthropic_response, AnthropicMessagesRequest, AnthropicMessagesResponse,
@@ -133,6 +133,7 @@ pub async fn chat_completions(
     };
 
     Ok(proxy_success(
+        "/v1/chat/completions",
         response_json,
         &decision.model,
         &decision.provider,
@@ -230,6 +231,7 @@ pub async fn messages(
     };
 
     Ok(proxy_success(
+        "/v1/messages",
         response_json,
         &decision.model,
         &decision.provider,
@@ -265,6 +267,7 @@ async fn stream_chat_completions(
                 .await
                 .map_err(ProxyError::from)?;
             Ok(sse_response(
+                "/v1/chat/completions",
                 model,
                 provider,
                 strategy,
@@ -298,6 +301,7 @@ async fn stream_chat_completions(
             let push_t = Arc::clone(&translator);
             let finish_t = Arc::clone(&translator);
             Ok(sse_response(
+                "/v1/chat/completions",
                 model,
                 provider,
                 strategy,
@@ -356,6 +360,7 @@ async fn stream_messages(
                 .await
                 .map_err(ProxyError::from)?;
             Ok(sse_response(
+                "/v1/messages",
                 model,
                 provider,
                 strategy,
@@ -386,6 +391,7 @@ async fn stream_messages(
             let push_t = Arc::clone(&translator);
             let finish_t = Arc::clone(&translator);
             Ok(sse_response(
+                "/v1/messages",
                 model,
                 provider,
                 strategy,
@@ -574,6 +580,7 @@ fn sse_error_frame(err: &SseError) -> Vec<u8> {
 }
 
 fn sse_response<S>(
+    route: &str,
     model: &str,
     provider: &str,
     strategy: &str,
@@ -583,6 +590,16 @@ fn sse_response<S>(
 where
     S: Stream<Item = Result<Bytes, Infallible>> + Send + 'static,
 {
+    emit_request_completed(&RequestLog::new(
+        Uuid::new_v4().to_string(),
+        route,
+        model,
+        provider,
+        StatusCode::OK.as_u16(),
+        latency_ms,
+        false,
+        true,
+    ));
     let mut response = Response::new(Body::from_stream(stream));
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
@@ -615,12 +632,23 @@ fn chrono_now() -> i64 {
 }
 
 fn proxy_success(
+    route: &str,
     body: Value,
     model: &str,
     provider: &str,
     strategy: &str,
     latency_ms: u64,
 ) -> impl IntoResponse {
+    emit_request_completed(&RequestLog::new(
+        Uuid::new_v4().to_string(),
+        route,
+        model,
+        provider,
+        StatusCode::OK.as_u16(),
+        latency_ms,
+        false,
+        false,
+    ));
     let mut header_map = HeaderMap::new();
     if let Ok(value) = HeaderValue::from_str(model) {
         header_map.insert(X_ROUTER_MODEL, value);

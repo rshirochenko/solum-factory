@@ -7,6 +7,7 @@ Engine) plus PostHog — **no** OpenTelemetry export and **no** Prometheus
 
 | Artifact | Path |
 |---|---|
+| Structured request logs | `backend/crates/router-telemetry` (`fields`, `RequestLog`, Worker JSON sink) |
 | Runtime invariants | `backend/crates/router-serving/src/invariants.rs` |
 | Simulation tests | `backend/crates/router-serving/tests/simulation.rs` (turmoil + paused clock) |
 | Record / replay | `factory/fixtures/replay/*.ndjson` + `tests/replay.rs` |
