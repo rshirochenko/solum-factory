@@ -3,8 +3,8 @@
 **/target/
 
 # Cloudflare workers-rs build output
-crates/router-worker/build/
-crates/router-worker/pkg/
+backend/crates/router-worker/build/
+backend/crates/router-worker/pkg/
 
 # Wrangler / npm artifacts (deploy workflow installs wrangler via Action only;
 # this repo stays Node-free for product CI — never commit these)
@@ -30,20 +30,20 @@ package.json
 !.env.example
 
 # TLC model-checker scratch
-specs/tla/**/*_TTrace_*
-specs/tla/**/states/
-specs/tla/**/*.toolbox/
+factory/specs/tla/**/*_TTrace_*
+factory/specs/tla/**/states/
+factory/specs/tla/**/*.toolbox/
 .tlacache/
 
-# Lean / Lake build artifacts (toolchain pinned in proofs/lean/lean-toolchain)
-proofs/lean/.lake/
+# Lean / Lake build artifacts (toolchain pinned in factory/proofs/lean/lean-toolchain)
+factory/proofs/lean/.lake/
 
 # cargo-fuzz build / crash artifacts (seed corpora are committed)
-/fuzz/artifacts/
-/fuzz/corpus/*/hang-*
-/fuzz/corpus/*/crash-*
+/factory/fuzz/artifacts/
+/factory/fuzz/corpus/*/hang-*
+/factory/fuzz/corpus/*/crash-*
 # libFuzzer auto-mutated corpus entries (keep seed_* only)
-/fuzz/corpus/*/[0-9a-f][0-9a-f][0-9a-f][0-9a-f]*
+/factory/fuzz/corpus/*/[0-9a-f][0-9a-f][0-9a-f][0-9a-f]*
 
 # cargo-mutants scratch (CI uploads mutants.out as an artifact)
 /mutants.out/

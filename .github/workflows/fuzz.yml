@@ -3,14 +3,14 @@ name: Fuzz
 on:
   pull_request:
     paths:
-      - "crates/router-sse/**"
-      - "crates/router-auth/**"
-      - "crates/router-translate/**"
-      - "crates/router-classifier/**"
-      - "crates/router-worker/**"
-      - "crates/router-core/**"
-      - "fuzz/**"
-      - "scripts/fuzz.sh"
+      - "backend/crates/router-sse/**"
+      - "backend/crates/router-auth/**"
+      - "backend/crates/router-translate/**"
+      - "backend/crates/router-classifier/**"
+      - "backend/crates/router-worker/**"
+      - "backend/crates/router-core/**"
+      - "factory/fuzz/**"
+      - "factory/scripts/fuzz.sh"
       - ".github/workflows/fuzz.yml"
   schedule:
     # Nightly longer runs (UTC).
@@ -43,7 +43,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "fuzz -> fuzz/target"
+          workspaces: "factory/fuzz -> factory/fuzz/target"
 
       - name: Install C++ toolchain (libFuzzer)
         run: sudo apt-get update && sudo apt-get install -y g++ build-essential
@@ -56,7 +56,7 @@ jobs:
           FUZZ_SMOKE_SECS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.secs || '60' }}
           FUZZ_NIGHTLY_TOOLCHAIN: nightly
           CXX: g++
-        run: ./scripts/fuzz.sh smoke
+        run: ./factory/scripts/fuzz.sh smoke
 
   fuzz-nightly:
     name: Fuzz nightly
@@ -84,7 +84,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "fuzz -> fuzz/target"
+          workspaces: "factory/fuzz -> factory/fuzz/target"
 
       - name: Install C++ toolchain (libFuzzer)
         run: sudo apt-get update && sudo apt-get install -y g++ build-essential
@@ -98,7 +98,7 @@ jobs:
         env:
           FUZZ_NIGHTLY_TOOLCHAIN: nightly
           CXX: g++
-        run: ./scripts/fuzz.sh "${{ matrix.target }}" 600
+        run: ./factory/scripts/fuzz.sh "${{ matrix.target }}" 600
 
       - name: Upload crash artifacts
         if: steps.fuzz.outcome == 'failure'
@@ -106,8 +106,8 @@ jobs:
         with:
           name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
           path: |
-            fuzz/artifacts/
-            fuzz/corpus/${{ matrix.target }}/crash-*
+            factory/fuzz/artifacts/
+            factory/fuzz/corpus/${{ matrix.target }}/crash-*
           if-no-files-found: warn
 
       - name: Open fuzz-finding issue
@@ -126,9 +126,9 @@ jobs:
               '',
               'Reproduce locally:',
               '```bash',
-              `./scripts/fuzz.sh ${target} 60`,
-              'cargo +nightly fuzz run ' + target + ' fuzz/artifacts/' + target + '/crash-*',
-              'cargo +nightly fuzz tmin ' + target + ' <crash-file>',
+              `./factory/scripts/fuzz.sh ${target} 60`,
+              'cargo +nightly fuzz run --fuzz-dir factory/fuzz ' + target + ' factory/fuzz/artifacts/' + target + '/crash-*',
+              'cargo +nightly fuzz tmin --fuzz-dir factory/fuzz ' + target + ' <crash-file>',
               '```',
               '',
               'Label: `fuzz-finding`. Do not weaken the harness — minimize and fix or triage.',

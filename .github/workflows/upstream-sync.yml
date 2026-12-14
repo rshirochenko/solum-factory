@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "scripts/check_upstream_releases.py"
-      - "scripts/test_upstream_sync.py"
-      - "scripts/fixtures/**"
-      - ".factory/upstream-sync.json"
+      - "factory/scripts/check_upstream_releases.py"
+      - "factory/scripts/test_upstream_sync.py"
+      - "factory/scripts/fixtures/**"
+      - "factory/.factory/upstream-sync.json"
       - ".github/workflows/upstream-sync.yml"
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run unittest (stdlib only)
-        run: python3 -m unittest scripts/test_upstream_sync.py -v
+        run: python3 -m unittest factory/scripts/test_upstream_sync.py -v
 
   detect-and-track:
     name: Detect upstream updates and open tracking issue
@@ -44,10 +44,10 @@ jobs:
           REPORT=/tmp/upstream-sync/report.md
           JSON=/tmp/upstream-sync/report.json
           set +e
-          python3 scripts/check_upstream_releases.py --markdown --check-only > "$REPORT"
+          python3 factory/scripts/check_upstream_releases.py --markdown --check-only > "$REPORT"
           CODE=$?
           set -e
-          python3 scripts/check_upstream_releases.py --json --always-ok > "$JSON"
+          python3 factory/scripts/check_upstream_releases.py --json --always-ok > "$JSON"
           echo "checker_exit=${CODE}" >> "$GITHUB_OUTPUT"
           if [ "$CODE" -eq 0 ]; then
             echo "up_to_date=true" >> "$GITHUB_OUTPUT"
@@ -93,7 +93,7 @@ jobs:
           {
             echo "## Upstream release delta"
             echo
-            echo "Automated check found new \`weave-os/router\` activity since \`.factory/upstream-sync.json\`."
+            echo "Automated check found new \`weave-os/router\` activity since \`factory/.factory/upstream-sync.json\`."
             echo
             echo "### Instructions"
             echo
@@ -103,7 +103,7 @@ jobs:
             echo "2. **Gate** — confirm pure Rust / zero Node / zero Python runtime / clean sqlx"
             echo "3. **Breakdown** — file \`[Upstream <version> NN] …\` issues (labels: \`factory:solum\`, \`factory:router\`, \`upstream-sync\`)"
             echo "4. **Mirror implement** — parallelism ≤ 3, verify with \`router-verify\`, review, auto-merge"
-            echo "5. **Advance watermark** — final ticket updates \`.factory/upstream-sync.json\`"
+            echo "5. **Advance watermark** — final ticket updates \`factory/.factory/upstream-sync.json\`"
             echo
             echo "Docs: \`docs/UPSTREAM_SYNC.md\` · Skill: \`skills/upstream-sync/SKILL.md\`"
             echo

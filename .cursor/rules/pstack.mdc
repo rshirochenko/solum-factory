@@ -5,16 +5,16 @@ alwaysApply: true
 # pstack in solum-factory
 
 This repository embeds [pstack](https://github.com/cursor/plugins/tree/main/pstack)
-inside Open Factory Spec YAML (`factory.yaml`, `stages/`, `workers/`, `skills/pstack/`,
-`scorers/`, `automations/`).
+inside Open Factory Spec YAML (`factory/factory.yaml`, `factory/stages/`, `factory/workers/`,
+`factory/skills/pstack/`, `factory/scorers/`, `factory/automations/`).
 
 ## Agent expectations
 
-- Install the plugin once per Cursor workspace with `/add-plugin pstack` if slash skills like `/poteto-mode` are missing. Factory runs load the embedded copies under `skills/pstack/`.
+- Install the plugin once per Cursor workspace with `/add-plugin pstack` if slash skills like `/poteto-mode` are missing. Factory runs load the embedded copies under `factory/skills/pstack/`.
 - For large ports: **Spec → Gate → Breakdown → Issues → Implement → Review → Verify → Learn → Auto-merge**.
 - For labeled issue pickup: **frame → recall/how → architect → implement(+swarm/arena/tdd) → review → verify → learn → merge → handoff**.
 - Auto-merge green PRs per `x-pstack.mergePolicy` (squash). Do not ask chat to approve an already-green merge; escalate only when blocked.
-- Prefer `skills/router-verify` (and `.cursor/skills/verify-solum/` while ping-pong remains) after behavior-changing edits.
-- Keep factory worker prompts, stages, scorers, and pstack skills aligned. See `skills/pstack-index/catalog.yaml`.
-- Model routing: `.cursor/rules/pstack-models.mdc` and `factory.yaml` `x-pstack.roleModels`.
+- Prefer `factory/skills/router-verify` (and `.cursor/skills/verify-solum/` while ping-pong remains) after behavior-changing edits.
+- Keep factory worker prompts, stages, scorers, and pstack skills aligned. See `factory/skills/pstack-index/catalog.yaml`.
+- Model routing: `.cursor/rules/pstack-models.mdc` and `factory/factory.yaml` `x-pstack.roleModels`.
 - Do not weaken tests, typechecks, or verification recipes to make a change look green.
