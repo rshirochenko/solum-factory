@@ -13,6 +13,7 @@ moka.workspace = true
 router-auth = { path = "../router-auth" }
 router-core = { path = "../router-core" }
 router-telemetry = { path = "../router-telemetry" }
+serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

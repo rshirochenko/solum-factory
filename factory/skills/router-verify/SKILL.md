@@ -71,7 +71,7 @@ python3 factory/scripts/validate_factory.py
 | `POST /v1/messages` | Non-stream + stream SSE; cross-provider translate |
 | `POST /v1/responses` | Failover when primary upstream fails |
 | `GET /v1/sessions/{id}/cost` | Telemetry aggregation scoped to key |
-| `/ui`, `/ui/login`, `/admin/v1/*` | Admin login + dashboard + status |
+| `/ui`, `/ui/login`, `/admin/v1/*` | Admin login + dashboard + status + usage metrics |
 
 No live OpenAI / Anthropic keys are required — upstreams are `wiremock`.
 

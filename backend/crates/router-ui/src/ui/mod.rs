@@ -6,6 +6,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
 
+use crate::beacon::inject_web_analytics_beacon;
 use crate::session::session_token_from_headers;
 use crate::state::AdminUiState;
 
@@ -30,15 +31,22 @@ pub fn ui_router() -> Router<AdminUiState> {
         .route("/ui/assets/style.css", get(style_css))
 }
 
-async fn login_page() -> Html<&'static str> {
-    Html(LOGIN_HTML)
+async fn login_page(State(state): State<AdminUiState>) -> Html<String> {
+    Html(inject_web_analytics_beacon(
+        LOGIN_HTML,
+        state.cf_web_analytics_token.as_deref(),
+    ))
 }
 
 async fn dashboard(State(state): State<AdminUiState>, headers: HeaderMap) -> Response {
     match session_token_from_headers(&headers)
         .and_then(|token| state.admin_auth.verify_session(&token).ok())
     {
-        Some(_) => Html(DASHBOARD_HTML).into_response(),
+        Some(_) => Html(inject_web_analytics_beacon(
+            DASHBOARD_HTML,
+            state.cf_web_analytics_token.as_deref(),
+        ))
+        .into_response(),
         None => Redirect::temporary("/ui/login").into_response(),
     }
 }

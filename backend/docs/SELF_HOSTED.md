@@ -110,6 +110,7 @@ overrides; Compose embeds safe defaults for Postgres + router.
 | `ROUTER_FEATURE_GEMINI_API` | No | `false` |
 | `ROUTER_FEATURE_TASK_DOMAIN` | No | `false` |
 | `ROUTER_LOG_FORMAT` | No | `json` (default) or `text` — structured fields match Workers Observability (`request_id`, `route`, `model`, `provider`, `status`, `latency_ms`, `failover`, `stream`). No OTLP / OpenTelemetry. |
+| `CF_WEB_ANALYTICS_TOKEN` | No | Cloudflare Web Analytics token for the `/ui` beacon (alias `ROUTER_CF_WEB_ANALYTICS_TOKEN`). Omit to disable. See [`CLOUDFLARE_WEB_ANALYTICS.md`](CLOUDFLARE_WEB_ANALYTICS.md). |
 | `RUST_LOG` | No | `tracing` filter, e.g. `info` or `router_bin=debug` |
 | `SEED_EXTERNAL_ID` | No | Overrides seed installation external id |
 

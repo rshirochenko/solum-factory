@@ -3,6 +3,7 @@
 mod auth;
 mod byok;
 mod keys;
+mod metrics;
 mod status;
 
 use axum::routing::{delete, get, post, put};
@@ -16,6 +17,7 @@ pub fn admin_api_router() -> Router<AdminUiState> {
         .route("/admin/v1/auth/logout", post(auth::logout))
         .route("/admin/v1/auth/me", get(auth::me))
         .route("/admin/v1/status", get(status::status))
+        .route("/admin/v1/metrics/usage", get(metrics::usage))
         .route(
             "/admin/v1/keys",
             get(keys::list_keys).post(keys::create_key),

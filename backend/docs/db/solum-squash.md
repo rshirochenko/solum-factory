@@ -21,6 +21,15 @@ Solum does **not** vendor the 178-file chain. Future schema growth lands as forw
 | `router_feedback` | Operator/user routing feedback |
 | `request_feedback` | Per-request feedback |
 
+### Usage dashboard views (same baseline)
+
+| View | Why |
+|---|---|
+| `usage_by_day` | Requests + cost (USD micros) + failover counts per UTC day |
+| `usage_by_model` | Requests + cost grouped by decision/requested model |
+| `usage_by_provider` | Requests + cost grouped by decision provider |
+| `usage_failover_rate` | Overall failover rate across request spans |
+
 ### Explicit non-tables (admin auth)
 
 Upstream self-hosted admin login uses `ROUTER_ADMIN_PASSWORD` + signed HTTP cookies (HMAC). There is **no** `admin_users` / `admin_sessions` table at head; Solum mirrors that (Issue 04 wires auth).

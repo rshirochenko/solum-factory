@@ -92,7 +92,7 @@ async fn dispatch(
 ) -> Result<Response> {
     match (method.clone(), path) {
         (Method::Get, "/healthz") | (Method::Get, "/livez") => healthz(),
-        (Method::Get, "/ui") | (Method::Get, "/") => ui_page(),
+        (Method::Get, "/ui") | (Method::Get, "/") => ui_page(env),
         (Method::Post, "/validate") | (Method::Get, "/validate") => validate(&req, env, request_id),
         (Method::Post, "/v1/route") => route_decision(req, env, meta, request_id).await,
         (Method::Post, "/v1/chat/completions") => {
@@ -153,8 +153,20 @@ fn healthz() -> Result<Response> {
     Response::from_json(&serde_json::json!({ "status": "ok" }))
 }
 
-fn ui_page() -> Result<Response> {
-    let html = status_page_html(SERVICE_NAME, "cloudflare-workers-free");
+fn ui_page(env: &Env) -> Result<Response> {
+    // Prefer var (non-secret site token); fall back to secret if operators store it encrypted.
+    let token = env
+        .var("CF_WEB_ANALYTICS_TOKEN")
+        .ok()
+        .map(|v| v.to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            env.secret("CF_WEB_ANALYTICS_TOKEN")
+                .ok()
+                .map(|s| s.to_string())
+                .filter(|v| !v.is_empty())
+        });
+    let html = status_page_html(SERVICE_NAME, "cloudflare-workers-free", token.as_deref());
     Response::from_html(html)
 }
 

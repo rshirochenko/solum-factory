@@ -120,3 +120,16 @@ code, .mono { font-family: var(--mono); font-size: 0.86rem; }
 .panel, .login-card { animation: rise 320ms ease-out both; }
 .panel:nth-of-type(2) { animation-delay: 60ms; }
 .panel:nth-of-type(3) { animation-delay: 120ms; }
+.panel:nth-of-type(4) { animation-delay: 180ms; }
+.usage-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.usage-heading {
+  margin: 0 0 0.5rem;
+  font-size: 0.92rem;
+  color: var(--muted);
+  font-weight: 600;
+}

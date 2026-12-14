@@ -71,6 +71,8 @@ npx wrangler@4 secret put OPENAI_API_KEY
 npx wrangler@4 secret put ANTHROPIC_API_KEY
 npx wrangler@4 secret put ROUTER_API_KEY
 npx wrangler@4 secret put ADMIN_PASSWORD
+# Optional: Cloudflare Web Analytics beacon on /ui (see CLOUDFLARE_WEB_ANALYTICS.md)
+# npx wrangler@4 secret put CF_WEB_ANALYTICS_TOKEN
 
 # 4. Deploy
 rustup target add wasm32-unknown-unknown

@@ -93,6 +93,8 @@ pub struct Config {
     pub sse_idle_timeout_seconds: u64,
     pub provider_keys: ProviderKeys,
     pub features: FeatureFlags,
+    /// Cloudflare Web Analytics token for `/ui` beacon (omit to disable).
+    pub cf_web_analytics_token: Option<String>,
 }
 
 impl Default for Config {
@@ -111,6 +113,7 @@ impl Default for Config {
             sse_idle_timeout_seconds: 45,
             provider_keys: ProviderKeys::default(),
             features: FeatureFlags::default(),
+            cf_web_analytics_token: None,
         }
     }
 }
@@ -204,6 +207,10 @@ impl Config {
             policy_pin: env_flag(&mut lookup, "ROUTER_FEATURE_POLICY_PIN", false)?,
             runtime_invariants: env_flag(&mut lookup, "ROUTER_FEATURE_RUNTIME_INVARIANTS", true)?,
         };
+
+        // Prefer CF_WEB_ANALYTICS_TOKEN; ROUTER_CF_WEB_ANALYTICS_TOKEN is an alias.
+        config.cf_web_analytics_token = nonempty(lookup("CF_WEB_ANALYTICS_TOKEN"))
+            .or_else(|| nonempty(lookup("ROUTER_CF_WEB_ANALYTICS_TOKEN")));
 
         Ok(config)
     }
@@ -419,5 +426,14 @@ mod tests {
     fn rejects_invalid_port() {
         let err = load(&[("PORT", "nope")]).expect_err("bad port");
         assert!(matches!(err, ConfigError::InvalidPort(_)));
+    }
+
+    #[test]
+    fn loads_cf_web_analytics_token() {
+        assert!(Config::default().cf_web_analytics_token.is_none());
+        let cfg = load(&[("CF_WEB_ANALYTICS_TOKEN", "tok_abc")]).expect("config");
+        assert_eq!(cfg.cf_web_analytics_token.as_deref(), Some("tok_abc"));
+        let alias = load(&[("ROUTER_CF_WEB_ANALYTICS_TOKEN", "tok_alias")]).expect("config");
+        assert_eq!(alias.cf_web_analytics_token.as_deref(), Some("tok_alias"));
     }
 }

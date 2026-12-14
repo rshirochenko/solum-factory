@@ -18,7 +18,9 @@ use router_db::{
     CreateInstallation, DbAuthStore,
 };
 use router_providers::ProviderRegistry;
-use router_ui::{AdminUiState, CatalogSummary, MemoryAdminStore};
+use router_ui::{
+    AdminUiState, CatalogSummary, EmptyUsageStore, MemoryAdminStore, PostgresUsageStore,
+};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -114,7 +116,7 @@ async fn run(config: Config) -> Result<()> {
         }
     };
 
-    let admin = build_admin_ui_state(&config, providers.as_ref())?;
+    let admin = build_admin_ui_state(&config, providers.as_ref(), state.db.clone())?;
     if admin.is_some() {
         info!("admin UI mounted at /ui (self-hosted)");
     } else if config.deployment_mode == DeploymentMode::SelfHosted {
@@ -149,6 +151,7 @@ async fn run(config: Config) -> Result<()> {
 fn build_admin_ui_state(
     config: &Config,
     providers: &ProviderRegistry,
+    db: Option<router_db::DbPool>,
 ) -> Result<Option<AdminUiState>> {
     if config.deployment_mode != DeploymentMode::SelfHosted {
         return Ok(None);
@@ -169,16 +172,23 @@ fn build_admin_ui_state(
         }
     };
 
+    let usage: Arc<dyn router_ui::UsageStore> = match db {
+        Some(pool) => Arc::new(PostgresUsageStore::new(pool)),
+        None => Arc::new(EmptyUsageStore),
+    };
+
     let catalog = StaticCatalog;
     Ok(Some(AdminUiState {
         admin_auth,
         encryptor,
         store: Arc::new(MemoryAdminStore::new()),
+        usage,
         cookie_secure: !config.cookie_insecure,
         active_strategy: config.default_strategy.clone(),
         configured_providers: providers.configured_provider_names(),
         catalog_summary: CatalogSummary::from_catalog(&catalog),
         installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.to_string(),
+        cf_web_analytics_token: config.cf_web_analytics_token.clone(),
     }))
 }
 
