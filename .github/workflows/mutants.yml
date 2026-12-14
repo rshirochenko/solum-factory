@@ -111,7 +111,7 @@ jobs:
 
       - name: Open or update threshold-regression issue
         if: steps.mutants.outcome == 'failure'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const title = 'mutation-testing: threshold regression';
