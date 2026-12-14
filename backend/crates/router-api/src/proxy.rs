@@ -559,7 +559,7 @@ where
         }),
     );
     // Upstream idle already applied; use a large idle here so translate drain is not cut short.
-    map_upstream_stream(observed, Duration::from_secs(60 * 60), push, finish).map(|item| {
+    map_upstream_stream(observed, Duration::from_secs(3_600), push, finish).map(|item| {
         let out = match item {
             Ok(bytes) => bytes,
             Err(err) => Bytes::from(sse_error_frame(&err)),
