@@ -140,7 +140,7 @@ impl SessionCostSummary {
         let mut models: BTreeMap<(String, String), SessionModelCost> = BTreeMap::new();
 
         for row in records {
-            cost_micros = cost_micros.saturating_add(row.cost_micros);
+            cost_micros = accumulate_cost_micros(cost_micros, row.cost_micros);
             input_tokens = input_tokens.saturating_add(i64::from(row.input_tokens));
             output_tokens = output_tokens.saturating_add(i64::from(row.output_tokens));
 
@@ -154,7 +154,7 @@ impl SessionCostSummary {
                     input_tokens: 0,
                     output_tokens: 0,
                 });
-            entry.cost_micros = entry.cost_micros.saturating_add(row.cost_micros);
+            entry.cost_micros = accumulate_cost_micros(entry.cost_micros, row.cost_micros);
             entry.request_count = entry.request_count.saturating_add(1);
             entry.input_tokens = entry
                 .input_tokens
@@ -177,13 +177,27 @@ impl SessionCostSummary {
     }
 }
 
+/// Absolute whole/frac USD-micros parts (`1 USD = 1_000_000 micros`).
+///
+/// Shared by [`format_cost_usd_str`] and the Kani well-formedness proof so the
+/// harness cannot drift from the formatter.
+#[must_use]
+pub fn cost_usd_abs_parts(micros: i64) -> (u64, u64) {
+    let abs = micros.unsigned_abs();
+    (abs / 1_000_000, abs % 1_000_000)
+}
+
+/// Saturating session cost accumulator used by [`SessionCostSummary::from_records`].
+#[must_use]
+pub fn accumulate_cost_micros(acc: i64, delta: i64) -> i64 {
+    acc.saturating_add(delta)
+}
+
 /// Format USD micros as a fixed 6-decimal string (e.g. `1.500000`).
 #[must_use]
 pub fn format_cost_usd_str(micros: i64) -> String {
     let sign = if micros < 0 { "-" } else { "" };
-    let abs = micros.unsigned_abs();
-    let whole = abs / 1_000_000;
-    let frac = abs % 1_000_000;
+    let (whole, frac) = cost_usd_abs_parts(micros);
     format!("{sign}{whole}.{frac:06}")
 }
 
@@ -367,16 +381,13 @@ mod tests {
 mod kani_proofs {
     use super::*;
 
-    /// Integer-only shape check: whole/frac split used by [`format_cost_usd_str`].
-    /// (Avoids `format!` in CBMC — string formatting blows the unwind budget.)
+    /// Integer-only shape check via the production splitter (avoids `format!`
+    /// in CBMC — string formatting blows the unwind budget).
     #[kani::proof]
     fn cost_usd_parts_are_well_formed() {
         let micros: i64 = kani::any();
-        let abs = micros.unsigned_abs();
-        let frac = abs % 1_000_000;
+        let (_whole, frac) = cost_usd_abs_parts(micros);
         assert!(frac < 1_000_000);
-        // Sign bit is independent of the absolute decomposition.
-        let _ = micros < 0;
     }
 
     #[kani::proof]
@@ -385,7 +396,9 @@ mod kani_proofs {
         let b: i64 = kani::any();
         kani::assume(a >= 0);
         kani::assume(b >= 0);
-        let sum = a.saturating_add(b);
+        let sum = accumulate_cost_micros(a, b);
         assert!(sum >= 0);
+        assert!(sum >= a);
+        assert!(sum >= b);
     }
 }
