@@ -62,7 +62,7 @@ jobs:
 
       - name: Upload fuzz proof fragment
         if: always() && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: proof-fragment-fuzz
           path: proof-fragments/fuzz.json
@@ -113,7 +113,7 @@ jobs:
 
       - name: Upload crash artifacts
         if: steps.fuzz.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
           path: |

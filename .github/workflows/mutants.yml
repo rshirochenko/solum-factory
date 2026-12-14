@@ -60,7 +60,7 @@ jobs:
 
       - name: Upload mutants proof fragment
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: proof-fragment-mutants
           path: proof-fragments/mutants.json
@@ -101,7 +101,7 @@ jobs:
 
       - name: Upload mutants.out artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mutants-out
           path: |
