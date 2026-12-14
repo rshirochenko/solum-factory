@@ -23,7 +23,7 @@ jobs:
     name: Offline upstream-sync unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run unittest (stdlib only)
         run: python3 -m unittest factory/scripts/test_upstream_sync.py -v
 
@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: test-offline
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check upstream releases
         id: check
