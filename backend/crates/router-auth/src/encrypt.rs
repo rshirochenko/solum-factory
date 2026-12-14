@@ -60,12 +60,12 @@ impl Encryptor for Aes256GcmEncryptor {
         SysRng
             .try_fill_bytes(&mut nonce_bytes)
             .map_err(|err| AuthError::Encryption(format!("OS CSPRNG failed: {err}")))?;
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let aad = aad_for(external_id, provider);
         let ciphertext = self
             .cipher
             .encrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: plaintext,
                     aad: &aad,
@@ -91,11 +91,14 @@ impl Encryptor for Aes256GcmEncryptor {
             ));
         }
         let (nonce_bytes, body) = ciphertext.split_at(AES_GCM_NONCE_LEN);
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce_arr: [u8; AES_GCM_NONCE_LEN] = nonce_bytes
+            .try_into()
+            .map_err(|_| AuthError::Encryption("ciphertext nonce length mismatch".into()))?;
+        let nonce = Nonce::from(nonce_arr);
         let aad = aad_for(external_id, provider);
         self.cipher
             .decrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: body,
                     aad: &aad,
