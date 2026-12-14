@@ -61,8 +61,9 @@ LWW upsert and must still **fail** (demonstrates the #41 race).
 | `StreamEventuallyEnds` | Stream never reaches EOF, idle, or disconnect handling. |
 
 `SseLifecycle_Buggy.cfg` leaves upstream open on disconnect.
-`SseLifecycle_NoPersist.cfg` matches `passthrough_byte_stream` (no persist) and
-is **expected to fail** `MustPersistFramed`.
+`SseLifecycle.cfg` models production persist-on-end (`PersistTelemetry = TRUE`)
+and must **pass** `MustPersistFramed`. `SseLifecycle_NoPersist.cfg` keeps the
+historical observe-only passthrough and must still **fail** (issue #42 oracle).
 
 ## Bounds and assumptions
 
@@ -84,7 +85,7 @@ is **expected to fail** `MustPersistFramed`.
 TLC against models of **current** code (not weakened):
 
 1. **[#41](https://github.com/rshirochenko/solum-factory/issues/41) Session pin LWW race** (`tla-finding`) — **fixed**: sticky refresh uses `SessionPinStore::compare_and_swap` (UPDATE … WHERE `turn_count` = expected; no INSERT). `SessionPin.cfg` passes; `SessionPin_Buggy.cfg` still fails on historical LWW.
-2. **[#42](https://github.com/rshirochenko/solum-factory/issues/42) Passthrough usage not persisted** (`tla-finding`) — `MustPersistFramed` fails on `SseLifecycle_NoPersist.cfg`. `passthrough_byte_stream` observes frames but never records telemetry on disconnect/EOF (translate path finishes the translator, not a `TelemetrySink`).
+2. **[#42](https://github.com/rshirochenko/solum-factory/issues/42) Passthrough usage not persisted** (`tla-finding`) — **fixed**: passthrough/translate streams call `TelemetrySink::record` exactly once on EOF / framed disconnect / framed idle. `SseLifecycle.cfg` passes with `PersistTelemetry = TRUE`; `SseLifecycle_NoPersist.cfg` still fails as the historical oracle.
 
 ## Trace validation (closing the model↔code gap)
 

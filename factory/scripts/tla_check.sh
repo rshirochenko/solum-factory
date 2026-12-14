@@ -129,7 +129,7 @@ run_tlc "$FACTORY_ROOT/specs/tla/sse_lifecycle" SseLifecycle SseLifecycle.cfg pa
 run_tlc "$FACTORY_ROOT/specs/tla/sse_lifecycle" SseLifecycle SseLifecycle_Buggy.cfg fail \
   "sse_lifecycle/SseLifecycle_Buggy.cfg" || failures=$((failures + 1))
 run_tlc "$FACTORY_ROOT/specs/tla/sse_lifecycle" SseLifecycle SseLifecycle_NoPersist.cfg fail \
-  "sse_lifecycle/SseLifecycle_NoPersist.cfg (known finding)" || failures=$((failures + 1))
+  "sse_lifecycle/SseLifecycle_NoPersist.cfg (historical no-persist)" || failures=$((failures + 1))
 
 run_tlc "$FACTORY_ROOT/specs/tla/session_pin" SessionPin SessionPin.cfg pass \
   "session_pin/SessionPin.cfg (CAS sticky refresh)" || failures=$((failures + 1))

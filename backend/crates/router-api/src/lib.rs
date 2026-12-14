@@ -11,6 +11,7 @@ pub mod validate;
 pub use health::{AppState, HealthResponse, LiveResponse, StartupResponse};
 pub use proxy::{
     chat_completions, messages, X_ROUTER_BYOK_KEY, X_ROUTER_LATENCY_MS, X_ROUTER_PROVIDER,
+    X_SESSION_ID,
 };
 pub use responses::{
     create_response, responses_router, ResponsesRequest, ResponsesResponse,
