@@ -183,17 +183,7 @@ impl<S: Strategy> TurnRouter<S> {
         turn: &TurnRequest,
         stay: &Decision,
     ) -> Option<OrdinalTailShadow> {
-        let pin_group = stay
-            .metadata
-            .as_ref()
-            .and_then(|m| m.policy_group.as_deref())
-            .filter(|g| !g.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                self.catalog
-                    .by_id(&stay.model)
-                    .and_then(|m| tier_to_ordinal_group(m.tier).map(str::to_string))
-            })?;
+        let pin_group = resolve_shadow_pin_group(stay, self.catalog.as_ref())?;
 
         let mut req = turn.request.clone();
         req.force_model = None;
@@ -391,6 +381,22 @@ fn tla_pin_event(event: &str, turn_count: i64, pin_present: bool) {
     {
         let _ = (event, turn_count, pin_present);
     }
+}
+
+/// Resolve the ordinal pin group for a stay decision: prefer a non-empty
+/// `policy_group`, else catalog tier. Empty `Some("")` must fall through so
+/// `delete !` in the emptiness filter cannot pin an invalid blank group.
+fn resolve_shadow_pin_group(stay: &Decision, catalog: &dyn Catalog) -> Option<String> {
+    stay.metadata
+        .as_ref()
+        .and_then(|m| m.policy_group.as_deref())
+        .filter(|g| !g.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            catalog
+                .by_id(&stay.model)
+                .and_then(|m| tier_to_ordinal_group(m.tier).map(str::to_string))
+        })
 }
 
 fn finish(
@@ -705,6 +711,29 @@ mod tests {
         });
         pin.policy_group = String::new();
         store.upsert(pin).await.unwrap();
+    }
+
+    #[test]
+    fn empty_policy_group_string_falls_through_to_catalog_tier() {
+        // Stay decisions can carry Some("") (defensive); deleting `!` in the
+        // emptiness filter would keep the blank group and skip catalog lookup.
+        let stay = Decision {
+            provider: "anthropic".into(),
+            model: "claude-sonnet-4-5".into(),
+            effort: String::new(),
+            reason: "session_pin".into(),
+            metadata: Some(RoutingMetadata {
+                strategy: Some("session_pin".into()),
+                policy_group: Some(String::new()),
+                paired_model: None,
+                paired_provider: None,
+                candidate_models: vec![],
+                classifier_predicted_label: None,
+                classifier_probabilities: None,
+            }),
+        };
+        let group = resolve_shadow_pin_group(&stay, &StaticCatalog);
+        assert_eq!(group.as_deref(), Some("medium"));
     }
 
     #[tokio::test]
