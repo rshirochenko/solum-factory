@@ -42,21 +42,22 @@ untrusted byte streams, TLA+ for races, Lean for “for all lengths”.
 |---|---|---|
 | `usd_to_micros_never_negative` | Every `f64` bit-pattern yields `>= 0` micros | Negative ledger entries from NaN/neg USD |
 | `add_cost_micros_nonneg_when_inputs_nonneg` | Saturating sum of non-neg micros stays non-neg and ≥ each addend | Debug overflow panics / release wrap to negative budgets |
-| `api_token_affix_indices_are_char_boundaries` | Floor/ceil indices on a token with `é` at byte 8 never panic | Process crash fingerprinting non-ASCII BYOK keys |
-| `sse_field_value_strips_at_most_one_space` | Only one leading U+0020 is removed | Values like `"  hello"` collapsing to `"hello"` |
+| `api_token_affix_indices_are_char_boundaries` | `api_token_display_affixes` on a token with `é` at byte 8 never panics and floors mid-codepoint | Process crash fingerprinting non-ASCII BYOK keys |
+| `sse_field_value_strips_at_most_one_space` | `sse_field_value` strips at most one leading U+0020 (3 literal shapes) | Values like `"  hello"` collapsing to `"hello"` |
 | `normalize_max_attempts_ge_one` | Policy max attempts is always ≥ 1 | Silent zero-dispatch failover |
 | `attempt_budget_within_plan` | Tries ≤ plan length and ≤ normalized max | Index past candidates / unbounded retries |
 | `classify_status_is_total` | Every `u16` status maps to retryable or not | Fall-through holes in HTTP classification |
 | `effective_alpha_finite_in_band` | Finite inputs → alpha in `[0.05, 0.95]` | NaN scores / alpha outside the WII–WPI mix |
 | `quality_score_discrete_range` | Tier pairs only produce `{1.0, 0.55, 0.15}` | Impossible quality components |
-| `confidence_score_parts_bounded` | Confidence stays in `[0.55, 0.95]` | Confidence > 1 breaking downstream gates |
-| `cost_usd_parts_are_well_formed` | Frac micros `< 1e6` | Malformed USD string inputs to formatting |
-| `saturating_session_add_stays_nonneg` | Session cost adds don't wrap negative | Under-counted session cost |
+| `confidence_score_parts_bounded` | `confidence_score_parts` stays in `[0.55, 0.95]` | Confidence > 1 breaking downstream gates |
+| `sensitivity_cost_axis_in_unit_interval` | `cost_sensitivity_for_tier` stays in `[0, 1]` | Out-of-range cost axis steering |
+| `cost_usd_parts_are_well_formed` | `cost_usd_abs_parts` frac `< 1e6` | Malformed USD string inputs to formatting |
+| `saturating_session_add_stays_nonneg` | `accumulate_cost_micros` of ≥0 stays ≥0 | Under-counted session cost |
 
 ## Bounds
 
-- Auth: one 16-byte UTF-8 fixture; symbolic index `0..=16`; unwind **16**.
-- SSE: three literal field strings; unwind **8**.
+- Auth: one 16-byte UTF-8 fixture + short-token path via `api_token_display_affixes`; unwind **16**.
+- SSE: three literal field strings through `sse_field_value` (not a proof over all `&str`); unwind **8**.
 - Cost / failover / telemetry / classifier: full `i64`/`usize`/`u16` or
   `kani::assume` preconditions; contracts via `-Z function-contracts`.
 - HMM: finite `f64` assumed; tiers enumerated (not raw floats for quality).
