@@ -76,13 +76,17 @@ trap cleanup_tmp EXIT
 
 # CI already ran worker-build. Wrangler always runs config build.command before
 # upload (even with --no-bundle), so strip `build` into a temp config when the
-# shim is already present.
+# shim is already present. Keep the temp file next to the real config so relative
+# `main` / asset paths still resolve (a /tmp copy breaks entry-point lookup).
 UPLOAD_CONFIG="$CONFIG"
 if [[ -f "$ROOT/backend/crates/router-worker/build/worker/shim.mjs" ]]; then
-  tmp_config="$(mktemp "${TMPDIR:-/tmp}/wrangler-nobuild.XXXXXX.json")"
-  python3 - "$ROOT/$CONFIG" "$tmp_config" <<'PY'
+  config_abs="$(cd "$(dirname "$ROOT/$CONFIG")" && pwd)/$(basename "$CONFIG")"
+  config_dir="$(dirname "$config_abs")"
+  tmp_config="$(mktemp "${config_dir}/.wrangler-nobuild.XXXXXX.json")"
+  python3 - "$config_abs" "$tmp_config" <<'PY'
 import json, pathlib, re, sys
-src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+src_path = pathlib.Path(sys.argv[1]).resolve()
+src = src_path.read_text(encoding="utf-8")
 src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
 src = re.sub(r"//.*?$", "", src, flags=re.M)
 data = json.loads(src)
