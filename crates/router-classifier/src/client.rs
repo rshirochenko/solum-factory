@@ -94,6 +94,56 @@ impl ClassificationFacts {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complexity_tier_as_str_labels() {
+        assert_eq!(ComplexityTier::Low.as_str(), "low");
+        assert_eq!(ComplexityTier::Mid.as_str(), "mid");
+        assert_eq!(ComplexityTier::High.as_str(), "high");
+    }
+
+    #[test]
+    fn from_prompt_seeds_single_turn_defaults() {
+        let req = ClassifyRequest::from_prompt("hello");
+        assert_eq!(req.prompt, "hello");
+        assert_eq!(req.message_count, 1);
+        assert_eq!(req.tool_count, 0);
+        assert!(!req.has_images);
+        // Default::default() leaves message_count at 0 — from_prompt must differ.
+        assert_ne!(req, ClassifyRequest::default());
+    }
+
+    #[test]
+    fn estimated_tokens_scales_with_prompt_and_floors_at_one() {
+        assert_eq!(ClassifyRequest::from_prompt("").estimated_tokens(), 1);
+        assert_eq!(ClassifyRequest::from_prompt("abcd").estimated_tokens(), 1);
+        assert_eq!(
+            ClassifyRequest::from_prompt("abcdefgh").estimated_tokens(),
+            2
+        );
+        let long = ClassifyRequest::from_prompt("x".repeat(4_800));
+        assert_eq!(long.estimated_tokens(), 1_200);
+    }
+
+    #[test]
+    fn baseline_facts_differ_from_default_sensitivities() {
+        let baseline = ClassificationFacts::baseline();
+        let default = ClassificationFacts::default();
+        assert_eq!(baseline.task_domain, "baseline");
+        assert_eq!(baseline.complexity, ComplexityTier::Low);
+        assert!((baseline.confidence - 1.0).abs() < f64::EPSILON);
+        assert!((baseline.cost_sensitivity - 0.55).abs() < f64::EPSILON);
+        assert!((baseline.latency_sensitivity - 0.55).abs() < f64::EPSILON);
+        // Default uses 0.5 / 0.5 — catching baseline → Default::default() mutants.
+        assert!((default.cost_sensitivity - 0.5).abs() < f64::EPSILON);
+        assert_ne!(baseline.cost_sensitivity, default.cost_sensitivity);
+        assert_ne!(baseline.latency_sensitivity, default.latency_sensitivity);
+    }
+}
+
 /// Pluggable classifier surface (in-process by default; optional HTTP later).
 ///
 /// Implementations must be pure Rust in the router runtime — no Python sidecars.

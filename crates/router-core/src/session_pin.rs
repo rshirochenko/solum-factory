@@ -262,6 +262,19 @@ mod tests {
         assert!(pin.is_fresh(now + Duration::seconds(40)));
     }
 
+    #[test]
+    fn is_fresh_false_after_pin_expires() {
+        let now = Utc::now();
+        let pin = sample_pin(
+            [3u8; 16],
+            "claude-haiku-4-5",
+            "anthropic",
+            now,
+            Duration::seconds(10),
+        );
+        assert!(!pin.is_fresh(now + Duration::seconds(11)));
+    }
+
     #[tokio::test]
     async fn memory_store_round_trip() {
         let store = MemorySessionPinStore::new();

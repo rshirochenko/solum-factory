@@ -278,6 +278,75 @@ mod tests {
     }
 
     #[test]
+    fn finish_accepts_complete_json_without_blank_line() {
+        // `[DONE]` also matches looks_complete_json (`[...]`), so ||→&& survives on DONE alone.
+        // A bare object is is_done=false and looks_complete_json=true — kills that mutant.
+        let mut p = SseParser::new();
+        assert!(p
+            .push(b"data: {\"type\":\"message_stop\"}")
+            .unwrap()
+            .is_empty());
+        let frame = p.finish().unwrap().expect("json frame");
+        assert!(!frame.is_done());
+        assert_eq!(frame.data, "{\"type\":\"message_stop\"}");
+    }
+
+    #[test]
+    fn finish_holds_incomplete_payload() {
+        let mut p = SseParser::new();
+        assert!(p.push(b"data: not-json-yet").unwrap().is_empty());
+        assert!(p.finish().unwrap().is_none());
+        assert!(p.pending_len() > 1);
+        p.reset();
+        assert_eq!(p.pending_len(), 0);
+    }
+
+    #[test]
+    fn finish_holds_incomplete_json_object_and_array() {
+        // Opening brace/bracket without a matching close must not look complete
+        // (kills looks_complete_json brace mutants that treat any `{`/`[` as done).
+        let mut obj = SseParser::new();
+        assert!(obj.push(b"data: {\"type\":\"partial\"").unwrap().is_empty());
+        assert!(obj.finish().unwrap().is_none());
+        assert!(obj.pending_len() > 0);
+
+        let mut arr = SseParser::new();
+        assert!(arr.push(b"data: [1,2").unwrap().is_empty());
+        assert!(arr.finish().unwrap().is_none());
+        assert!(arr.pending_len() > 0);
+
+        // Balanced braces finish as complete JSON.
+        let mut done = SseParser::new();
+        assert!(done.push(b"data: {\"ok\":true}").unwrap().is_empty());
+        let frame = done.finish().unwrap().expect("complete object");
+        assert_eq!(frame.data, "{\"ok\":true}");
+    }
+
+    #[test]
+    fn is_done_and_comment_only_are_exclusive() {
+        let mut p = SseParser::new();
+        let done = p.push(b"data: [DONE]\n\n").unwrap();
+        assert!(done[0].is_done());
+        assert!(!done[0].is_comment_only());
+
+        let comment = p.push(b": ping\n\n").unwrap();
+        assert!(comment[0].is_comment_only());
+        assert!(!comment[0].is_done());
+
+        // Comments plus data must not count as comment-only (kills && → ||).
+        let mixed = p.push(b": note\ndata: hello\n\n").unwrap();
+        assert!(!mixed[0].is_comment_only());
+        assert_eq!(mixed[0].data, "hello");
+        assert_eq!(mixed[0].comments, vec!["note".to_string()]);
+
+        // Event with empty data and comments is still not comment-only.
+        let evented = p.push(b": note\nevent: ping\ndata:\n\n").unwrap();
+        // data: with empty value yields empty data string; event is set.
+        assert!(evented[0].event.is_some());
+        assert!(!evented[0].is_comment_only());
+    }
+
+    #[test]
     fn encode_roundtrip_event() {
         let bytes = encode_frame(Some("message_stop"), "{\"type\":\"message_stop\"}");
         let mut p = SseParser::new();

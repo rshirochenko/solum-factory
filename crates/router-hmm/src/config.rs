@@ -49,3 +49,21 @@ impl HmmConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fail_closed_matches_default_pin_or_baseline_differs() {
+        assert_eq!(HmmConfig::fail_closed(), HmmConfig::default());
+        let pin = HmmConfig::pin_or_baseline("baseline-x");
+        assert_ne!(pin.failure_mode, HmmConfig::default().failure_mode);
+        assert_eq!(pin.baseline_model.as_deref(), Some("baseline-x"));
+        assert_eq!(pin.quality_bias, HmmConfig::default().quality_bias);
+        assert_eq!(
+            pin.classifier_timeout,
+            HmmConfig::default().classifier_timeout
+        );
+    }
+}

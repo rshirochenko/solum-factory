@@ -186,7 +186,10 @@ fn cost_gate_reason(policy: &CostGatePolicy) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use router_core::{filter_candidates, FilterRequest, Request, StaticCatalog};
+    use router_core::{
+        filter_candidates, Capabilities, Catalog, FilterRequest, Model, Pricing, ProviderBinding,
+        Request, Source, StaticCatalog,
+    };
 
     fn turn_with(cost: CostGatePolicy) -> TurnRequest {
         let catalog = StaticCatalog;
@@ -227,5 +230,197 @@ mod tests {
         let decided = out.resolved.expect("resolved");
         let model = StaticCatalog.by_id(&decided.model).unwrap();
         assert_eq!(model.tier, Tier::High);
+    }
+
+    #[test]
+    fn unknown_escalation_floor_allows_low_tier_arms() {
+        // Unknown floor must not apply tier_rank filtering (kills deleting the
+        // Tier::Unknown => true arm, which would rank Unknown=0 and reject Low).
+        let low = Model {
+            id: "low-only".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![ProviderBinding::primary("openai", Pricing::new(0.01, 0.02))],
+        };
+        let catalog = FixedCatalog(vec![low]);
+        let candidates = Candidates {
+            models: vec!["low-only".into()],
+            ..Candidates::default()
+        };
+        let mut turn = turn_with(CostGatePolicy {
+            cost_sensitivity: 0.9,
+            escalation_floor: Tier::Unknown,
+            ..CostGatePolicy::default()
+        });
+        turn.request.candidates = candidates.clone();
+        let out = apply_cost_gate(&catalog, &turn, &candidates);
+        assert!(out.applied);
+        assert_eq!(out.candidates.models, vec!["low-only".to_string()]);
+        assert_eq!(
+            out.resolved.as_ref().map(|d| d.model.as_str()),
+            Some("low-only")
+        );
+    }
+
+    #[test]
+    fn budget_excludes_arms_strictly_over_cap_keeps_equal() {
+        // gpt-4.1-nano @ 0.10/0.40 for 1k in + 500 out => 300 micros.
+        let nano = StaticCatalog.by_id("gpt-4.1-nano").unwrap();
+        let price = &nano.primary_binding().unwrap().price;
+        let estimate = estimate_turn_cost_micros(
+            price,
+            &CostGatePolicy {
+                estimated_input_tokens: 1_000,
+                estimated_output_tokens: 500,
+                ..CostGatePolicy::default()
+            },
+        );
+        assert_eq!(estimate, 300);
+
+        let candidates = Candidates {
+            models: vec!["gpt-4.1-nano".into(), "claude-haiku-4-5".into()],
+            ..Candidates::default()
+        };
+
+        let mut turn = turn_with(CostGatePolicy {
+            budget_micros: Some(estimate),
+            estimated_input_tokens: 1_000,
+            estimated_output_tokens: 500,
+            ..CostGatePolicy::default()
+        });
+        turn.request.candidates = candidates.clone();
+        let at_budget = apply_cost_gate(&StaticCatalog, &turn, &candidates);
+        assert!(at_budget.candidates.models.contains(&"gpt-4.1-nano".into()));
+        assert!(!at_budget
+            .candidates
+            .models
+            .contains(&"claude-haiku-4-5".into()));
+        assert_eq!(
+            at_budget.resolved.as_ref().map(|d| d.reason.as_str()),
+            Some("cost_gate:budget")
+        );
+
+        turn.cost.budget_micros = Some(estimate - 1);
+        let over = apply_cost_gate(&StaticCatalog, &turn, &candidates);
+        assert!(
+            !over.candidates.models.contains(&"gpt-4.1-nano".into()),
+            "estimate must be excluded when strictly greater than budget"
+        );
+    }
+
+    #[test]
+    fn enabled_providers_filters_bindings() {
+        let candidates = Candidates {
+            models: vec!["claude-haiku-4-5".into(), "gpt-4.1-nano".into()],
+            ..Candidates::default()
+        };
+        let mut turn = turn_with(CostGatePolicy {
+            cost_sensitivity: 0.9,
+            ..CostGatePolicy::default()
+        });
+        turn.request.candidates = candidates.clone();
+        turn.enabled_providers = Some(["openai".into()].into());
+        let out = apply_cost_gate(&StaticCatalog, &turn, &candidates);
+        assert!(out.applied);
+        assert!(out.candidates.models.iter().all(|m| StaticCatalog
+            .by_id(m)
+            .unwrap()
+            .primary_binding()
+            .unwrap()
+            .provider
+            == "openai"));
+        assert!(!out
+            .candidates
+            .models
+            .iter()
+            .any(|m| m.starts_with("claude")));
+    }
+
+    #[test]
+    fn image_and_tool_requirements_drop_incapable_models() {
+        let text_only = Model {
+            id: "text-only".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities {
+                supports_images: false,
+                supports_tools: false,
+                ..Capabilities::default()
+            },
+            providers: vec![ProviderBinding::primary("openai", Pricing::new(0.01, 0.02))],
+        };
+        let vision = Model {
+            id: "vision-ok".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities {
+                supports_images: true,
+                supports_tools: true,
+                ..Capabilities::default()
+            },
+            providers: vec![ProviderBinding::primary("openai", Pricing::new(0.50, 1.00))],
+        };
+        let catalog = FixedCatalog(vec![text_only, vision]);
+        let candidates = Candidates {
+            models: vec!["text-only".into(), "vision-ok".into()],
+            ..Candidates::default()
+        };
+
+        let mut images = turn_with(CostGatePolicy {
+            cost_sensitivity: 0.9,
+            ..CostGatePolicy::default()
+        });
+        images.request.candidates = candidates.clone();
+        images.request.has_images = true;
+        let out_images = apply_cost_gate(&catalog, &images, &candidates);
+        assert_eq!(out_images.candidates.models, vec!["vision-ok".to_string()]);
+
+        let mut tools = turn_with(CostGatePolicy {
+            cost_sensitivity: 0.9,
+            ..CostGatePolicy::default()
+        });
+        tools.request.candidates = candidates.clone();
+        tools.request.has_tools = true;
+        let out_tools = apply_cost_gate(&catalog, &tools, &candidates);
+        assert_eq!(out_tools.candidates.models, vec!["vision-ok".to_string()]);
+    }
+
+    #[test]
+    fn cost_gate_reason_distinguishes_budget_floor_and_prefer() {
+        let budget = CostGatePolicy {
+            budget_micros: Some(1_000),
+            cost_sensitivity: 0.9,
+            escalation_floor: Tier::Mid,
+            ..CostGatePolicy::default()
+        };
+        assert_eq!(cost_gate_reason(&budget), "cost_gate:budget");
+
+        let floor = CostGatePolicy {
+            cost_sensitivity: 0.9,
+            escalation_floor: Tier::Mid,
+            ..CostGatePolicy::default()
+        };
+        assert_eq!(cost_gate_reason(&floor), "cost_gate:downgrade_floor");
+
+        let prefer = CostGatePolicy {
+            cost_sensitivity: 0.9,
+            ..CostGatePolicy::default()
+        };
+        assert_eq!(cost_gate_reason(&prefer), "cost_gate:prefer_cheap");
+    }
+
+    struct FixedCatalog(Vec<Model>);
+
+    impl Catalog for FixedCatalog {
+        fn models(&self) -> &[Model] {
+            &self.0
+        }
     }
 }

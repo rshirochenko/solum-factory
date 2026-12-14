@@ -477,4 +477,101 @@ mod tests {
         assert!(!first.is_empty());
         drop(s); // client disconnect
     }
+
+    #[test]
+    fn finish_replays_trailing_done_and_marks_terminal() {
+        let mut f = PassthroughForwarder::new();
+        // Non-JSON / non-DONE trailing buffer must stay pending.
+        let _ = f
+            .observe(Bytes::from_static(b"data: still-streaming"))
+            .unwrap();
+        assert!(f.finish().unwrap().is_none());
+
+        let mut f = PassthroughForwarder::new();
+        let _ = f.observe(Bytes::from_static(b"data: [DONE]")).unwrap();
+        let replayed = f.finish().unwrap().expect("trailing DONE");
+        assert_eq!(replayed, Bytes::from_static(b"data: [DONE]\n\n"));
+        assert!(f.telemetry().terminal_seen);
+        assert!(f.telemetry().framed);
+        let tel = f.into_telemetry();
+        assert!(tel.terminal_seen);
+    }
+
+    #[test]
+    fn comment_only_frames_count_as_framed_not_terminal() {
+        let mut f = PassthroughForwarder::new();
+        let _ = f.observe(Bytes::from_static(b": keepalive\n\n")).unwrap();
+        assert!(f.telemetry().framed);
+        assert!(!f.telemetry().terminal_seen);
+    }
+
+    #[test]
+    fn usage_ignores_zero_token_anthropic_blocks() {
+        let mut f = PassthroughForwarder::new();
+        let _ = f
+            .observe(Bytes::from_static(
+                b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"x\",\"content\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n",
+            ))
+            .unwrap();
+        assert!(f.telemetry().usage.is_none());
+
+        let _ = f
+            .observe(Bytes::from_static(
+                b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":0,\"output_tokens\":3}}\n\n",
+            ))
+            .unwrap();
+        assert_eq!(
+            f.telemetry().usage,
+            Some(StreamUsage {
+                input_tokens: 0,
+                output_tokens: 3
+            })
+        );
+    }
+
+    #[test]
+    fn note_frame_marks_done_and_message_stop_terminal_only() {
+        let mut f = PassthroughForwarder::new();
+        let _ = f
+            .observe(Bytes::from_static(
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n",
+            ))
+            .unwrap();
+        assert!(f.telemetry().framed);
+        assert!(!f.telemetry().terminal_seen);
+
+        let _ = f.observe(Bytes::from_static(b"data: [DONE]\n\n")).unwrap();
+        assert!(f.telemetry().terminal_seen);
+
+        let mut f2 = PassthroughForwarder::new();
+        let _ = f2
+            .observe(Bytes::from_static(b"data: {\"type\":\"message_stop\"}\n\n"))
+            .unwrap();
+        assert!(f2.telemetry().terminal_seen);
+        assert!(f2.telemetry().framed);
+    }
+
+    #[test]
+    fn anthropic_top_level_usage_requires_nonzero_tokens() {
+        let mut f = PassthroughForwarder::new();
+        let _ = f
+            .observe(Bytes::from_static(
+                b"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}\n\n",
+            ))
+            .unwrap();
+        assert!(f.telemetry().usage.is_none());
+
+        let _ = f
+            .observe(Bytes::from_static(
+                b"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}\n\n",
+            ))
+            .unwrap();
+        assert_eq!(
+            f.telemetry().usage,
+            Some(StreamUsage {
+                input_tokens: 2,
+                output_tokens: 0
+            })
+        );
+    }
 }

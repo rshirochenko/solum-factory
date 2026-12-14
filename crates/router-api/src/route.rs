@@ -508,4 +508,95 @@ mod tests {
             .is_some_and(|r| r.contains("hmm_selection")));
         assert_eq!(body["metadata"]["strategy"], "hmm");
     }
+
+    #[test]
+    fn messages_have_images_detects_multipart_image_parts_only() {
+        assert!(!messages_have_images(None));
+        assert!(!messages_have_images(Some(&[])));
+        let text_only = vec![json!({"role":"user","content":"hi"})];
+        assert!(!messages_have_images(Some(&text_only)));
+        let image_parts = vec![json!({
+            "role":"user",
+            "content":[
+                {"type":"text","text":"look"},
+                {"type":"image_url","image_url":{"url":"https://example.com/a.png"}}
+            ]
+        })];
+        assert!(messages_have_images(Some(&image_parts)));
+        let string_content_with_image_word = vec![json!({
+            "role":"user",
+            "content":"please describe this image"
+        })];
+        assert!(!messages_have_images(Some(&string_content_with_image_word)));
+    }
+
+    #[test]
+    fn build_domain_request_sets_tools_and_images_from_body_or_caps() {
+        let catalog = router_core::StaticCatalog;
+        let tools_body = RouteHttpRequest {
+            tools: Some(vec![json!({"type":"function"})]),
+            ..RouteHttpRequest::default()
+        };
+        let with_tools = build_domain_request(&tools_body, &catalog);
+        assert!(with_tools.has_tools);
+        assert!(!with_tools.has_images);
+
+        let caps_body = RouteHttpRequest {
+            capabilities: Some(vec!["IMAGES".into(), "tools".into()]),
+            ..RouteHttpRequest::default()
+        };
+        let with_caps = build_domain_request(&caps_body, &catalog);
+        assert!(with_caps.has_tools);
+        assert!(with_caps.has_images);
+
+        let image_msgs = RouteHttpRequest {
+            messages: Some(vec![json!({
+                "role":"user",
+                "content":[{"type":"input_image","image":"…"}]
+            })]),
+            ..RouteHttpRequest::default()
+        };
+        let with_msgs = build_domain_request(&image_msgs, &catalog);
+        assert!(with_msgs.has_images);
+        assert!(!with_msgs.has_tools);
+    }
+
+    #[test]
+    fn select_strategy_accepts_aliases_and_rejects_unknown() {
+        let routing = RouteServices::default();
+        assert!(select_strategy(&routing, "stub").is_ok());
+        assert!(select_strategy(&routing, "baseline").is_ok());
+        assert!(select_strategy(&routing, "hmm").is_ok());
+        assert!(select_strategy(&routing, "hmm_stub").is_ok());
+        assert!(select_strategy(&routing, "nope").is_err());
+    }
+
+    #[test]
+    fn resolve_strategy_name_falls_back_on_empty_body_or_header() {
+        // Deleting `!` on empty checks would treat "" as a real strategy.
+        let body_empty = RouteHttpRequest {
+            strategy: Some("   ".into()),
+            ..RouteHttpRequest::default()
+        };
+        let mut headers = HeaderMap::new();
+        assert_eq!(resolve_strategy_name(&body_empty, &headers, "Stub"), "stub");
+
+        headers.insert(X_ROUTER_STRATEGY, HeaderValue::from_static("  "));
+        assert_eq!(
+            resolve_strategy_name(&RouteHttpRequest::default(), &headers, "HMM"),
+            "hmm"
+        );
+
+        let body = RouteHttpRequest {
+            strategy: Some("HMM_Stub".into()),
+            ..RouteHttpRequest::default()
+        };
+        assert_eq!(resolve_strategy_name(&body, &headers, "stub"), "hmm_stub");
+
+        headers.insert(X_ROUTER_STRATEGY, HeaderValue::from_static("Baseline"));
+        assert_eq!(
+            resolve_strategy_name(&RouteHttpRequest::default(), &headers, "hmm"),
+            "baseline"
+        );
+    }
 }

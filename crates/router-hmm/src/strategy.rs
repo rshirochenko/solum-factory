@@ -505,6 +505,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn baseline_fallback_skips_hard_filtered_baseline_even_if_listed() {
+        // hard_filter_violation.is_none() AND listed — both required. Mutating
+        // `&&`→`||` or `==`→`!=` would still serve an excluded baseline.
+        let strategy = HmmStrategy::new(
+            Arc::new(FailingClassifier),
+            HmmConfig::pin_or_baseline("gpt-4.1-nano"),
+        );
+        let mut req = sample_request();
+        req.candidates.excluded_models = HashSet::from(["gpt-4.1-nano".into()]);
+        // Keep baseline id in the models vec so a broken `||` / `!=` would still hit it.
+        if !req.candidates.models.iter().any(|m| m == "gpt-4.1-nano") {
+            req.candidates.models.push("gpt-4.1-nano".into());
+        }
+        let decision = strategy.route(&route_ctx(), req).await.unwrap();
+        assert_ne!(
+            decision.model, "gpt-4.1-nano",
+            "hard-filtered baseline must not be served"
+        );
+        assert!(decision.reason.contains("fallback") || decision.reason.contains("baseline"));
+    }
+
+    #[tokio::test]
+    async fn baseline_fallback_with_only_baseline_candidate() {
+        let strategy = HmmStrategy::new(
+            Arc::new(FailingClassifier),
+            HmmConfig::pin_or_baseline("gpt-4.1-nano"),
+        );
+        let mut req = sample_request();
+        req.candidates.models = vec!["gpt-4.1-nano".into()];
+        req.candidates.excluded_models.clear();
+        let decision = strategy.route(&route_ctx(), req).await.unwrap();
+        assert_eq!(decision.model, "gpt-4.1-nano");
+        assert!(decision.reason.contains("baseline"));
+    }
+
+    #[tokio::test]
+    async fn baseline_fallback_requires_baseline_id_present_in_candidates() {
+        // `any(|m| m == id)` must be true — mutating `==`→`!=` would treat
+        // "some other model exists" as permission to serve the missing baseline.
+        let strategy = HmmStrategy::new(
+            Arc::new(FailingClassifier),
+            HmmConfig::pin_or_baseline("gpt-4.1-nano"),
+        );
+        let mut req = sample_request();
+        req.candidates.models = vec!["claude-haiku-4-5".into()];
+        req.candidates.excluded_models.clear();
+        let decision = strategy.route(&route_ctx(), req).await.unwrap();
+        assert_eq!(
+            decision.model, "claude-haiku-4-5",
+            "must not resurrect a baseline absent from candidates.models"
+        );
+        assert_ne!(decision.model, "gpt-4.1-nano");
+    }
+
+    #[tokio::test]
     async fn timeout_fail_closed() {
         let mut config = HmmConfig::fail_closed();
         config.classifier_timeout = Duration::from_millis(5);
@@ -564,5 +619,82 @@ mod tests {
             max.as_micros() < 5_000,
             "expected sub-millisecond-class latency, got {max:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn skip_session_pin_and_ineligible_pin_fall_through_to_baseline() {
+        let strategy = HmmStrategy::new(
+            Arc::new(FailingClassifier),
+            HmmConfig::pin_or_baseline("gpt-4.1-nano"),
+        );
+        let mut session_key = [0u8; SESSION_KEY_LEN];
+        session_key[0] = 3;
+        let pin = SessionPin::new(NewSessionPin {
+            session_key,
+            installation_id: Uuid::nil(),
+            provider: "openai".into(),
+            model: "gpt-4.1-mini".into(),
+            reason: "test".into(),
+            strategy: "hmm".into(),
+            now: Utc::now(),
+            ttl: DEFAULT_PIN_TTL,
+        });
+
+        // skip_session_pin must ignore an otherwise valid pin.
+        let mut skipped = sample_request();
+        skipped.session_pin = Some(pin.clone());
+        skipped.skip_session_pin = true;
+        let decision = strategy.route(&route_ctx(), skipped).await.unwrap();
+        assert_eq!(decision.model, "gpt-4.1-nano");
+        assert!(decision.reason.contains("baseline"));
+
+        // Pin model absent from candidates must not win (kills contains check mutants).
+        let mut missing = sample_request();
+        missing.session_pin = Some(pin);
+        missing.candidates.models = vec!["gpt-4.1-nano".into()];
+        let decision = strategy.route(&route_ctx(), missing).await.unwrap();
+        assert_eq!(decision.model, "gpt-4.1-nano");
+        assert!(decision.reason.contains("baseline"));
+    }
+
+    #[tokio::test]
+    async fn hard_excluded_baseline_falls_through_to_low_tier_pool() {
+        let strategy = HmmStrategy::new(
+            Arc::new(FailingClassifier),
+            HmmConfig::pin_or_baseline("gpt-4.1-nano"),
+        );
+        let mut req = sample_request();
+        req.candidates.excluded_models = HashSet::from(["gpt-4.1-nano".into()]);
+        req.candidates.models.retain(|id| id != "gpt-4.1-nano");
+        // Keep a known low-tier openai arm so fallback can resolve.
+        if !req.candidates.models.iter().any(|m| m == "gpt-5-nano") {
+            req.candidates.models.push("gpt-5-nano".into());
+        }
+        let decision = strategy.route(&route_ctx(), req).await.unwrap();
+        assert_ne!(decision.model, "gpt-4.1-nano");
+        assert!(decision.reason.contains("baseline"));
+        assert_eq!(
+            StaticCatalog.by_id(&decision.model).unwrap().tier,
+            Tier::Low
+        );
+    }
+
+    #[test]
+    fn classify_request_from_route_copies_prompt_tools_and_images() {
+        let req = Request {
+            has_tools: true,
+            has_images: true,
+            ..Request::default()
+        };
+        let classify = classify_request_from_route(&req, "route prompt body");
+        assert_eq!(classify.prompt, "route prompt body");
+        assert_eq!(classify.tool_count, 1);
+        assert!(classify.has_images);
+        assert_eq!(classify.message_count, 1);
+
+        let plain = classify_request_from_route(&Request::default(), "");
+        assert!(plain.prompt.is_empty());
+        assert_eq!(plain.tool_count, 0);
+        assert!(!plain.has_images);
     }
 }

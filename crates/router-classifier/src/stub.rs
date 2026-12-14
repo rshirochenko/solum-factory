@@ -34,8 +34,9 @@ mod tests {
             .classify(&ClassifyRequest::from_prompt("hello"))
             .await
             .expect("stub should succeed");
-        assert_eq!(facts.task_domain, "baseline");
-        assert_eq!(facts.complexity, crate::ComplexityTier::Low);
-        assert!((facts.confidence - 1.0).abs() < f64::EPSILON);
+        assert_eq!(facts, ClassificationFacts::baseline());
+        assert!((facts.cost_sensitivity - 0.55).abs() < f64::EPSILON);
+        assert!((facts.latency_sensitivity - 0.55).abs() < f64::EPSILON);
+        assert_ne!(facts, ClassificationFacts::default());
     }
 }

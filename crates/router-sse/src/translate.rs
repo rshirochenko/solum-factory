@@ -268,4 +268,109 @@ mod tests {
         assert!(joined.contains("data: [DONE]"));
         assert!(joined.ends_with("data: [DONE]\n\n") || joined.contains("data: [DONE]\n\n"));
     }
+
+    #[test]
+    fn with_hints_seed_message_start_model() {
+        let mut t = OpenAiToAnthropicSse::new().with_hints("msg_hint", "hint-model-x");
+        let out = t
+            .push(b"data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"ignored\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n")
+            .unwrap();
+        let joined = out
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect::<String>();
+        // with_hints → Default::default() would leave model empty / default.
+        assert!(
+            joined.contains("\"model\":\"hint-model-x\""),
+            "message_start must carry the hinted model, got {joined}"
+        );
+    }
+
+    #[test]
+    fn anthropic_skips_comment_and_empty_but_routes_text() {
+        let mut t = AnthropicToOpenAiSse::new().with_hints("msg_1", "claude-haiku-4-5", 7);
+        // Comment-only and empty-data frames must produce no OpenAI chunks.
+        assert!(t.push(b": keepalive\n\n").unwrap().is_empty());
+        assert!(t.push(b"event: ping\ndata:\n\n").unwrap().is_empty());
+
+        // Non-stop frames must not synthesize DONE (kills `is_stop &&` → `||`).
+        let start = t
+            .push(
+                concat!(
+                    "event: message_start\n",
+                    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-4-5\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n",
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let start_joined = start
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect::<String>();
+        assert!(
+            !start_joined.contains("data: [DONE]"),
+            "DONE must wait for message_stop"
+        );
+
+        let out = t
+            .push(
+                concat!(
+                    "event: content_block_start\n",
+                    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                    "event: content_block_delta\n",
+                    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\n",
+                    "event: content_block_stop\n",
+                    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                    "event: message_stop\n",
+                    "data: {\"type\":\"message_stop\"}\n\n",
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let joined = out
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect::<String>();
+        assert!(joined.contains("\"content\":\"Hi\""));
+        // message_stop must emit exactly one DONE (kills deleted ! on emitted_done).
+        assert_eq!(joined.matches("data: [DONE]").count(), 1);
+
+        // finish() must not emit a second DONE once stop already did.
+        let trailing = t.finish().unwrap();
+        let trailing_joined = trailing
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect::<String>();
+        assert!(!trailing_joined.contains("data: [DONE]"));
+    }
+
+    #[test]
+    fn anthropic_finish_emits_done_when_stream_omits_stop() {
+        let mut t = AnthropicToOpenAiSse::new().with_hints("msg_2", "claude-haiku-4-5", 9);
+        let _ = t
+            .push(
+                concat!(
+                    "event: message_start\n",
+                    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_2\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-4-5\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n",
+                    "event: content_block_start\n",
+                    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                    "event: content_block_delta\n",
+                    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Yo\"}}\n\n",
+                    "event: content_block_stop\n",
+                    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let out = t.finish().unwrap();
+        let joined = out
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect::<String>();
+        assert!(
+            joined.contains("data: [DONE]"),
+            "finish must synthesize DONE when message_stop never arrived"
+        );
+        assert_eq!(joined.matches("data: [DONE]").count(), 1);
+    }
 }

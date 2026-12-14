@@ -96,4 +96,15 @@ mod tests {
             Some("rk_x")
         );
     }
+
+    #[test]
+    fn bearer_token_parse_is_case_insensitive_and_rejects_empty() {
+        assert_eq!(bearer_token("Bearer rk_abc").as_deref(), Some("rk_abc"));
+        assert_eq!(bearer_token("bearer rk_abc").as_deref(), Some("rk_abc"));
+        assert_eq!(bearer_token("BEARER rk_abc").as_deref(), Some("rk_abc"));
+        assert_eq!(bearer_token("Basic rk_abc"), None);
+        assert_eq!(bearer_token("Bearer"), None);
+        assert_eq!(bearer_token("Bearer   "), None);
+        assert_eq!(bearer_token(""), None);
+    }
 }

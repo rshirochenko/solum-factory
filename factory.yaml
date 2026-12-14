@@ -92,6 +92,29 @@ x-pstack:
     noSorry: true
   # Property + fuzz verification skill (proptest in cargo test; cargo-fuzz via scripts/fuzz.sh).
   fuzzVerifySkill: skills/fuzz-verify
+  # Mutation testing gate (cargo-mutants). Diff on PRs; full+threshold on schedule.
+  mutationVerify:
+    skill: skills/mutation-verify
+    script: scripts/mutants.sh
+    config: .cargo/mutants.toml
+    thresholds: docs/mutation-thresholds.json
+    report: docs/MUTATION_TESTING.md
+    tool: cargo-mutants
+    toolVersion: "25.3.1"
+    workflow: .github/workflows/mutants.yml
+    modes:
+      diff: scripts/mutants.sh diff
+      full: scripts/mutants.sh full
+      threshold: scripts/mutants.sh threshold
+    criticalPackages:
+      - router-core
+      - router-serving
+      - router-classifier
+      - router-hmm
+      - router-sse
+      - router-auth
+      - router-telemetry
+      - router-api
   verificationGates:
     - id: cargo-test-proptest
       description: >
@@ -104,6 +127,11 @@ x-pstack:
         Longer nightly schedule uploads crash artifacts and opens fuzz-finding issues.
       command: ./scripts/fuzz.sh smoke
       workflow: .github/workflows/fuzz.yml
+    - id: mutants-diff
+      description: >
+        cargo-mutants on PR diffs for critical crates (see skills/mutation-verify).
+      command: ./scripts/mutants.sh diff
+      workflow: .github/workflows/mutants.yml
     - id: check-no-node
       description: Zero Node.js in product tree / workflows.
       command: bash scripts/check_no_node.sh

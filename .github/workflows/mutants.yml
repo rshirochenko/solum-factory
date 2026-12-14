@@ -1,0 +1,168 @@
+name: Mutation testing
+
+on:
+  pull_request:
+  schedule:
+    # Weekly full run (Monday 06:15 UTC).
+    - cron: "15 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "diff (PR) or full (nightly)"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - diff
+          - full
+
+concurrency:
+  group: mutants-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_MUTANTS_VERSION: "25.3.1"
+  CARGO_MUTANTS_JOBS: "2"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mutants-diff:
+    name: Mutants (diff)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'diff')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install cargo-mutants (pinned)
+        run: |
+          cargo binstall -y "cargo-mutants@${CARGO_MUTANTS_VERSION}"
+          cargo mutants --version
+
+      - name: Mutants diff gate
+        env:
+          MUTANTS_DIFF_BASE: "origin/${{ github.base_ref || 'main' }}"
+          MUTANTS_DIFF_HEAD: "HEAD"
+        run: bash scripts/mutants.sh diff
+
+  mutants-full:
+    name: Mutants (full)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install cargo-mutants (pinned)
+        run: |
+          cargo binstall -y "cargo-mutants@${CARGO_MUTANTS_VERSION}"
+          cargo mutants --version
+
+      - name: Mutants full + thresholds
+        id: mutants
+        continue-on-error: true
+        env:
+          MUTANTS_OUTPUT: ${{ github.workspace }}/mutants.out
+        run: bash scripts/mutants.sh full --output "${MUTANTS_OUTPUT}"
+
+      - name: Upload mutants.out artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-out
+          path: |
+            mutants.out/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Open or update threshold-regression issue
+        if: steps.mutants.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'mutation-testing: threshold regression';
+            const body = [
+              'Weekly/full `cargo-mutants` run fell below `docs/mutation-thresholds.json`.',
+              '',
+              `- Workflow: ${context.workflow}`,
+              `- Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              `- Commit: ${context.sha}`,
+              '',
+              'Artifact `mutants-out` contains per-crate `outcomes.json` and `missed.txt`.',
+              'See `skills/mutation-verify` and `docs/MUTATION_TESTING.md`.',
+              '',
+              'Label: `mutation-finding`',
+            ].join('\n');
+
+            const labels = ['mutation-finding'];
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'mutation-finding',
+              per_page: 50,
+            });
+            const hit = existing.data.find((i) => i.title === title);
+            if (hit) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: hit.number,
+                body,
+              });
+              core.info(`Updated issue #${hit.number}`);
+            } else {
+              // Ensure label exists (ignore race/errors).
+              try {
+                await github.rest.issues.getLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: 'mutation-finding',
+                });
+              } catch (_) {
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: 'mutation-finding',
+                  color: 'B60205',
+                  description: 'Surviving mutant / mutation-score regression',
+                });
+              }
+              const created = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels,
+              });
+              core.info(`Opened issue #${created.data.number}`);
+            }
+
+      - name: Fail job on regression
+        if: steps.mutants.outcome == 'failure'
+        run: |
+          echo "Full mutation run failed threshold check" >&2
+          exit 1
