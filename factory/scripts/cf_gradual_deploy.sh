@@ -71,10 +71,31 @@ if ! command -v wrangler >/dev/null 2>&1; then
 fi
 
 upload_out="$(mktemp)"
-trap 'rm -f "$upload_out"' EXIT
+tmp_config=""
+cleanup_tmp() { rm -f "$upload_out" ${tmp_config:+"$tmp_config"}; }
+trap cleanup_tmp EXIT
+
+# CI already ran worker-build. Wrangler always runs config build.command before
+# upload (even with --no-bundle), so strip `build` into a temp config when the
+# shim is already present.
+UPLOAD_CONFIG="$CONFIG"
+if [[ -f "$ROOT/backend/crates/router-worker/build/worker/shim.mjs" ]]; then
+  tmp_config="$(mktemp "${TMPDIR:-/tmp}/wrangler-nobuild.XXXXXX.json")"
+  python3 - "$ROOT/$CONFIG" "$tmp_config" <<'PY'
+import json, pathlib, re, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+src = re.sub(r"//.*?$", "", src, flags=re.M)
+data = json.loads(src)
+data.pop("build", None)
+pathlib.Path(sys.argv[2]).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+  UPLOAD_CONFIG="$tmp_config"
+  echo "cf_gradual_deploy: prebuilt shim present — uploading without config build.command"
+fi
 
 echo "cf_gradual_deploy: uploading new version"
-wrangler versions upload -c "$CONFIG" | tee "$upload_out"
+wrangler versions upload -c "$UPLOAD_CONFIG" | tee "$upload_out"
 
 # Wrangler prints a Version ID UUID in upload output.
 NEW_VERSION="$(
