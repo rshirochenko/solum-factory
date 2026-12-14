@@ -45,10 +45,13 @@ def _load_wrangler_secrets_gate():
         raise ImportError(f"cannot load {gate_path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.wrangler_secret_looking_vars
+    return module
 
 
-wrangler_secret_looking_vars = _load_wrangler_secrets_gate()
+_wrangler_gate = _load_wrangler_secrets_gate()
+wrangler_secret_looking_vars = _wrangler_gate.wrangler_secret_looking_vars
+wrangler_preview_urls_disabled = _wrangler_gate.wrangler_preview_urls_disabled
+wrangler_rate_limit_bindings_aligned = _wrangler_gate.wrangler_rate_limit_bindings_aligned
 
 
 def load_yaml(path: Path):
@@ -1788,6 +1791,12 @@ def main() -> int:
     for wrangler_path in WRANGLER_CONFIGS:
         errors.extend(
             wrangler_secret_looking_vars(wrangler_path, repo_root=REPO_ROOT)
+        )
+        errors.extend(
+            wrangler_preview_urls_disabled(wrangler_path, repo_root=REPO_ROOT)
+        )
+        errors.extend(
+            wrangler_rate_limit_bindings_aligned(wrangler_path, repo_root=REPO_ROOT)
         )
     errors.extend(check_deploy_cloudflare_workflow())
 

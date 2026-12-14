@@ -40,11 +40,13 @@ Endpoints exposed by the Worker:
 |---|---|---|
 | `GET` | `/healthz` | JSON `{ "status": "ok" }` |
 | `POST`/`GET` | `/validate` | Checks `ROUTER_API_KEY` secret (open if unset) |
-| `POST` | `/v1/route` | In-process stub / HMM (pure Rust) |
-| `POST` | `/v1/chat/completions` | Proxies to OpenAI via Workers `Fetch` (SSE passthrough) |
-| `POST` | `/v1/messages` | Proxies to Anthropic via Workers `Fetch` (SSE passthrough) |
-| `POST` | `/v1/responses` | Proxies to OpenAI Responses |
+| `POST` | `/v1/route` | In-process stub / HMM (pure Rust); API key + rate limit |
+| `POST` | `/v1/chat/completions` | Proxies to OpenAI via Workers `Fetch` (SSE passthrough); API key + rate limit |
+| `POST` | `/v1/messages` | Proxies to Anthropic via Workers `Fetch` (SSE passthrough); API key + rate limit |
+| `POST` | `/v1/responses` | Proxies to OpenAI Responses; API key + rate limit |
 | `GET` | `/ui` | Embedded pure-Rust HTML status page |
+
+**Inbound rate limits (Workers Free Rate Limiting binding):** `/v1/route` and provider proxies enforce per-API-key **and** per-IP limits. Defaults are 60 req/min per key and 120 req/min per IP (`backend/wrangler.jsonc` `ratelimits` + mirrored `vars.RATE_LIMIT_*`). Exceeded calls return **429** with `Retry-After`. Rejected auth (**401**) and rate-limit (**429**) requests emit structured `console_log` lines (`event=auth_reject` / `event=rate_limit_reject`) for Workers Observability. `preview_urls` is **false** (version/preview URLs off); `workers_dev` stays **true** until a custom domain exists.
 
 ### One-time setup
 

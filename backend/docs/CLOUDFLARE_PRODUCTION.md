@@ -54,6 +54,8 @@ Do these in the Cloudflare and GitHub dashboards. The workflow **skips cleanly**
 | Permissions | Deploy job `contents: read` only |
 | Missing secrets | Notice + skip (not a failure) |
 | Wrangler `vars` | `validate_factory.py` fails if secret-looking keys appear under `vars` |
+| Preview URLs | `preview_urls: false` in both wrangler configs (keep `workers_dev` until custom domain) |
+| Rate limits | `ratelimits` bindings + non-secret `RATE_LIMIT_*` vars (never put API keys in `vars`) |
 
 ## Local / manual deploy (operator laptop)
 

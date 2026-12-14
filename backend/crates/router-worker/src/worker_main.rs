@@ -1,7 +1,15 @@
 //! Cloudflare Workers `fetch` entrypoint (wasm32 only).
+//!
+//! Auth (`ROUTER_API_KEY` fail-closed) and inbound rate limiting live in this
+//! layer. Cloudflare Access (#98) should stay on `/ui` / admin routes only —
+//! do not fold Access JWT checks into the `/v1/*` guards below.
 
 use worker::*;
 
+use crate::rate_limit::{
+    authenticated_credential, decide, rate_limit_key, RateLimitConfig, RateLimitDecision,
+    RateLimitDimension, BINDING_IP, BINDING_KEY, VAR_PERIOD_SECONDS, VAR_PER_IP, VAR_PER_KEY,
+};
 use crate::route::{RouteBody, WorkerRouting};
 use crate::ui::status_page_html;
 
@@ -55,6 +63,13 @@ fn secret_or_empty(env: &Env, name: &str) -> String {
         .unwrap_or_default()
 }
 
+fn var_or_empty(env: &Env, name: &str) -> String {
+    env.var(name)
+        .ok()
+        .map(|v| v.to_string())
+        .unwrap_or_default()
+}
+
 /// Auth for routing / provider proxy surfaces.
 ///
 /// When `ROUTER_API_KEY` is unset, these endpoints fail closed (401). Only
@@ -98,6 +113,109 @@ fn verify_presented_router_api_key(req: &Request, expected: &str) -> Result<()> 
     ))
 }
 
+fn log_reject(event: &str, status: u16, route: &str, dimension: Option<RateLimitDimension>) {
+    match dimension {
+        Some(dim) => {
+            console_log!(
+                "event={event} status={status} route={route} dimension={}",
+                dim.as_str()
+            );
+        }
+        None => {
+            console_log!("event={event} status={status} route={route}");
+        }
+    }
+}
+
+fn rate_limit_config(env: &Env) -> RateLimitConfig {
+    let period = var_or_empty(env, VAR_PERIOD_SECONDS);
+    let per_key = var_or_empty(env, VAR_PER_KEY);
+    let per_ip = var_or_empty(env, VAR_PER_IP);
+    RateLimitConfig::from_vars(
+        (!period.is_empty()).then_some(period.as_str()),
+        (!per_key.is_empty()).then_some(per_key.as_str()),
+        (!per_ip.is_empty()).then_some(per_ip.as_str()),
+    )
+}
+
+fn too_many_requests(retry_after_seconds: u64) -> Result<Response> {
+    let mut response = Response::error("rate limit exceeded", 429)?;
+    let _ = response
+        .headers_mut()
+        .set("Retry-After", &retry_after_seconds.to_string());
+    Ok(response)
+}
+
+/// Per-key + per-IP Workers Rate Limiting after successful API-key auth.
+///
+/// Both limiter calls always run (defense in depth). Missing bindings fail closed
+/// with 503. Per-key buckets use the verified `ROUTER_API_KEY` (not a raw
+/// Authorization value) so dual-header tricks cannot rotate the key dimension.
+async fn enforce_rate_limits(req: &Request, env: &Env, route: &str) -> Result<Option<Response>> {
+    let cfg = rate_limit_config(env);
+    let expected = secret_or_empty(env, "ROUTER_API_KEY");
+    let auth = req.headers().get("Authorization")?;
+    let x_api_key = req.headers().get("x-api-key")?;
+    let credential = authenticated_credential(auth.as_deref(), x_api_key.as_deref(), &expected)
+        .unwrap_or_else(|| expected.clone());
+    let client_ip = req
+        .headers()
+        .get("cf-connecting-ip")?
+        .unwrap_or_else(|| "unknown".into());
+
+    let key_limiter = match env.get_binding::<RateLimiter>(BINDING_KEY) {
+        Ok(limiter) => limiter,
+        Err(_) => {
+            console_log!(
+                "event=rate_limit_misconfigured status=503 route={route} binding={BINDING_KEY}"
+            );
+            return Ok(Some(Response::error("rate limiter not configured", 503)?));
+        }
+    };
+    let ip_limiter = match env.get_binding::<RateLimiter>(BINDING_IP) {
+        Ok(limiter) => limiter,
+        Err(_) => {
+            console_log!(
+                "event=rate_limit_misconfigured status=503 route={route} binding={BINDING_IP}"
+            );
+            return Ok(Some(Response::error("rate limiter not configured", 503)?));
+        }
+    };
+
+    let key_outcome = key_limiter
+        .limit(rate_limit_key(RateLimitDimension::ApiKey, &credential))
+        .await?;
+    let ip_outcome = ip_limiter
+        .limit(rate_limit_key(RateLimitDimension::ClientIp, &client_ip))
+        .await?;
+
+    match decide(key_outcome.success, ip_outcome.success, cfg.period_seconds) {
+        RateLimitDecision::Allow => Ok(None),
+        RateLimitDecision::Reject {
+            dimension,
+            retry_after_seconds,
+        } => {
+            console_log!(
+                "event=rate_limit_reject status=429 route={route} dimension={} period_s={} per_key={} per_ip={}",
+                dimension.as_str(),
+                cfg.period_seconds,
+                cfg.per_key_limit,
+                cfg.per_ip_limit
+            );
+            Ok(Some(too_many_requests(retry_after_seconds)?))
+        }
+    }
+}
+
+/// Fail-closed auth + rate limit for `/v1/*` provider-calling surfaces.
+async fn enforce_v1_guards(req: &Request, env: &Env, route: &str) -> Result<Option<Response>> {
+    if require_router_api_key(req, env).is_err() {
+        log_reject("auth_reject", 401, route, None);
+        return Ok(Some(Response::error("unauthorized", 401)?));
+    }
+    enforce_rate_limits(req, env, route).await
+}
+
 fn validate(req: &Request, env: &Env) -> Result<Response> {
     match check_router_api_key_allow_missing(req, env) {
         Ok(()) => Response::from_json(&serde_json::json!({
@@ -108,13 +226,16 @@ fn validate(req: &Request, env: &Env) -> Result<Response> {
             },
             "shared": true
         })),
-        Err(_) => Response::error("unauthorized", 401),
+        Err(_) => {
+            log_reject("auth_reject", 401, "/validate", None);
+            Response::error("unauthorized", 401)
+        }
     }
 }
 
 async fn route_decision(mut req: Request, env: &Env) -> Result<Response> {
-    if require_router_api_key(&req, env).is_err() {
-        return Response::error("unauthorized", 401);
+    if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/route").await? {
+        return Ok(rejected);
     }
     let body: RouteBody = req.json().await.unwrap_or_default();
     let strategy_hdr = req
@@ -134,8 +255,8 @@ async fn route_decision(mut req: Request, env: &Env) -> Result<Response> {
 }
 
 async fn proxy_openai(mut req: Request, env: &Env, path: &str) -> Result<Response> {
-    if require_router_api_key(&req, env).is_err() {
-        return Response::error("unauthorized", 401);
+    if let Some(rejected) = enforce_v1_guards(&req, env, path).await? {
+        return Ok(rejected);
     }
     let api_key = secret_or_empty(env, "OPENAI_API_KEY");
     if api_key.is_empty() {
@@ -162,8 +283,8 @@ async fn proxy_openai(mut req: Request, env: &Env, path: &str) -> Result<Respons
 }
 
 async fn proxy_anthropic(mut req: Request, env: &Env) -> Result<Response> {
-    if require_router_api_key(&req, env).is_err() {
-        return Response::error("unauthorized", 401);
+    if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/messages").await? {
+        return Ok(rejected);
     }
     let api_key = secret_or_empty(env, "ANTHROPIC_API_KEY");
     if api_key.is_empty() {
