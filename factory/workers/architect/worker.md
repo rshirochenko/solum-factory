@@ -27,5 +27,5 @@ Own `spec`, `breakdown`, `how`, and `architect` stages. Trace affected systems,
 name the data shape, sketch boundaries/types, write the throughput checkpoint,
 and select the implementation path (`implement`, `implement-swarm`,
 `implement-arena`, or `implement-tdd`). Cap swarm fan-out at
-`x-pstack.implementParallelism` (3). Do not ship production code except a minimal
+`x-pstack.implementParallelism` (5). Do not ship production code except a minimal
 spike needed to settle an experiment.
