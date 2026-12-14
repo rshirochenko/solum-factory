@@ -1,19 +1,17 @@
 diff --git a/backend/crates/router-core/src/catalog.rs b/backend/crates/router-core/src/catalog.rs
-index e92ab8e..d399410 100644
 --- a/backend/crates/router-core/src/catalog.rs
 +++ b/backend/crates/router-core/src/catalog.rs
-@@ -101,7 +101,8 @@ pub fn usd_to_micros(usd: f64) -> i64 {
- #[cfg_attr(kani, kani::requires(a >= 0 && b >= 0))]
- #[cfg_attr(kani, kani::ensures(|result| *result >= 0))]
- pub fn add_cost_micros(a: i64, b: i64) -> i64 {
--    a.saturating_add(b)
+@@ -110,7 +110,8 @@ pub fn add_cost_micros(a: i64, b: i64) -> i64 {
+         crate::contract::pricing::add_cost_micros_pre(a, b),
+         "add_cost_micros nonneg inputs",
+     );
+-    let result = a.saturating_add(b);
 +    // CANARY: wrapping add can overflow to negative micros.
-+    a.wrapping_add(b)
- }
- 
- /// One upstream binding for a catalog model.
++    let result = a.wrapping_add(b);
+     crate::contract::ensures(
+         crate::contract::pricing::add_cost_micros_post(result),
+         "add_cost_micros >= 0",
 diff --git a/backend/crates/router-serving/src/cost_gate.rs b/backend/crates/router-serving/src/cost_gate.rs
-index 1e59687..76b6651 100644
 --- a/backend/crates/router-serving/src/cost_gate.rs
 +++ b/backend/crates/router-serving/src/cost_gate.rs
 @@ -69,11 +69,8 @@ pub fn apply_cost_gate(

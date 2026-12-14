@@ -23,6 +23,7 @@ skip_calls = [
 # and HTTP IntoResponse boilerplate (status mapping covered by smoke at the edge).
 exclude_globs = [
   "backend/crates/router-bin/**/*.rs",
+  "backend/crates/router-core/src/bin/**/*.rs",
   "backend/crates/router-worker/src/worker_main.rs",
   "backend/crates/router-ui/src/ui/**/*.rs",
   "backend/crates/router-ui/src/tests.rs",
@@ -131,6 +132,15 @@ exclude_re = [
   "tla_sse_end",
   "tla_note_disconnect",
   "tla_note_idle",
+  # TLA label string helpers (emit wiring); transition behavior is tested separately.
+  "replace FailoverOutcome::as_tla ->",
+  "replace FailoverTerminal::as_tla ->",
+  "replace UpstreamState::as_tla ->",
+  "replace ClientState::as_tla ->",
+  "replace SseEndReason::as_tla ->",
+  "replace SessionPinPc::as_tla ->",
+  # RequestClass roster index: *= never fills the closed 12-slot table (hang / unviable).
+  "replace \\+= with \\*= in RequestClass::all_standard",
   # unwrap_or(-1) for TLA Load event only — production ignores the emit args.
   "delete - in TurnRouter<.*>::lookup_sticky_pin",
   # HMM price/score coefficient ops that do not change select_arm winners under fixtures.

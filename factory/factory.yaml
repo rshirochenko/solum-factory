@@ -152,6 +152,27 @@ x-pstack:
       - router-auth
       - router-telemetry
       - router-api
+  # Design-by-contract + SMT routing-config check + TLA-aligned statecharts.
+  designByContract:
+    docs: docs/DESIGN_BY_CONTRACT.md
+    skill: skills/contract-verify
+    checker: scripts/smt_routing_check.sh
+    statechartsRoot: docs/statecharts
+    contractModule: backend/crates/router-core/src/contract.rs
+    smtModule: backend/crates/router-core/src/routing_smt.rs
+    workflow: .github/workflows/ci.yml
+    tool:
+      name: z3
+      version: "4.13.4"
+      sha256: 93f91f9c6f4a00a041c19fc7a74adc1f441c8244ce70d486e19abcd89c6a014b
+    machines:
+      - failover
+      - session_pin
+      - sse_lifecycle
+    packages:
+      - router-core
+      - router-serving
+      - router-sse
   # Static analysis: stricter Clippy, ast-grep (Rust binary), crate DAG, cargo-machete.
   # Does not duplicate cargo-deny (see securityScan).
   staticAnalysis:
@@ -359,6 +380,12 @@ x-pstack:
         Escapes open verification-escape; stale patches open canary-stale.
       command: python3 factory/scripts/canary.py --check-apply
       workflow: .github/workflows/canary.yml
+    - id: smt-routing-config
+      description: >
+        Z3 + Rust SMT check that every request class has a reachable provider
+        (fails on unsatisfiable routing configs). See skills/contract-verify.
+      command: ./factory/scripts/smt_routing_check.sh
+      workflow: .github/workflows/ci.yml
     - id: static-analysis-clippy
       description: >
         Stricter workspace Clippy (unwrap_used/expect_used/panic/todo + unreachable_pub).

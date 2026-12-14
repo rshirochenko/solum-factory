@@ -1,0 +1,22 @@
+%% Failover.tla → Mermaid (committed artifact for issue #66)
+%% Source: factory/specs/tla/failover/Failover.tla
+%% Mirrors: backend/crates/router-serving/src/failover_machine.rs
+stateDiagram-v2
+    [*] --> Running: Init
+    Running --> Ok: Dispatch(success)
+    Running --> Committed: Dispatch(committed_fail)
+    Running --> NonRetryable: Dispatch(non_retryable)
+    Running --> Running: Dispatch(retryable)\nattemptIdx++
+    Running --> Exhausted: Dispatch(retryable)\nattemptIdx>=MaxDispatch
+    Ok --> [*]
+    Exhausted --> [*]
+    NonRetryable --> [*]
+    Committed --> [*]
+    note right of Committed
+      NoFailoverAfterCommit:
+      switchedAfterCommit must stay false
+    end note
+    note right of Exhausted
+      AttemptsWithinBudget:
+      attemptsDone <= MaxDispatch
+    end note

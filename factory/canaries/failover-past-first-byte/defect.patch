@@ -1,14 +1,13 @@
 diff --git a/backend/crates/router-serving/src/failover.rs b/backend/crates/router-serving/src/failover.rs
-index 82d1b2e..3971e87 100644
 --- a/backend/crates/router-serving/src/failover.rs
 +++ b/backend/crates/router-serving/src/failover.rs
-@@ -484,7 +484,8 @@ impl FailoverExecutor {
+@@ -557,7 +557,8 @@ impl FailoverExecutor {
                          || matches!(failure.error, AttemptError::Committed);
                      // Test-only: SOLUM_TLA_TRACE_BUGGY=1 skips the commit stop so
                      // trace validation can demonstrate rejection (see tla-verify).
--                    let ignore_commit = tla_buggy_ignore_commit();
+-                    let ignore_commit = machine.buggy_ignore_commit;
 +                    // CANARY: failover continues past first-byte commit.
 +                    let ignore_commit = true;
                      if committed && !ignore_commit {
-                         first_byte_committed = true;
-                         tla_failover_dispatch(
+                         machine.first_byte_committed = true;
+                         machine.terminal = FailoverTerminal::Committed;

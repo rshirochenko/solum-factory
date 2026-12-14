@@ -12,6 +12,7 @@ use tokio::time::timeout;
 
 use crate::error::SseError;
 use crate::parse::{encode_comment, encode_frame, SseFrame, SseParser};
+use crate::sse_machine::{SseEndReason as MachineEndReason, SseLifecycleMachine};
 
 /// Token usage extracted from streaming SSE payloads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -61,10 +62,8 @@ pub struct PassthroughForwarder {
     parser: SseParser,
     started: Instant,
     telemetry: StreamTelemetry,
-    /// True once EOF / disconnect / idle has been finalized.
-    ended: bool,
-    /// Number of `TelemetrySink::record` calls modeled for this stream (0 or 1).
-    records: u64,
+    /// Explicit TLA-aligned lifecycle machine (`SseLifecycle`).
+    machine: SseLifecycleMachine,
 }
 
 impl Default for PassthroughForwarder {
@@ -80,8 +79,7 @@ impl PassthroughForwarder {
             parser: SseParser::new(),
             started: Instant::now(),
             telemetry: StreamTelemetry::default(),
-            ended: false,
-            records: 0,
+            machine: SseLifecycleMachine::new(u32::MAX),
         }
     }
 
@@ -96,16 +94,17 @@ impl PassthroughForwarder {
             self.note_frame(&frame);
         }
         if saw {
+            let _ = self.machine.observe_frame();
             tla_sse_event(
                 "ObserveFrame",
-                "open",
-                "connected",
+                self.machine.upstream.as_tla(),
+                self.machine.client.as_tla(),
                 self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
                 self.telemetry.terminal_seen,
                 self.telemetry.framed,
-                self.records,
-                false,
-                "",
+                self.machine.records,
+                self.machine.ended,
+                self.machine.end_reason.as_tla(),
             );
         }
         Ok(chunk)
@@ -162,12 +161,17 @@ impl PassthroughForwarder {
 
     /// Whether this stream has already been finalized.
     pub fn ended(&self) -> bool {
-        self.ended
+        self.machine.ended
     }
 
     /// Modeled `TelemetrySink::record` count for this stream (0 or 1).
     pub fn records(&self) -> u64 {
-        self.records
+        self.machine.records
+    }
+
+    /// Borrow the explicit SSE lifecycle machine (TLA `SseLifecycle`).
+    pub fn machine(&self) -> &SseLifecycleMachine {
+        &self.machine
     }
 
     /// True when end-of-stream should call `TelemetrySink::record`.
@@ -175,26 +179,37 @@ impl PassthroughForwarder {
     /// Matches TLA `PersistTelemetry=TRUE`: always on clean EOF; on disconnect /
     /// idle only when framed.
     pub fn should_persist(&self) -> bool {
-        self.records >= 1
+        self.machine.records >= 1
     }
 
     fn mark_end(&mut self, reason: StreamEndReason) {
-        if self.ended {
+        if self.machine.ended {
             return;
         }
-        self.ended = true;
-        // PersistTelemetry=TRUE production semantics (issue #42 fix).
-        let persist = match reason {
-            StreamEndReason::Eof => true,
-            StreamEndReason::Disconnect | StreamEndReason::Idle => self.telemetry.framed,
+        self.machine.framed = self.telemetry.framed;
+        self.machine.terminal_seen = self.telemetry.terminal_seen;
+        let applied = match reason {
+            StreamEndReason::Eof => {
+                self.machine.frames_left = 0;
+                self.machine.clean_eof()
+            }
+            StreamEndReason::Disconnect => self.machine.client_disconnect(),
+            StreamEndReason::Idle => self.machine.idle_timeout(),
         };
-        self.records = u64::from(persist);
+        debug_assert!(
+            applied,
+            "SSE lifecycle transition must apply for {reason:?}"
+        );
+        let _ = (applied, MachineEndReason::None);
+        debug_assert!(self.machine.invariant_at_most_one_record());
+        debug_assert!(self.machine.invariant_must_persist_framed());
+        debug_assert!(self.machine.invariant_disconnect_implies_cancelled());
         tla_sse_end(
             reason.as_str(),
             self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
             self.telemetry.terminal_seen,
             self.telemetry.framed,
-            self.records,
+            self.machine.records,
         );
     }
 

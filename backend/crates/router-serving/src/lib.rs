@@ -9,6 +9,7 @@
 pub mod cost_gate;
 pub mod error;
 pub mod failover;
+pub mod failover_machine;
 pub mod force;
 pub mod turn;
 pub mod types;
@@ -21,6 +22,7 @@ pub use failover::{
     FailoverGate, FailoverPlan, FailoverPolicy, FailoverTrace, PreCommit,
     DEFAULT_MAX_FAILOVER_ATTEMPTS,
 };
+pub use failover_machine::{FailoverMachine, FailoverOutcome, FailoverTerminal};
 pub use force::resolve_force_model;
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
 pub use turn::TurnRouter;

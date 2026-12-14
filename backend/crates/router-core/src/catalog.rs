@@ -87,11 +87,16 @@ impl Pricing {
 #[cfg_attr(kani, kani::requires(true))]
 #[cfg_attr(kani, kani::ensures(|result| *result >= 0))]
 pub fn usd_to_micros(usd: f64) -> i64 {
-    if !usd.is_finite() || usd < 0.0 {
+    let result = if !usd.is_finite() || usd < 0.0 {
         0
     } else {
         (usd * 1_000_000.0).round() as i64
-    }
+    };
+    crate::contract::ensures(
+        crate::contract::pricing::usd_to_micros_post(result),
+        "usd_to_micros >= 0",
+    );
+    result
 }
 
 /// Saturating sum of two USD-micros quantities used by cost gates / telemetry.
@@ -101,7 +106,16 @@ pub fn usd_to_micros(usd: f64) -> i64 {
 #[cfg_attr(kani, kani::requires(a >= 0 && b >= 0))]
 #[cfg_attr(kani, kani::ensures(|result| *result >= 0))]
 pub fn add_cost_micros(a: i64, b: i64) -> i64 {
-    a.saturating_add(b)
+    crate::contract::requires(
+        crate::contract::pricing::add_cost_micros_pre(a, b),
+        "add_cost_micros nonneg inputs",
+    );
+    let result = a.saturating_add(b);
+    crate::contract::ensures(
+        crate::contract::pricing::add_cost_micros_post(result),
+        "add_cost_micros >= 0",
+    );
+    result
 }
 
 /// One upstream binding for a catalog model.
