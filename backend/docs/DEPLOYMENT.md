@@ -22,6 +22,8 @@ Cloudflare **Containers** require Workers Paid ($5/mo). This deploy uses **Worke
 - Rust via [`worker`](https://crates.io/crates/worker) / `worker-build` → Wasm
 - Compressed upload on first deploy: ~251 KiB gzip (well under the Free 3 MiB limit)
 
+**Workers Observability:** both `backend/wrangler.jsonc` and `backend/deploy/cloudflare/wrangler.jsonc` enable Cloudflare Workers Observability (`observability.enabled` + logs + traces, `head_sampling_rate: 1`). Warn/error paths in the Worker emit structured JSON via `console_warn!` / `console_error!` (`request_id`, `route`, `provider`, `status`) so dashboard queries and the log-errors-to-issues routine have data. No OpenTelemetry / Prometheus / Sentry.
+
 **Wasm timing:** do not call `std::time::Instant::now()` in Worker request paths — it panics on `wasm32-unknown-unknown` and Cloudflare returns error `1101`. Use `worker::Date::now().as_millis()` (see `backend/crates/router-worker/src/route.rs`).
 
 ### Layout
@@ -46,7 +48,7 @@ Endpoints exposed by the Worker:
 | `POST` | `/v1/responses` | Proxies to OpenAI Responses; API key + rate limit |
 | `GET` | `/ui` | Embedded pure-Rust HTML status page |
 
-**Inbound rate limits (Workers Free Rate Limiting binding):** `/v1/route` and provider proxies enforce per-API-key **and** per-IP limits. Defaults are 60 req/min per key and 120 req/min per IP (`backend/wrangler.jsonc` `ratelimits` + mirrored `vars.RATE_LIMIT_*`). Exceeded calls return **429** with `Retry-After`. Rejected auth (**401**) and rate-limit (**429**) requests emit structured `console_log` lines (`event=auth_reject` / `event=rate_limit_reject`) for Workers Observability. `preview_urls` is **false** (version/preview URLs off); `workers_dev` stays **true** until a custom domain exists.
+**Inbound rate limits (Workers Free Rate Limiting binding):** `/v1/route` and provider proxies enforce per-API-key **and** per-IP limits. Defaults are 60 req/min per key and 120 req/min per IP (`backend/wrangler.jsonc` `ratelimits` + mirrored `vars.RATE_LIMIT_*`). Exceeded calls return **429** with `Retry-After`. Rejected auth (**401**) and rate-limit (**429**) requests emit structured JSON warn/error lines (`event`, `request_id`, `route`, `status`) via `console_warn!` / `console_error!` for Workers Observability. `preview_urls` is **false** (version/preview URLs off); `workers_dev` stays **true** until a custom domain exists.
 
 ### One-time setup
 

@@ -12,6 +12,7 @@ use worker::*;
 use crate::analytics_event::{
     model_and_stream_from_json_bytes, RouterUsageEvent, UsageMeta, ANALYTICS_BINDING,
 };
+use crate::obs_log::{resolve_request_id, ObsEvent, ObsLevel};
 use crate::rate_limit::{
     authenticated_credential, decide, rate_limit_key, RateLimitConfig, RateLimitDecision,
     RateLimitDimension, BINDING_IP, BINDING_KEY, VAR_PERIOD_SECONDS, VAR_PER_IP, VAR_PER_KEY,
@@ -28,6 +29,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let started_ms = Date::now().as_millis();
     // Prefer Bearer for the Analytics Engine index; auth still OR-checks x-api-key.
     let tenant_raw = preferred_tenant_key(&req).unwrap_or_default();
+    let request_id = request_id_from(&req);
 
     let method = req.method();
     let path = req.path();
@@ -44,7 +46,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         ..UsageMeta::default()
     };
 
-    let outcome = dispatch(method, &path, req, &env, &mut meta).await;
+    let outcome = dispatch(method, &path, req, &env, &mut meta, &request_id).await;
     let latency_ms = Date::now().as_millis().saturating_sub(started_ms) as f64;
 
     match outcome {
@@ -66,18 +68,24 @@ async fn dispatch(
     req: Request,
     env: &Env,
     meta: &mut UsageMeta,
+    request_id: &str,
 ) -> Result<Response> {
     match (method.clone(), path) {
         (Method::Get, "/healthz") | (Method::Get, "/livez") => healthz(),
         (Method::Get, "/ui") | (Method::Get, "/") => ui_page(),
-        (Method::Post, "/validate") | (Method::Get, "/validate") => validate(&req, env),
-        (Method::Post, "/v1/route") => route_decision(req, env, meta).await,
+        (Method::Post, "/validate") | (Method::Get, "/validate") => validate(&req, env, request_id),
+        (Method::Post, "/v1/route") => route_decision(req, env, meta, request_id).await,
         (Method::Post, "/v1/chat/completions") => {
-            proxy_openai(req, env, "/v1/chat/completions", meta).await
+            proxy_openai(req, env, "/v1/chat/completions", meta, request_id).await
         }
-        (Method::Post, "/v1/responses") => proxy_openai(req, env, "/v1/responses", meta).await,
-        (Method::Post, "/v1/messages") => proxy_anthropic(req, env, meta).await,
-        _ => Response::error(format!("not found: {method:?} {path}"), 404),
+        (Method::Post, "/v1/responses") => {
+            proxy_openai(req, env, "/v1/responses", meta, request_id).await
+        }
+        (Method::Post, "/v1/messages") => proxy_anthropic(req, env, meta, request_id).await,
+        _ => {
+            emit_obs(ObsLevel::Warn, "not_found", request_id, path, 404, None);
+            Response::error(format!("not found: {method:?} {path}"), 404)
+        }
     }
 }
 
@@ -201,17 +209,26 @@ fn preferred_tenant_key(req: &Request) -> Result<String> {
     Ok(req.headers().get("x-api-key")?.unwrap_or_default())
 }
 
-fn log_reject(event: &str, status: u16, route: &str, dimension: Option<RateLimitDimension>) {
-    match dimension {
-        Some(dim) => {
-            console_log!(
-                "event={event} status={status} route={route} dimension={}",
-                dim.as_str()
-            );
-        }
-        None => {
-            console_log!("event={event} status={status} route={route}");
-        }
+fn request_id_from(req: &Request) -> String {
+    let cf_ray = req.headers().get("cf-ray").ok().flatten();
+    let x_request_id = req.headers().get("x-request-id").ok().flatten();
+    resolve_request_id(cf_ray.as_deref(), x_request_id.as_deref())
+}
+
+/// Emit a structured JSON line into Workers Observability (warn → console.warn,
+/// error → console.error). Never includes secrets or prompt bodies.
+fn emit_obs(
+    level: ObsLevel,
+    event: &str,
+    request_id: &str,
+    route: &str,
+    status: u16,
+    provider: Option<&str>,
+) {
+    let line = ObsEvent::new(level, event, request_id, route, status, provider).to_json_line();
+    match level {
+        ObsLevel::Warn => console_warn!("{}", line),
+        ObsLevel::Error => console_error!("{}", line),
     }
 }
 
@@ -239,7 +256,12 @@ fn too_many_requests(retry_after_seconds: u64) -> Result<Response> {
 /// Both limiter calls always run (defense in depth). Missing bindings fail closed
 /// with 503. Per-key buckets use the verified `ROUTER_API_KEY` (not a raw
 /// Authorization value) so dual-header tricks cannot rotate the key dimension.
-async fn enforce_rate_limits(req: &Request, env: &Env, route: &str) -> Result<Option<Response>> {
+async fn enforce_rate_limits(
+    req: &Request,
+    env: &Env,
+    route: &str,
+    request_id: &str,
+) -> Result<Option<Response>> {
     let cfg = rate_limit_config(env);
     let expected = secret_or_empty(env, "ROUTER_API_KEY");
     let auth = req.headers().get("Authorization")?;
@@ -254,8 +276,13 @@ async fn enforce_rate_limits(req: &Request, env: &Env, route: &str) -> Result<Op
     let key_limiter = match env.get_binding::<RateLimiter>(BINDING_KEY) {
         Ok(limiter) => limiter,
         Err(_) => {
-            console_log!(
-                "event=rate_limit_misconfigured status=503 route={route} binding={BINDING_KEY}"
+            emit_obs(
+                ObsLevel::Error,
+                "rate_limit_misconfigured",
+                request_id,
+                route,
+                503,
+                None,
             );
             return Ok(Some(Response::error("rate limiter not configured", 503)?));
         }
@@ -263,8 +290,13 @@ async fn enforce_rate_limits(req: &Request, env: &Env, route: &str) -> Result<Op
     let ip_limiter = match env.get_binding::<RateLimiter>(BINDING_IP) {
         Ok(limiter) => limiter,
         Err(_) => {
-            console_log!(
-                "event=rate_limit_misconfigured status=503 route={route} binding={BINDING_IP}"
+            emit_obs(
+                ObsLevel::Error,
+                "rate_limit_misconfigured",
+                request_id,
+                route,
+                503,
+                None,
             );
             return Ok(Some(Response::error("rate limiter not configured", 503)?));
         }
@@ -280,15 +312,16 @@ async fn enforce_rate_limits(req: &Request, env: &Env, route: &str) -> Result<Op
     match decide(key_outcome.success, ip_outcome.success, cfg.period_seconds) {
         RateLimitDecision::Allow => Ok(None),
         RateLimitDecision::Reject {
-            dimension,
+            dimension: _,
             retry_after_seconds,
         } => {
-            console_log!(
-                "event=rate_limit_reject status=429 route={route} dimension={} period_s={} per_key={} per_ip={}",
-                dimension.as_str(),
-                cfg.period_seconds,
-                cfg.per_key_limit,
-                cfg.per_ip_limit
+            emit_obs(
+                ObsLevel::Warn,
+                "rate_limit_reject",
+                request_id,
+                route,
+                429,
+                None,
             );
             Ok(Some(too_many_requests(retry_after_seconds)?))
         }
@@ -296,15 +329,20 @@ async fn enforce_rate_limits(req: &Request, env: &Env, route: &str) -> Result<Op
 }
 
 /// Fail-closed auth + rate limit for `/v1/*` provider-calling surfaces.
-async fn enforce_v1_guards(req: &Request, env: &Env, route: &str) -> Result<Option<Response>> {
+async fn enforce_v1_guards(
+    req: &Request,
+    env: &Env,
+    route: &str,
+    request_id: &str,
+) -> Result<Option<Response>> {
     if require_router_api_key(req, env).is_err() {
-        log_reject("auth_reject", 401, route, None);
+        emit_obs(ObsLevel::Warn, "auth_reject", request_id, route, 401, None);
         return Ok(Some(Response::error("unauthorized", 401)?));
     }
-    enforce_rate_limits(req, env, route).await
+    enforce_rate_limits(req, env, route, request_id).await
 }
 
-fn validate(req: &Request, env: &Env) -> Result<Response> {
+fn validate(req: &Request, env: &Env, request_id: &str) -> Result<Response> {
     match check_router_api_key_allow_missing(req, env) {
         Ok(()) => Response::from_json(&serde_json::json!({
             "valid": true,
@@ -315,14 +353,26 @@ fn validate(req: &Request, env: &Env) -> Result<Response> {
             "shared": true
         })),
         Err(_) => {
-            log_reject("auth_reject", 401, "/validate", None);
+            emit_obs(
+                ObsLevel::Warn,
+                "auth_reject",
+                request_id,
+                "/validate",
+                401,
+                None,
+            );
             Response::error("unauthorized", 401)
         }
     }
 }
 
-async fn route_decision(mut req: Request, env: &Env, meta: &mut UsageMeta) -> Result<Response> {
-    if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/route").await? {
+async fn route_decision(
+    mut req: Request,
+    env: &Env,
+    meta: &mut UsageMeta,
+    request_id: &str,
+) -> Result<Response> {
+    if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/route", request_id).await? {
         return Ok(rejected);
     }
     let body: RouteBody = req.json().await.unwrap_or_default();
@@ -339,8 +389,28 @@ async fn route_decision(mut req: Request, env: &Env, meta: &mut UsageMeta) -> Re
             let _ = response.headers_mut().set("x-router-model", &resp.model);
             Ok(response)
         }
-        Err(msg) if msg.starts_with("unknown strategy") => Response::error(msg, 400),
-        Err(msg) => Response::error(msg, 503),
+        Err(msg) if msg.starts_with("unknown strategy") => {
+            emit_obs(
+                ObsLevel::Warn,
+                "bad_request",
+                request_id,
+                "/v1/route",
+                400,
+                None,
+            );
+            Response::error(msg, 400)
+        }
+        Err(msg) => {
+            emit_obs(
+                ObsLevel::Error,
+                "route_unavailable",
+                request_id,
+                "/v1/route",
+                503,
+                None,
+            );
+            Response::error(msg, 503)
+        }
     }
 }
 
@@ -349,12 +419,21 @@ async fn proxy_openai(
     env: &Env,
     path: &str,
     meta: &mut UsageMeta,
+    request_id: &str,
 ) -> Result<Response> {
-    if let Some(rejected) = enforce_v1_guards(&req, env, path).await? {
+    if let Some(rejected) = enforce_v1_guards(&req, env, path, request_id).await? {
         return Ok(rejected);
     }
     let api_key = secret_or_empty(env, "OPENAI_API_KEY");
     if api_key.is_empty() {
+        emit_obs(
+            ObsLevel::Error,
+            "provider_misconfigured",
+            request_id,
+            path,
+            503,
+            Some("openai"),
+        );
         return Response::error("OPENAI_API_KEY secret is not configured", 503);
     }
     let body = req.bytes().await?;
@@ -377,16 +456,42 @@ async fn proxy_openai(
     if let Some(accept) = req.headers().get("accept")? {
         let _ = upstream_req.headers_mut()?.set("accept", &accept);
     }
-    let upstream_resp = Fetch::Request(upstream_req).send().await?;
-    passthrough_response(upstream_resp, meta)
+    match Fetch::Request(upstream_req).send().await {
+        Ok(upstream_resp) => passthrough_response(upstream_resp, meta, request_id, path),
+        Err(err) => {
+            emit_obs(
+                ObsLevel::Error,
+                "upstream_fetch_failed",
+                request_id,
+                path,
+                502,
+                Some("openai"),
+            );
+            Err(err)
+        }
+    }
 }
 
-async fn proxy_anthropic(mut req: Request, env: &Env, meta: &mut UsageMeta) -> Result<Response> {
-    if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/messages").await? {
+async fn proxy_anthropic(
+    mut req: Request,
+    env: &Env,
+    meta: &mut UsageMeta,
+    request_id: &str,
+) -> Result<Response> {
+    let path = "/v1/messages";
+    if let Some(rejected) = enforce_v1_guards(&req, env, path, request_id).await? {
         return Ok(rejected);
     }
     let api_key = secret_or_empty(env, "ANTHROPIC_API_KEY");
     if api_key.is_empty() {
+        emit_obs(
+            ObsLevel::Error,
+            "provider_misconfigured",
+            request_id,
+            path,
+            503,
+            Some("anthropic"),
+        );
         return Response::error("ANTHROPIC_API_KEY secret is not configured", 503);
     }
     let body = req.bytes().await?;
@@ -409,13 +514,51 @@ async fn proxy_anthropic(mut req: Request, env: &Env, meta: &mut UsageMeta) -> R
     if let Some(accept) = req.headers().get("accept")? {
         let _ = upstream_req.headers_mut()?.set("accept", &accept);
     }
-    let upstream_resp = Fetch::Request(upstream_req).send().await?;
-    passthrough_response(upstream_resp, meta)
+    match Fetch::Request(upstream_req).send().await {
+        Ok(upstream_resp) => passthrough_response(upstream_resp, meta, request_id, path),
+        Err(err) => {
+            emit_obs(
+                ObsLevel::Error,
+                "upstream_fetch_failed",
+                request_id,
+                path,
+                502,
+                Some("anthropic"),
+            );
+            Err(err)
+        }
+    }
 }
 
 /// Forward status, content-type, and body (including SSE streams) to the client.
-fn passthrough_response(mut upstream: Response, meta: &mut UsageMeta) -> Result<Response> {
+fn passthrough_response(
+    mut upstream: Response,
+    meta: &mut UsageMeta,
+    request_id: &str,
+    route: &str,
+) -> Result<Response> {
     let status = upstream.status_code();
+    let provider = (!meta.provider.is_empty()).then_some(meta.provider.as_str());
+    if status >= 500 {
+        emit_obs(
+            ObsLevel::Error,
+            "upstream_error",
+            request_id,
+            route,
+            status,
+            provider,
+        );
+    } else if status >= 400 {
+        emit_obs(
+            ObsLevel::Warn,
+            "upstream_reject",
+            request_id,
+            route,
+            status,
+            provider,
+        );
+    }
+
     let content_type = upstream
         .headers()
         .get("content-type")?

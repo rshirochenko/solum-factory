@@ -183,3 +183,57 @@ def wrangler_rate_limit_bindings_aligned(
                 f"{binding}.simple.period={period!r}"
             )
     return errors
+
+
+def load_wrangler_jsonc(path: Path, *, repo_root: Path | None = None) -> tuple[dict | None, list[str]]:
+    """Parse wrangler JSONC. Returns (data, errors). data is None on failure."""
+    label = display_path(path, repo_root)
+    if not path.is_file():
+        return None, [f"{label}: missing"]
+    try:
+        data = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+    except json.JSONDecodeError as exc:
+        return None, [f"{label}: invalid JSONC: {exc}"]
+    if not isinstance(data, dict):
+        return None, [f"{label}: root must be a mapping"]
+    return data, []
+
+
+def _truthy_enabled(value: object) -> bool:
+    return value is True
+
+
+def wrangler_observability_errors(
+    path: Path, *, repo_root: Path | None = None
+) -> list[str]:
+    """Require Workers Observability logs + traces enabled (issue #55)."""
+    label = display_path(path, repo_root)
+    data, errors = load_wrangler_jsonc(path, repo_root=repo_root)
+    if data is None:
+        return errors
+    obs = data.get("observability")
+    if not isinstance(obs, dict):
+        return [
+            f"{label}: observability block required "
+            "(enabled + logs + traces for Workers Observability)"
+        ]
+    bad: list[str] = []
+    if not _truthy_enabled(obs.get("enabled")):
+        bad.append(f"{label}: observability.enabled must be true")
+    logs = obs.get("logs")
+    if not isinstance(logs, dict) or not _truthy_enabled(logs.get("enabled")):
+        bad.append(f"{label}: observability.logs.enabled must be true")
+    traces = obs.get("traces")
+    if not isinstance(traces, dict) or not _truthy_enabled(traces.get("enabled")):
+        bad.append(f"{label}: observability.traces.enabled must be true")
+    rate = obs.get("head_sampling_rate")
+    if rate is None:
+        bad.append(f"{label}: observability.head_sampling_rate must be set (> 0)")
+    elif not isinstance(rate, (int, float)):
+        bad.append(f"{label}: observability.head_sampling_rate must be a number")
+    elif not (0 < float(rate) <= 1):
+        bad.append(
+            f"{label}: observability.head_sampling_rate must be > 0 and <= 1 "
+            "(0 disables capture for the log-errors routine)"
+        )
+    return bad

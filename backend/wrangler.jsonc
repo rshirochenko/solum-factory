@@ -21,6 +21,10 @@
  * (keep d1_databases commented out unless the API token has D1 Edit).
  * CI deploy: scoped token + GitHub Environment `production` —
  * see backend/docs/CLOUDFLARE_PRODUCTION.md.
+ *
+ * Workers Observability (free): logs + traces so the hourly
+ * solum-router-log-errors-to-issues routine has queryable events.
+ * head_sampling_rate=1.0 while traffic is low; dial down later if needed.
  */
 {
   "name": "solum-router",
@@ -29,6 +33,18 @@
   "workers_dev": true,
   // Keep workers.dev until a custom domain exists; disable version/preview URLs.
   "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
   "vars": {
     "RATE_LIMIT_PERIOD_SECONDS": "60",
     "RATE_LIMIT_PER_KEY": "60",

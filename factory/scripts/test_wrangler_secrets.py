@@ -25,6 +25,7 @@ strip_jsonc = _gate.strip_jsonc
 wrangler_secret_looking_vars = _gate.wrangler_secret_looking_vars
 wrangler_preview_urls_disabled = _gate.wrangler_preview_urls_disabled
 wrangler_rate_limit_bindings_aligned = _gate.wrangler_rate_limit_bindings_aligned
+wrangler_observability_errors = _gate.wrangler_observability_errors
 
 
 class StripJsoncTests(unittest.TestCase):
@@ -147,6 +148,92 @@ class RateLimitAlignmentGateTests(unittest.TestCase):
             )
             errs = wrangler_rate_limit_bindings_aligned(path)
             self.assertTrue(any("RATE_LIMIT_PER_KEY" in e for e in errs))
+
+
+
+class WranglerObservabilityGateTests(unittest.TestCase):
+    def test_enabled_logs_and_traces_ok(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text(
+                """
+                {
+                  "name": "x",
+                  "observability": {
+                    "enabled": true,
+                    "head_sampling_rate": 1,
+                    "logs": { "enabled": true, "head_sampling_rate": 1 },
+                    "traces": { "enabled": true, "head_sampling_rate": 1 }
+                  }
+                }
+                """,
+                encoding="utf-8",
+            )
+            self.assertEqual(wrangler_observability_errors(path), [])
+
+    def test_missing_observability_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text('{"name": "x"}\n', encoding="utf-8")
+            errs = wrangler_observability_errors(path)
+            self.assertTrue(errs)
+            self.assertIn("observability block required", errs[0])
+
+    def test_traces_disabled_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text(
+                """
+                {
+                  "observability": {
+                    "enabled": true,
+                    "head_sampling_rate": 1,
+                    "logs": { "enabled": true },
+                    "traces": { "enabled": false }
+                  }
+                }
+                """,
+                encoding="utf-8",
+            )
+            errs = wrangler_observability_errors(path)
+            self.assertTrue(any("traces.enabled" in e for e in errs))
+
+    def test_zero_sampling_rate_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text(
+                """
+                {
+                  "observability": {
+                    "enabled": true,
+                    "head_sampling_rate": 0,
+                    "logs": { "enabled": true },
+                    "traces": { "enabled": true }
+                  }
+                }
+                """,
+                encoding="utf-8",
+            )
+            errs = wrangler_observability_errors(path)
+            self.assertTrue(any("head_sampling_rate" in e for e in errs))
+
+    def test_missing_sampling_rate_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text(
+                """
+                {
+                  "observability": {
+                    "enabled": true,
+                    "logs": { "enabled": true },
+                    "traces": { "enabled": true }
+                  }
+                }
+                """,
+                encoding="utf-8",
+            )
+            errs = wrangler_observability_errors(path)
+            self.assertTrue(any("head_sampling_rate" in e for e in errs))
 
 
 if __name__ == "__main__":
