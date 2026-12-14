@@ -1328,7 +1328,11 @@ mod tests {
         }
 
         let rows = env.telemetry.records().await;
-        assert_eq!(rows.len(), 1, "non-stream passthrough must persist request telemetry");
+        assert_eq!(
+            rows.len(),
+            1,
+            "non-stream passthrough must persist request telemetry"
+        );
         assert_eq!(rows[0].session_id, "sess-passthrough-nonstream");
         assert_eq!(rows[0].installation_id, env.installation_id);
         assert_eq!(rows[0].api_key_id, Some(env.api_key_id));

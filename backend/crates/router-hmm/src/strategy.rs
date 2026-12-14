@@ -640,7 +640,11 @@ mod tests {
             facts: facts.clone(),
         }));
         let decision = strategy
-            .route_with_classify(&route_ctx(), sample_request(), ClassifyRequest::from_prompt("x"))
+            .route_with_classify(
+                &route_ctx(),
+                sample_request(),
+                ClassifyRequest::from_prompt("x"),
+            )
             .await
             .unwrap();
         let meta = decision.metadata.expect("routing metadata");

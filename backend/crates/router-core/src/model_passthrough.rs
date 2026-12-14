@@ -90,8 +90,14 @@ mod tests {
             Some("gpt-4.1")
         );
         assert_eq!(
-            resolve_force_model_id(Some("  "), Some("gpt-4.1"), Some("claude-code"), false, false)
-                .as_deref(),
+            resolve_force_model_id(
+                Some("  "),
+                Some("gpt-4.1"),
+                Some("claude-code"),
+                false,
+                false
+            )
+            .as_deref(),
             Some("gpt-4.1")
         );
     }
@@ -99,8 +105,14 @@ mod tests {
     #[test]
     fn nonempty_force_model_still_wins() {
         assert_eq!(
-            resolve_force_model_id(Some("claude-sonnet-4-5"), Some("gpt-4.1"), None, false, false)
-                .as_deref(),
+            resolve_force_model_id(
+                Some("claude-sonnet-4-5"),
+                Some("gpt-4.1"),
+                None,
+                false,
+                false
+            )
+            .as_deref(),
             Some("claude-sonnet-4-5")
         );
     }

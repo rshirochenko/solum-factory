@@ -314,21 +314,37 @@ mod tests {
 
     #[test]
     fn rejects_out_of_range_probability_mass() {
-        let mut bad = probs(0.25, 0.25, 0.25, 0.25);
-        bad.insert("high".into(), 1.5);
-        let fresh = fresh_decision("high", "high", bad);
+        // Total stays ~1.0 so the range check (not the mass-sum check) must reject.
+        // Distinguishes `!finite || !in_range` from `!finite && !in_range`.
+        let neg = BTreeMap::from([
+            ("low".into(), -0.1),
+            ("medium".into(), 0.4),
+            ("high".into(), 0.4),
+            ("maximum".into(), 0.3),
+        ]);
+        let total: f64 = neg.values().sum();
+        assert!((total - 1.0).abs() < 1e-12);
+        let fresh = fresh_decision("high", "high", neg);
         let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
         assert!(!shadow.computed);
 
-        let mut neg = probs(0.25, 0.25, 0.25, 0.25);
-        neg.insert("low".into(), -0.1);
-        let fresh = fresh_decision("high", "high", neg);
+        let over = BTreeMap::from([
+            ("low".into(), 1.1),
+            ("medium".into(), 0.0),
+            ("high".into(), 0.0),
+            ("maximum".into(), -0.1),
+        ]);
+        let total: f64 = over.values().sum();
+        assert!((total - 1.0).abs() < 1e-12);
+        let fresh = fresh_decision("high", "high", over);
         let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
         assert!(!shadow.computed);
     }
 
     #[test]
-    fn accepts_total_mass_within_one_part_per_million() {
+    fn accepts_total_mass_inside_one_e_minus_five_slack() {
+        // Stay strictly inside the slack band (IEEE leaves no representable
+        // total where abs(total-1) == 1e-5 exactly after subtraction).
         let probs = BTreeMap::from([
             ("low".into(), 0.1),
             ("medium".into(), 0.2),
@@ -336,30 +352,24 @@ mod tests {
             ("maximum".into(), 0.399995),
         ]);
         let total: f64 = probs.values().sum();
-        assert!(
-            (total - 1.0).abs() < 1e-5 && (total - 1.0).abs() > 1e-6,
-            "total must be within the 1e-5 slack band but away from exact 1.0"
-        );
+        assert!((total - 1.0).abs() < 1e-5);
+        assert!((total - 1.0).abs() > 0.0);
         let fresh = fresh_decision("high", "high", probs);
         let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
-        assert!(
-            shadow.computed,
-            "near-unit mass must normalize instead of failing closed"
-        );
+        assert!(shadow.computed);
     }
 
     #[test]
-    fn rejects_total_mass_beyond_one_part_per_million_slack() {
-        let fresh = fresh_decision(
-            "high",
-            "high",
-            BTreeMap::from([
-                ("low".into(), 0.1),
-                ("medium".into(), 0.2),
-                ("high".into(), 0.3),
-                ("maximum".into(), 0.39997),
-            ]),
-        );
+    fn rejects_total_mass_beyond_one_e_minus_five_slack() {
+        let probs = BTreeMap::from([
+            ("low".into(), 0.1),
+            ("medium".into(), 0.2),
+            ("high".into(), 0.3),
+            ("maximum".into(), 0.39997),
+        ]);
+        let total: f64 = probs.values().sum();
+        assert!((total - 1.0).abs() > 1e-5);
+        let fresh = fresh_decision("high", "high", probs);
         let shadow = compute_ordinal_tail_shadow("claude-sonnet-4-5", "medium", &fresh);
         assert!(!shadow.computed);
     }
