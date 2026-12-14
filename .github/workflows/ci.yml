@@ -41,3 +41,62 @@ jobs:
 
       - name: Guard — no Node toolchain in product tree
         run: bash scripts/check_no_node.sh
+
+  tla:
+    name: TLA+ model check
+    runs-on: ubuntu-latest
+    # Always on main. On PRs, only when specs or covered Rust change.
+    if: >
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect covered paths (PRs)
+        id: filter
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          files="$(git diff --name-only "$base"..."$head" || true)"
+          echo "$files"
+          if echo "$files" | grep -Eiq \
+            '^(specs/tla/|scripts/tla_check\.sh|scripts/tla_trace\.sh|skills/tla-verify/|docs/TLA_VERIFICATION\.md|factory\.yaml|crates/router-tla-trace/|crates/router-serving/|crates/router-sse/src/forward\.rs|crates/router-db/src/pins\.rs|crates/router-core/src/session_pin\.rs|crates/router-api/src/proxy\.rs|crates/router-api/src/responses\.rs|crates/router-providers/src/stream\.rs)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip note
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        run: echo "No TLA-covered paths in this PR; skipping TLC."
+
+      - name: Setup Java
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache tla2tools + CommunityModules
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/solum-tla
+          key: tla-1.8.0-cm-202612012002-a44d1d01-8271a0f6
+
+      - name: Install Rust toolchain (trace scenarios)
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (trace)
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tla-trace
+
+      - name: TLC models + Rust NDJSON trace validation
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        run: ./scripts/tla_check.sh
