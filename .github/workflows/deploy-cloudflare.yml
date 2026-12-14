@@ -80,5 +80,10 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
-          # Root wrangler.jsonc points at crates/router-worker build output.
+          # wrangler-action@v3 defaults to 3.90.0, which fails to load our
+          # wrangler.jsonc `main` ("Missing entry-point"). Docs/PR #39 target v4.
+          wranglerVersion: "4"
+          # Explicit config path; wasm was already built in the previous step.
+          # Wrangler may re-run `build.command` from the config — that is fine
+          # (cargo cache is warm). D1 stays commented-out / optional.
+          command: deploy -c wrangler.jsonc

@@ -6,6 +6,13 @@
 crates/router-worker/build/
 crates/router-worker/pkg/
 
+# Wrangler / npm artifacts (deploy workflow installs wrangler via Action only;
+# this repo stays Node-free for product CI — never commit these)
+node_modules/
+package-lock.json
+package.json
+.wrangler/
+
 # Python (factory scripts)
 **/__pycache__/
 *.py[cod]

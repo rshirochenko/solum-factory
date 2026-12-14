@@ -80,6 +80,8 @@ cargo test -p router-worker
 
 `.github/workflows/deploy-cloudflare.yml` runs on `workflow_dispatch` and on pushes to `main` that touch the Worker. If `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` are **unset**, the job **skips cleanly** (exit 0). Product CI (`.github/workflows/ci.yml`) is untouched and stays Node-free.
 
+The deploy job pins `wranglerVersion: "4"` on `cloudflare/wrangler-action@v3` and runs `deploy -c wrangler.jsonc`. The Action’s default Wrangler **3.90.0** does not load this repo’s `wrangler.jsonc` `main` field (fails with `Missing entry-point`). D1 is **not** bound by default — leave `d1_databases` commented unless the token has D1 Edit.
+
 ### Cost breakdown (Free tier)
 
 | Resource | Free allowance | This deploy |
