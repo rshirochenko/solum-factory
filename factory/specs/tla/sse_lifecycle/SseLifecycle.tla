@@ -18,8 +18,8 @@
  *
  * CancelOnDisconnect = TRUE  → production Drop semantics
  * CancelOnDisconnect = FALSE → buggy: leak / keep upstream after client gone
- * PersistTelemetry   = TRUE  → intended single TelemetrySink::record at end
- * PersistTelemetry   = FALSE → matches passthrough_byte_stream today (no record)
+ * PersistTelemetry   = TRUE  → production single TelemetrySink::record at end (#42)
+ * PersistTelemetry   = FALSE → historical passthrough observe-only (NoPersist.cfg)
  ***************************************************************************)
 
 EXTENDS Naturals, Sequences, TLC

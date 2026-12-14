@@ -33,6 +33,27 @@ pub struct StreamTelemetry {
     pub framed: bool,
 }
 
+/// Why an observing passthrough stream ended (mirrors TLA `endReason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEndReason {
+    /// Clean upstream EOF.
+    Eof,
+    /// Downstream / client dropped the body.
+    Disconnect,
+    /// Idle timeout cancelled upstream.
+    Idle,
+}
+
+impl StreamEndReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Eof => "eof",
+            Self::Disconnect => "disconnect",
+            Self::Idle => "idle",
+        }
+    }
+}
+
 /// Byte/frame pass-through that preserves `text/event-stream` framing while
 /// extracting usage and TTFT for telemetry.
 #[derive(Debug)]
@@ -40,6 +61,10 @@ pub struct PassthroughForwarder {
     parser: SseParser,
     started: Instant,
     telemetry: StreamTelemetry,
+    /// True once EOF / disconnect / idle has been finalized.
+    ended: bool,
+    /// Number of `TelemetrySink::record` calls modeled for this stream (0 or 1).
+    records: u64,
 }
 
 impl Default for PassthroughForwarder {
@@ -55,6 +80,8 @@ impl PassthroughForwarder {
             parser: SseParser::new(),
             started: Instant::now(),
             telemetry: StreamTelemetry::default(),
+            ended: false,
+            records: 0,
         }
     }
 
@@ -76,7 +103,7 @@ impl PassthroughForwarder {
                 self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
                 self.telemetry.terminal_seen,
                 self.telemetry.framed,
-                0,
+                self.records,
                 false,
                 "",
             );
@@ -84,45 +111,43 @@ impl PassthroughForwarder {
         Ok(chunk)
     }
 
-    /// Flush a complete trailing frame at clean EOF.
+    /// Flush a complete trailing frame at clean EOF and persist usage once.
+    ///
+    /// Always finalizes (`mark_end`) even when the trailing flush fails, so a
+    /// framed stream cannot exit with `records == 0` (`MustPersistFramed`).
     pub fn finish(&mut self) -> Result<Option<Bytes>, SseError> {
-        if let Some(frame) = self.parser.finish()? {
-            self.note_frame(&frame);
-            tla_sse_end(
-                "eof",
-                self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
-                self.telemetry.terminal_seen,
-                self.telemetry.framed,
-            );
-            return Ok(Some(encode_observed_frame(&frame)));
-        }
-        tla_sse_end(
-            "eof",
-            self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
-            self.telemetry.terminal_seen,
-            self.telemetry.framed,
-        );
-        Ok(None)
+        let result = match self.parser.finish() {
+            Ok(Some(frame)) => {
+                self.note_frame(&frame);
+                Ok(Some(encode_observed_frame(&frame)))
+            }
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
+        };
+        self.mark_end(StreamEndReason::Eof);
+        result
+    }
+
+    /// Finalize on client disconnect (cancel upstream elsewhere via Drop).
+    ///
+    /// Persists telemetry when any framed payload was observed (`MustPersistFramed`).
+    pub fn note_disconnect(&mut self) {
+        self.mark_end(StreamEndReason::Disconnect);
+    }
+
+    /// Finalize on idle timeout.
+    pub fn note_idle(&mut self) {
+        self.mark_end(StreamEndReason::Idle);
     }
 
     /// Record a client disconnect for TLA+ trace validation (feature `tla-trace`).
-    pub fn tla_note_disconnect(&self) {
-        tla_sse_end(
-            "disconnect",
-            self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
-            self.telemetry.terminal_seen,
-            self.telemetry.framed,
-        );
+    pub fn tla_note_disconnect(&mut self) {
+        self.note_disconnect();
     }
 
     /// Record an idle timeout end for TLA+ trace validation (feature `tla-trace`).
-    pub fn tla_note_idle(&self) {
-        tla_sse_end(
-            "idle",
-            self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
-            self.telemetry.terminal_seen,
-            self.telemetry.framed,
-        );
+    pub fn tla_note_idle(&mut self) {
+        self.note_idle();
     }
 
     /// Borrow collected telemetry.
@@ -133,6 +158,44 @@ impl PassthroughForwarder {
     /// Take telemetry by value.
     pub fn into_telemetry(self) -> StreamTelemetry {
         self.telemetry
+    }
+
+    /// Whether this stream has already been finalized.
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Modeled `TelemetrySink::record` count for this stream (0 or 1).
+    pub fn records(&self) -> u64 {
+        self.records
+    }
+
+    /// True when end-of-stream should call `TelemetrySink::record`.
+    ///
+    /// Matches TLA `PersistTelemetry=TRUE`: always on clean EOF; on disconnect /
+    /// idle only when framed.
+    pub fn should_persist(&self) -> bool {
+        self.records >= 1
+    }
+
+    fn mark_end(&mut self, reason: StreamEndReason) {
+        if self.ended {
+            return;
+        }
+        self.ended = true;
+        // PersistTelemetry=TRUE production semantics (issue #42 fix).
+        let persist = match reason {
+            StreamEndReason::Eof => true,
+            StreamEndReason::Disconnect | StreamEndReason::Idle => self.telemetry.framed,
+        };
+        self.records = u64::from(persist);
+        tla_sse_end(
+            reason.as_str(),
+            self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
+            self.telemetry.terminal_seen,
+            self.telemetry.framed,
+            self.records,
+        );
     }
 
     fn note_frame(&mut self, frame: &SseFrame) {
@@ -200,13 +263,13 @@ fn tla_sse_event(
 }
 
 #[inline(always)]
-fn tla_sse_end(reason: &str, usage: u64, terminal_seen: bool, framed: bool) {
+fn tla_sse_end(reason: &str, usage: u64, terminal_seen: bool, framed: bool, records: u64) {
     let (event, upstream, client) = match reason {
         "disconnect" => ("ClientDisconnect", "cancelled", "disconnected"),
         "idle" => ("IdleTimeout", "cancelled", "connected"),
         _ => ("CleanEof", "eof", "connected"),
     };
-    // PersistTelemetry=FALSE in production passthrough → records stay 0.
+    // PersistTelemetry=TRUE: records is 1 when usage must be sunk (issue #42).
     tla_sse_event(
         event,
         upstream,
@@ -214,7 +277,7 @@ fn tla_sse_end(reason: &str, usage: u64, terminal_seen: bool, framed: bool) {
         usage,
         terminal_seen,
         framed,
-        0,
+        records,
         true,
         reason,
     );
@@ -316,6 +379,9 @@ where
 ///
 /// When the returned stream is dropped (client disconnect), the upstream
 /// `inner` stream is dropped too — no leaked tasks, no panic.
+///
+/// Does **not** invoke a persist callback; prefer [`passthrough_with_persist`]
+/// when usage must be recorded (issue #42).
 pub fn passthrough_with_idle<S, E>(
     inner: S,
     idle: Duration,
@@ -329,6 +395,126 @@ where
         Ok(bytes) => forwarder.observe(bytes),
         Err(err) => Err(err),
     })
+}
+
+/// Pass-through observation with idle timeout and a single end-of-stream callback.
+///
+/// `on_end` runs exactly once for clean EOF, idle timeout, or client disconnect
+/// (Drop). The third argument is the modeled record count (0 or 1); persist when
+/// it is `1` (`MustPersistFramed` / issue #42).
+pub fn passthrough_with_persist<S, E, F>(
+    inner: S,
+    idle: Duration,
+    on_end: F,
+) -> impl Stream<Item = Result<Bytes, SseError>>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin + Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+    F: FnOnce(StreamEndReason, StreamTelemetry, u64) + Send + 'static,
+{
+    let timed: Pin<Box<dyn Stream<Item = Result<Bytes, SseError>> + Send>> =
+        Box::pin(with_idle_timeout(inner, idle));
+    futures_util::stream::unfold(
+        PersistPassthroughState {
+            upstream: Some(timed),
+            forwarder: PassthroughForwarder::new(),
+            on_end: Some(Box::new(on_end)),
+            pending: VecDeque::new(),
+            done: false,
+        },
+        |mut state| async move {
+            if state.done {
+                return None;
+            }
+            if let Some(bytes) = state.pending.pop_front() {
+                return Some((Ok(bytes), state));
+            }
+            let upstream = state.upstream.as_mut()?;
+            match upstream.next().await {
+                Some(Ok(chunk)) => match state.forwarder.observe(chunk) {
+                    Ok(bytes) => Some((Ok(bytes), state)),
+                    Err(err) => {
+                        state.finalize(StreamEndReason::Eof);
+                        state.upstream = None;
+                        Some((Err(err), state))
+                    }
+                },
+                Some(Err(err)) => {
+                    let reason = if matches!(err, SseError::IdleTimeout(_)) {
+                        StreamEndReason::Idle
+                    } else {
+                        StreamEndReason::Eof
+                    };
+                    state.finalize(reason);
+                    state.upstream = None;
+                    Some((Err(err), state))
+                }
+                None => {
+                    match state.forwarder.finish() {
+                        Ok(Some(trailing)) => state.pending.push_back(trailing),
+                        Ok(None) => {}
+                        Err(err) => {
+                            // `finish()` always marks end (even on flush Err).
+                            state.take_on_end(StreamEndReason::Eof);
+                            state.upstream = None;
+                            return Some((Err(err), state));
+                        }
+                    }
+                    // `finish()` already marked end; fire persist callback once.
+                    state.take_on_end(StreamEndReason::Eof);
+                    state.upstream = None;
+                    state.done = true;
+                    state.pending.pop_front().map(|bytes| (Ok(bytes), state))
+                }
+            }
+        },
+    )
+}
+
+type PersistOnEnd = Box<dyn FnOnce(StreamEndReason, StreamTelemetry, u64) + Send>;
+type TimedByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, SseError>> + Send>>;
+
+struct PersistPassthroughState {
+    upstream: Option<TimedByteStream>,
+    forwarder: PassthroughForwarder,
+    on_end: Option<PersistOnEnd>,
+    pending: VecDeque<Bytes>,
+    done: bool,
+}
+
+impl PersistPassthroughState {
+    fn finalize(&mut self, reason: StreamEndReason) {
+        match reason {
+            StreamEndReason::Eof => {
+                let _ = self.forwarder.finish();
+            }
+            StreamEndReason::Disconnect => self.forwarder.note_disconnect(),
+            StreamEndReason::Idle => self.forwarder.note_idle(),
+        }
+        self.take_on_end(reason);
+    }
+
+    fn take_on_end(&mut self, reason: StreamEndReason) {
+        if let Some(on_end) = self.on_end.take() {
+            let records = self.forwarder.records();
+            let telemetry = self.forwarder.telemetry().clone();
+            on_end(reason, telemetry, records);
+        }
+    }
+}
+
+impl Drop for PersistPassthroughState {
+    fn drop(&mut self) {
+        if self.on_end.is_some() {
+            if !self.forwarder.ended() {
+                self.finalize(StreamEndReason::Disconnect);
+            } else {
+                self.take_on_end(StreamEndReason::Eof);
+            }
+        }
+        // Dropping `upstream` cancels ProviderByteStream (DisconnectImpliesCancelled).
+        self.upstream = None;
+    }
 }
 
 /// Map an upstream byte stream through push/finish callbacks with idle timeout.
@@ -573,5 +759,188 @@ mod tests {
                 output_tokens: 0
             })
         );
+    }
+
+    #[test]
+    fn stream_end_reason_as_str_labels() {
+        assert_eq!(StreamEndReason::Eof.as_str(), "eof");
+        assert_eq!(StreamEndReason::Disconnect.as_str(), "disconnect");
+        assert_eq!(StreamEndReason::Idle.as_str(), "idle");
+    }
+
+    #[test]
+    fn note_idle_persists_when_framed() {
+        let mut empty = PassthroughForwarder::new();
+        empty.note_idle();
+        assert!(empty.ended());
+        assert_eq!(empty.records(), 0);
+
+        let mut framed = PassthroughForwarder::new();
+        let _ = framed
+            .observe(Bytes::from_static(
+                b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n",
+            ))
+            .unwrap();
+        framed.note_idle();
+        assert_eq!(framed.records(), 1);
+    }
+
+    #[tokio::test]
+    async fn passthrough_with_persist_records_on_idle() {
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        let upstream = stream::iter(vec![Ok::<Bytes, String>(Bytes::from_static(
+            b"data: {\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\n",
+        ))])
+        .chain(futures_util::stream::pending());
+        let mut s = Box::pin(passthrough_with_persist(
+            upstream,
+            Duration::from_millis(30),
+            move |reason, tel, records| {
+                *seen_c.lock().unwrap() = Some((reason, tel.framed, records));
+            },
+        ));
+        let _ = s.next().await.unwrap().unwrap();
+        let idle = s.next().await.expect("idle error item");
+        assert!(idle.is_err());
+        drop(s);
+
+        let guard = seen.lock().unwrap();
+        let (reason, framed, records) = guard.as_ref().expect("on_end fired");
+        assert_eq!(*reason, StreamEndReason::Idle);
+        assert!(*framed);
+        assert_eq!(*records, 1);
+    }
+
+    #[test]
+    fn finish_persists_exactly_once_even_without_usage_frame() {
+        let mut f = PassthroughForwarder::new();
+        let _ = f
+            .observe(Bytes::from_static(
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n",
+            ))
+            .unwrap();
+        assert!(!f.ended());
+        assert_eq!(f.records(), 0);
+        let _ = f.finish().unwrap();
+        assert!(f.ended());
+        assert_eq!(f.records(), 1);
+        assert!(f.should_persist());
+        // Second finalize is a no-op (AtMostOneRecord).
+        f.note_disconnect();
+        assert_eq!(f.records(), 1);
+    }
+
+    #[test]
+    fn finish_marks_end_even_when_trailing_flush_fails() {
+        let mut f = PassthroughForwarder::new();
+        let _ = f
+            .observe(Bytes::from_static(
+                b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n",
+            ))
+            .unwrap();
+        // Incomplete UTF-8 trailing buffer makes parser.finish() error.
+        let _ = f.observe(Bytes::from(vec![0x80])).unwrap();
+        let err = f.finish().expect_err("trailing flush must fail");
+        assert!(
+            matches!(err, SseError::Parse(_)),
+            "expected utf-8 parse error, got {err:?}"
+        );
+        assert!(f.ended());
+        assert_eq!(
+            f.records(),
+            1,
+            "framed stream must still persist on finish Err"
+        );
+    }
+
+    #[test]
+    fn disconnect_persists_only_when_framed() {
+        let mut empty = PassthroughForwarder::new();
+        empty.note_disconnect();
+        assert!(empty.ended());
+        assert_eq!(empty.records(), 0);
+        assert!(!empty.should_persist());
+
+        let mut framed = PassthroughForwarder::new();
+        let _ = framed
+            .observe(Bytes::from_static(
+                b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2}}\n\n",
+            ))
+            .unwrap();
+        framed.note_disconnect();
+        assert_eq!(framed.records(), 1);
+        assert_eq!(
+            framed.telemetry().usage,
+            Some(StreamUsage {
+                input_tokens: 1,
+                output_tokens: 2
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn passthrough_with_persist_records_on_eof() {
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        let upstream = stream::iter(vec![Ok::<Bytes, String>(Bytes::from_static(
+            b"data: {\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4}}\n\n",
+        ))]);
+        let mut s = Box::pin(passthrough_with_persist(
+            upstream,
+            Duration::from_secs(5),
+            move |reason, tel, records| {
+                *seen_c.lock().unwrap() = Some((reason, tel, records));
+            },
+        ));
+        let chunk = s.next().await.unwrap().unwrap();
+        assert!(!chunk.is_empty());
+        assert!(s.next().await.is_none());
+        drop(s);
+
+        let guard = seen.lock().unwrap();
+        let (reason, tel, records) = guard.as_ref().expect("on_end fired");
+        assert_eq!(*reason, StreamEndReason::Eof);
+        assert_eq!(*records, 1);
+        assert_eq!(
+            tel.usage,
+            Some(StreamUsage {
+                input_tokens: 3,
+                output_tokens: 4
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn passthrough_with_persist_records_on_disconnect_when_framed() {
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        let upstream = stream::iter(vec![
+            Ok::<Bytes, String>(Bytes::from_static(
+                b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n",
+            )),
+            Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+        ]);
+        let mut s = Box::pin(passthrough_with_persist(
+            upstream,
+            Duration::from_secs(5),
+            move |reason, tel, records| {
+                *seen_c.lock().unwrap() = Some((reason, tel.framed, records));
+            },
+        ));
+        let _ = s.next().await.unwrap().unwrap();
+        drop(s); // client disconnect mid-stream
+
+        let guard = seen.lock().unwrap();
+        let (reason, framed, records) = guard.as_ref().expect("on_end fired");
+        assert_eq!(*reason, StreamEndReason::Disconnect);
+        assert!(*framed);
+        assert_eq!(*records, 1);
     }
 }
