@@ -1,0 +1,168 @@
+# Weekly + manual dependency freshness scan.
+# Opens or updates exactly one open issue labeled deps-refresh when upgrades exist.
+# Gate: zero Node.js — actions/checkout + Rust tools + Python stdlib + gh CLI only.
+name: deps-refresh
+
+on:
+  schedule:
+    # Weekly Monday 08:00 UTC (after refactor-signals at 07:00).
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+  push:
+    paths:
+      - "factory/scripts/deps_refresh.py"
+      - "factory/scripts/test_deps_refresh.py"
+      - "factory/scripts/fixtures/deps_refresh_*.json"
+      - "factory/.factory/upstream-sync.json"
+      - "rust-toolchain.toml"
+      - ".github/workflows/deps-refresh.yml"
+
+concurrency:
+  group: deps-refresh-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_OUTDATED_VERSION: "0.20.0"
+
+jobs:
+  test-offline:
+    name: Offline deps-refresh unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run unittest (stdlib only)
+        run: python3 -m unittest factory/scripts/test_deps_refresh.py -v
+
+  detect-and-track:
+    name: Detect outdated deps and open/update issue
+    runs-on: ubuntu-latest
+    needs: test-offline
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: deps-refresh
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install cargo-outdated (pinned)
+        run: |
+          set -euo pipefail
+          cargo binstall -y "cargo-outdated@${CARGO_OUTDATED_VERSION}"
+          cargo outdated --version
+
+      - name: Check dependency freshness
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/deps-refresh
+          REPORT=/tmp/deps-refresh/report.md
+          JSON=/tmp/deps-refresh/report.json
+          set +e
+          python3 factory/scripts/deps_refresh.py \
+            --markdown --check-only \
+            --json-out "$JSON" \
+            --markdown-out "$REPORT"
+          CODE=$?
+          set -e
+          echo "checker_exit=${CODE}" >> "$GITHUB_OUTPUT"
+          if [ "$CODE" -eq 0 ]; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+            echo "Dependencies are current."
+            cat "$REPORT"
+          elif [ "$CODE" -eq 2 ]; then
+            echo "up_to_date=false" >> "$GITHUB_OUTPUT"
+            echo "Updates found."
+            cat "$REPORT"
+          else
+            echo "deps-refresh checker failed with exit ${CODE}" >&2
+            cat "$REPORT" >&2 || true
+            exit "${CODE}"
+          fi
+          cp "$REPORT" deps-refresh-report.md
+          cp "$JSON" deps-refresh-report.json
+
+      - name: Upload report artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deps-refresh-report
+          path: |
+            deps-refresh-report.md
+            deps-refresh-report.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Ensure labels exist
+        if: steps.check.outputs.up_to_date == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh label create "deps-refresh" -c "1D76DB" -d "Dependency freshness upgrades for the issue loop" 2>/dev/null || true
+          gh label create "factory:solum" -c "5319E7" -d "Solum factory pickup trigger" 2>/dev/null || true
+          gh label create "factory:router" -c "1D76DB" -d "Weave Router Rust port work" 2>/dev/null || true
+
+      - name: Open or update single deps-refresh issue
+        if: steps.check.outputs.up_to_date == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          COUNT="$(python3 -c 'import json; print(json.load(open("deps-refresh-report.json"))["update_count"])')"
+          TITLE="[deps-refresh] dependency upgrades available (${COUNT})"
+
+          {
+            echo "## Goal"
+            echo
+            echo "Apply the dependency upgrades listed below. Prefer safe semver-compatible"
+            echo "bumps first; for major bumps, fix call sites in code. **Never** weaken"
+            echo "specs, theorems, harnesses, tests, or gates."
+            echo
+            echo "### Instructions"
+            echo
+            echo "1. Enter the issue loop at \`frame\` (labels include \`factory:solum\`)."
+            echo "2. Upgrade crates / toolchain pin / Actions / Wrangler as listed."
+            echo "3. If upstream watermark is behind, coordinate with \`upstream-sync\` (do not"
+            echo "   silently skip the watermark section)."
+            echo "4. Verify with \`factory/skills/router-verify\` + CI; squash-merge when green."
+            echo "5. Close this issue from the PR (\`Fixes #\`) once the next weekly scan is clean."
+            echo
+            echo "- Workflow run: ${RUN_URL}"
+            echo "- Commit: \`${SHA}\`"
+            echo
+            echo "---"
+            echo
+            cat deps-refresh-report.md
+          } > /tmp/issue-body.md
+
+          EXISTING="$(gh issue list --label deps-refresh --state open --json number,title --limit 20)"
+          NUM="$(python3 -c 'import json,sys; issues=json.load(sys.stdin); print(issues[0]["number"] if issues else "")' <<<"$EXISTING")"
+
+          if [ -n "$NUM" ]; then
+            echo "Updating existing deps-refresh issue #${NUM}"
+            gh issue edit "$NUM" --title "$TITLE" --body-file /tmp/issue-body.md
+            # Ensure intake labels stay present (edit --add-label is additive).
+            gh issue edit "$NUM" --add-label "deps-refresh,factory:solum,factory:router" || true
+            gh issue comment "$NUM" --body "Weekly deps-refresh scan found updates. Report refreshed from ${RUN_URL} (\`${SHA}\`)."
+          else
+            echo "Creating deps-refresh issue"
+            gh issue create \
+              --title "$TITLE" \
+              --label "deps-refresh,factory:solum,factory:router" \
+              --body-file /tmp/issue-body.md
+          fi
