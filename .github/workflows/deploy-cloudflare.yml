@@ -127,11 +127,24 @@ jobs:
         working-directory: backend/crates/router-worker
         run: worker-build --release
 
+      # Install Wrangler v4 via wrangler-action (action-local Node only). Do not run
+      # the gradual orchestrator in postCommands: the action-installed binary is not
+      # reliably on PATH there (issue #104). A follow-up step uses node_modules/.bin.
+      - name: Install Wrangler (via wrangler-action)
+        if: steps.secrets.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # wrangler-action defaults to an older Wrangler that fails to load our
+          # wrangler.jsonc `main` ("Missing entry-point"). Pin v4.
+          wranglerVersion: "4"
+          command: --version
+
       # Gradual path (Workers Free): versions upload + versions deploy @ GRADUAL_PERCENT
       # with cf_health_gate and auto-rollback (see factory/scripts/cf_gradual_deploy.sh).
       - name: Gradual deploy (versions upload/deploy + health gate)
         if: steps.secrets.outputs.configured == 'true'
-        uses: cloudflare/wrangler-action@v4
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -139,15 +152,8 @@ jobs:
           CF_GRADUAL_SKIP_PROMOTE: ${{ env.CF_GRADUAL_SKIP_PROMOTE }}
           LIVE_WORKER_BASE_URL: ${{ env.LIVE_WORKER_BASE_URL }}
           WRANGLER_CONFIG: backend/wrangler.jsonc
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # wrangler-action defaults to an older Wrangler that fails to load our
-          # wrangler.jsonc `main` ("Missing entry-point"). Pin v4.
-          wranglerVersion: "4"
-          # `command` is required; dry version check then postCommands runs the
-          # gradual orchestrator (wrangler is on PATH inside the action).
-          # Strings below keep validate_factory needles: versions upload / versions deploy /
-          # cf_health_gate / GRADUAL_PERCENT (see factory/scripts/cf_gradual_deploy.sh).
-          command: --version
-          postCommands: bash factory/scripts/cf_gradual_deploy.sh
+        run: |
+          set -euo pipefail
+          export PATH="${GITHUB_WORKSPACE}/node_modules/.bin:${PATH}"
+          command -v wrangler
+          bash factory/scripts/cf_gradual_deploy.sh
