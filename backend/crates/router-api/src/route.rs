@@ -346,7 +346,9 @@ mod tests {
 
     fn state_with_key() -> (AppState, String) {
         let store = Arc::new(MemoryAuthStore::new());
-        let raw = store.issue_routing_key(Uuid::nil(), "__test__", "Test");
+        let raw = store
+            .issue_routing_key(Uuid::nil(), "__test__", "Test")
+            .unwrap();
         let state = AppState {
             auth: Some(store),
             db: None,
@@ -419,7 +421,7 @@ mod tests {
     async fn invalid_key_is_unauthorized() {
         let (state, _) = state_with_key();
         let app = crate::router::app_router(state);
-        let bogus = generate_routing_key();
+        let bogus = generate_routing_key().unwrap();
         let response = app
             .oneshot(
                 Request::builder()

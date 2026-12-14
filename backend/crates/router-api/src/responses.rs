@@ -616,7 +616,9 @@ mod tests {
         ));
 
         let store = Arc::new(MemoryAuthStore::new());
-        let key = store.issue_routing_key(Uuid::nil(), "__test__", "Test");
+        let key = store
+            .issue_routing_key(Uuid::nil(), "__test__", "Test")
+            .unwrap();
         let state = AppState {
             auth: Some(store),
             db: None,

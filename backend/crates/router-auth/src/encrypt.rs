@@ -2,7 +2,8 @@
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 
 use crate::error::AuthError;
 use crate::key::{api_token_fingerprint, hash_api_key_sha256};
@@ -56,7 +57,9 @@ impl Encryptor for Aes256GcmEncryptor {
         provider: &str,
     ) -> Result<Vec<u8>, AuthError> {
         let mut nonce_bytes = [0u8; AES_GCM_NONCE_LEN];
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        SysRng
+            .try_fill_bytes(&mut nonce_bytes)
+            .map_err(|err| AuthError::Encryption(format!("OS CSPRNG failed: {err}")))?;
         let nonce = Nonce::from_slice(&nonce_bytes);
         let aad = aad_for(external_id, provider);
         let ciphertext = self

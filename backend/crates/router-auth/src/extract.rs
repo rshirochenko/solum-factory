@@ -131,7 +131,7 @@ mod tests {
 
     #[tokio::test]
     async fn authenticates_known_routing_key() {
-        let raw = generate_routing_key();
+        let raw = generate_routing_key().unwrap();
         let (hash, _, _) = api_token_fingerprint(&raw);
         let store = MapStore {
             rows: vec![(
@@ -168,7 +168,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_scope_defaults_to_routing_non_routing_scope_rejected() {
-        let raw = generate_routing_key();
+        let raw = generate_routing_key().unwrap();
         let (hash, _, _) = api_token_fingerprint(&raw);
 
         let empty_scope = MapStore {

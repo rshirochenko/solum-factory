@@ -1,8 +1,11 @@
 //! `rk_` / `ra_` API key generation, fingerprinting, and verification.
 
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+
+use crate::error::AuthError;
 
 /// Routing data-plane key prefix (`rk_…`).
 pub const API_KEY_PREFIX: &str = "rk";
@@ -26,8 +29,15 @@ pub const API_TOKEN_SUFFIX_LEN: usize = 4;
 ///
 /// Matches upstream Weave `GenerateID`: `{prefix}_` + 24 alphanumeric chars
 /// drawn with rejection sampling so every alphabet character is equally likely.
-pub fn generate_id(prefix: &str) -> String {
-    assert!(prefix.len() <= 10, "prefix must be 10 characters or less");
+///
+/// Entropy comes from [`SysRng`] (OS CSPRNG). Returns [`AuthError::Failed`] if
+/// the OS RNG is unavailable.
+pub fn generate_id(prefix: &str) -> Result<String, AuthError> {
+    if prefix.len() > 10 {
+        return Err(AuthError::Failed(
+            "prefix must be 10 characters or less".into(),
+        ));
+    }
 
     let mut out = String::with_capacity(prefix.len() + 1 + ID_LENGTH);
     out.push_str(prefix);
@@ -36,10 +46,11 @@ pub fn generate_id(prefix: &str) -> String {
     let limit = 256 - (256 % ALPHA_NUMERIC.len());
     let mut buf = [0u8; ID_LENGTH];
     let mut written = 0usize;
-    let mut rng = rand::thread_rng();
+    let mut rng = SysRng;
 
     while written < ID_LENGTH {
-        rng.fill_bytes(&mut buf);
+        rng.try_fill_bytes(&mut buf)
+            .map_err(|err| AuthError::Failed(format!("OS CSPRNG failed: {err}")))?;
         for &byte in &buf {
             if usize::from(byte) >= limit {
                 continue;
@@ -52,11 +63,11 @@ pub fn generate_id(prefix: &str) -> String {
         }
     }
 
-    out
+    Ok(out)
 }
 
 /// Issue a new routing API key (`rk_…`).
-pub fn generate_routing_key() -> String {
+pub fn generate_routing_key() -> Result<String, AuthError> {
     generate_id(API_KEY_PREFIX)
 }
 
@@ -120,8 +131,16 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn generate_id_accepts_max_prefix_len_and_rejects_longer() {
+        let ok = "a".repeat(10);
+        assert!(generate_id(&ok).is_ok());
+        let too_long = "a".repeat(11);
+        assert!(generate_id(&too_long).is_err());
+    }
+
+    #[test]
     fn generate_routing_key_format() {
-        let key = generate_routing_key();
+        let key = generate_routing_key().unwrap();
         assert!(key.starts_with("rk_"));
         let rest = key.strip_prefix("rk_").unwrap();
         assert_eq!(rest.len(), ID_LENGTH);
@@ -132,7 +151,7 @@ mod tests {
 
     #[test]
     fn fingerprint_matches_schema_lengths() {
-        let key = generate_routing_key();
+        let key = generate_routing_key().unwrap();
         let (hash, prefix, suffix) = api_token_fingerprint(&key);
         assert_eq!(hash.len(), 64);
         assert_eq!(prefix.len(), API_TOKEN_PREFIX_LEN);
@@ -149,7 +168,7 @@ mod tests {
         const SAMPLES: usize = 4000;
         let mut counts: HashMap<u8, usize> = HashMap::new();
         for _ in 0..SAMPLES {
-            let id = generate_id("t");
+            let id = generate_id("t").unwrap();
             for ch in id.strip_prefix("t_").unwrap().bytes() {
                 *counts.entry(ch).or_default() += 1;
             }
