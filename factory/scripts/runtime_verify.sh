@@ -9,10 +9,10 @@ cd "$ROOT"
 
 echo "runtime_verify: invariants + simulation + replay"
 
-cargo test -p router-serving invariants --lib
-cargo test -p router-serving --test simulation
-cargo test -p router-serving --test replay
-cargo test -p router-config runtime_invariants_flag --lib
+cargo test -p router-serving --lib invariants
+cargo test -p router-serving --test simulation -- --nocapture
+cargo test -p router-serving --test replay -- --nocapture
+cargo test -p router-config --lib runtime_invariants_flag
 
 echo "runtime_verify: dry-run gradual deploy plan"
 CF_GRADUAL_DRY_RUN=1 bash "$FACTORY_ROOT/scripts/cf_gradual_deploy.sh"
