@@ -55,12 +55,30 @@ fn secret_or_empty(env: &Env, name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn check_router_api_key(req: &Request, env: &Env) -> Result<()> {
+/// Auth for routing / provider proxy surfaces.
+///
+/// When `ROUTER_API_KEY` is unset, these endpoints fail closed (401). Only
+/// `/validate` may stay open for first-boot / live-smoke probes.
+fn require_router_api_key(req: &Request, env: &Env) -> Result<()> {
     let expected = secret_or_empty(env, "ROUTER_API_KEY");
     if expected.is_empty() {
-        // No key configured → open validate (local / first-boot).
+        return Err(Error::RustError(
+            "unauthorized: ROUTER_API_KEY not configured".into(),
+        ));
+    }
+    verify_presented_router_api_key(req, &expected)
+}
+
+fn check_router_api_key_allow_missing(req: &Request, env: &Env) -> Result<()> {
+    let expected = secret_or_empty(env, "ROUTER_API_KEY");
+    if expected.is_empty() {
+        // No key configured → open validate only (local / first-boot / smoke).
         return Ok(());
     }
+    verify_presented_router_api_key(req, &expected)
+}
+
+fn verify_presented_router_api_key(req: &Request, expected: &str) -> Result<()> {
     let auth = req.headers().get("Authorization")?.unwrap_or_default();
     let bearer = auth
         .strip_prefix("Bearer ")
@@ -81,7 +99,7 @@ fn check_router_api_key(req: &Request, env: &Env) -> Result<()> {
 }
 
 fn validate(req: &Request, env: &Env) -> Result<Response> {
-    match check_router_api_key(req, env) {
+    match check_router_api_key_allow_missing(req, env) {
         Ok(()) => Response::from_json(&serde_json::json!({
             "valid": true,
             "installation": {
@@ -95,7 +113,7 @@ fn validate(req: &Request, env: &Env) -> Result<Response> {
 }
 
 async fn route_decision(mut req: Request, env: &Env) -> Result<Response> {
-    if check_router_api_key(&req, env).is_err() {
+    if require_router_api_key(&req, env).is_err() {
         return Response::error("unauthorized", 401);
     }
     let body: RouteBody = req.json().await.unwrap_or_default();
@@ -116,7 +134,7 @@ async fn route_decision(mut req: Request, env: &Env) -> Result<Response> {
 }
 
 async fn proxy_openai(mut req: Request, env: &Env, path: &str) -> Result<Response> {
-    if check_router_api_key(&req, env).is_err() {
+    if require_router_api_key(&req, env).is_err() {
         return Response::error("unauthorized", 401);
     }
     let api_key = secret_or_empty(env, "OPENAI_API_KEY");
@@ -144,7 +162,7 @@ async fn proxy_openai(mut req: Request, env: &Env, path: &str) -> Result<Respons
 }
 
 async fn proxy_anthropic(mut req: Request, env: &Env) -> Result<Response> {
-    if check_router_api_key(&req, env).is_err() {
+    if require_router_api_key(&req, env).is_err() {
         return Response::error("unauthorized", 401);
     }
     let api_key = secret_or_empty(env, "ANTHROPIC_API_KEY");

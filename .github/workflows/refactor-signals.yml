@@ -105,10 +105,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REFACTOR_SIGNALS_OUTPUT: refactor-signals.json
           REFACTOR_CHURN_DAYS: ${{ github.event.inputs.churn_days || '90' }}
+          REFACTOR_SKIP_CLIPPY: ${{ github.event.inputs.skip_clippy || 'false' }}
         run: |
           set -euo pipefail
           EXTRA=()
-          if [[ "${{ github.event.inputs.skip_clippy || 'false' }}" == "true" ]]; then
+          if [[ "${REFACTOR_SKIP_CLIPPY}" == "true" ]]; then
             EXTRA+=(--skip-clippy)
           fi
           bash factory/scripts/refactor_signals.sh --output refactor-signals.json "${EXTRA[@]}" \

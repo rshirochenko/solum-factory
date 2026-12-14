@@ -51,8 +51,9 @@ Endpoints exposed by the Worker:
 ```bash
 # 1. Login (interactive) OR set a token with Workers + D1 edit permissions
 npx wrangler@4 login
-# export CLOUDFLARE_API_TOKEN=…
-# export CLOUDFLARE_ACCOUNT_ID=…
+# export CLOUDFLARE_API_TOKEN=…   # from Cloudflare dashboard (never commit)
+# export CLOUDFLARE_ACCOUNT_ID=…  # from Cloudflare dashboard (never commit)
+# npx wrangler@4 secret put ROUTER_API_KEY   # required for /v1/route + provider proxy
 
 # 2. (Optional) free D1 database
 npx wrangler@4 d1 create solum-router
@@ -117,9 +118,8 @@ ROUTER_ENV=staging
 ROUTER_STAGING_MODE=true
 ROUTER_BIND_ADDR=0.0.0.0:8080
 PORT=8080
-ROUTER_ADMIN_PASSWORD=***REMOVED***
-ROUTER_ENCRYPTION_KEY=<64 hex chars>
-ROUTER_API_KEY=***REMOVED***
+# Prefer cloud / shell secrets. If unset, staging.sh mints ephemeral values
+# (openssl rand) for ROUTER_ADMIN_PASSWORD, ROUTER_ENCRYPTION_KEY, ROUTER_API_KEY.
 ```
 
 When `ROUTER_STAGING_MODE=true` and `DATABASE_URL` is unset, `router-bin` registers an in-memory `rk_` auth store so `/v1/route` works without Postgres.

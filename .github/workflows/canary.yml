@@ -69,11 +69,13 @@ jobs:
 
       - name: Select canary
         id: select
+        env:
+          CANARY_NAME: ${{ inputs.canary_name }}
         run: |
           set -euo pipefail
           EXTRA=()
-          if [ -n "${{ inputs.canary_name }}" ]; then
-            EXTRA=(--name "${{ inputs.canary_name }}")
+          if [ -n "${CANARY_NAME}" ]; then
+            EXTRA=(--name "${CANARY_NAME}")
           fi
           NAME="$(python3 factory/scripts/canary.py --dry-run-select "${EXTRA[@]}")"
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
@@ -245,11 +247,13 @@ jobs:
 
       - name: Select canary
         id: select
+        env:
+          CANARY_NAME: ${{ inputs.canary_name }}
         run: |
           set -euo pipefail
           EXTRA=()
-          if [ -n "${{ inputs.canary_name }}" ]; then
-            EXTRA=(--name "${{ inputs.canary_name }}")
+          if [ -n "${CANARY_NAME}" ]; then
+            EXTRA=(--name "${CANARY_NAME}")
           fi
           NAME="$(python3 factory/scripts/canary.py --dry-run-select "${EXTRA[@]}")"
           DAY="$(date -u +%Y%m%d)"

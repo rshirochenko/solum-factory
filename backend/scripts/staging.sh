@@ -28,10 +28,21 @@ export ROUTER_DEFAULT_STRATEGY="${ROUTER_DEFAULT_STRATEGY:-stub}"
 export ROUTER_SESSION_PIN_ENABLED="${ROUTER_SESSION_PIN_ENABLED:-true}"
 export ROUTER_SSE_IDLE_TIMEOUT_SECONDS="${ROUTER_SSE_IDLE_TIMEOUT_SECONDS:-45}"
 export ROUTER_COOKIE_INSECURE="${ROUTER_COOKIE_INSECURE:-true}"
-export ROUTER_ADMIN_PASSWORD="${ROUTER_ADMIN_PASSWORD:-***REMOVED***}"
-# 32-byte key as 64 hex chars (AES-256-GCM); override in real staging secrets.
-export ROUTER_ENCRYPTION_KEY="${ROUTER_ENCRYPTION_KEY:-***REMOVED***}"
-export ROUTER_API_KEY="${ROUTER_API_KEY:-***REMOVED***}"
+# Ephemeral local defaults — never publish fixed passwords/keys in-repo.
+# Override via env / cloud secrets for any shared staging VM.
+if [[ -z "${ROUTER_ADMIN_PASSWORD:-}" ]]; then
+  ROUTER_ADMIN_PASSWORD="staging-$(openssl rand -hex 8)"
+fi
+export ROUTER_ADMIN_PASSWORD
+if [[ -z "${ROUTER_ENCRYPTION_KEY:-}" ]]; then
+  # 32-byte key as 64 hex chars (AES-256-GCM).
+  ROUTER_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+fi
+export ROUTER_ENCRYPTION_KEY
+if [[ -z "${ROUTER_API_KEY:-}" ]]; then
+  ROUTER_API_KEY="rk_staging_$(openssl rand -hex 12)"
+fi
+export ROUTER_API_KEY
 
 log() { printf '[staging] %s\n' "$*"; }
 die() { printf '[staging] ERROR: %s\n' "$*" >&2; exit 1; }

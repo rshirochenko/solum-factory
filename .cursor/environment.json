@@ -1,7 +1,7 @@
 {
   "name": "solum-factory-staging",
   "install": "[ ! -d '/agent/repos/solum-factory' ] || cd '/agent/repos/solum-factory' || exit $?\ncargo fetch\ncargo build -p router-bin --release\nchmod +x backend/scripts/staging.sh",
-  "start": "[ ! -d '/agent/repos/solum-factory' ] || cd '/agent/repos/solum-factory' || exit $?\nexport ROUTER_ENV=staging\nexport ROUTER_STAGING_MODE=true\nexport ROUTER_BIND_ADDR=0.0.0.0:8080\nexport PORT=8080\nexport ROUTER_DEPLOYMENT_MODE=selfhosted\nexport ROUTER_ADMIN_PASSWORD=${ROUTER_ADMIN_PASSWORD:-***REMOVED***}\nexport ROUTER_ENCRYPTION_KEY=${ROUTER_ENCRYPTION_KEY:-***REMOVED***}\nexport ROUTER_API_KEY=${ROUTER_API_KEY:-***REMOVED***}\n./backend/scripts/staging.sh start\nexec tail -F /tmp/solum-staging-router.log",
+  "start": "[ ! -d '/agent/repos/solum-factory' ] || cd '/agent/repos/solum-factory' || exit $?\nexport ROUTER_ENV=staging\nexport ROUTER_STAGING_MODE=true\nexport ROUTER_BIND_ADDR=0.0.0.0:8080\nexport PORT=8080\nexport ROUTER_DEPLOYMENT_MODE=selfhosted\n# Auth material: set ROUTER_ADMIN_PASSWORD / ROUTER_ENCRYPTION_KEY / ROUTER_API_KEY\n# in the cloud environment, or let staging.sh mint ephemeral values when unset.\n./backend/scripts/staging.sh start\nexec tail -F /tmp/solum-staging-router.log",
   "terminals": [
     {
       "name": "staging-router",
