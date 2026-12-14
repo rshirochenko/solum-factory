@@ -23,6 +23,9 @@ crates/router-worker/pkg/
 !.env.example
 
 # TLC model-checker scratch
-specs/tla/**/*_TTrace_*.tla
+specs/tla/**/*_TTrace_*
+specs/tla/**/states/
 specs/tla/**/*.toolbox/
 .tlacache/
+*.st
+*.fp
