@@ -6,15 +6,43 @@ use router_translate::{
     OpenAiChatRequest, OpenAiChatResponse, OpenAiToAnthropicOptions, OpenAiToAnthropicStreamState,
 };
 use serde_json::{json, Value};
-use std::fs;
-use std::path::PathBuf;
 
 fn fixture(name: &str) -> Value {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
-    let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+    // Embed fixtures at compile time so core-crate tests stay free of std::fs IO.
+    let raw = match name {
+        "anthropic_text_request.json" => {
+            include_str!("fixtures/anthropic_text_request.json")
+        }
+        "openai_text_request_expected.json" => {
+            include_str!("fixtures/openai_text_request_expected.json")
+        }
+        "anthropic_tool_request.json" => include_str!("fixtures/anthropic_tool_request.json"),
+        "openai_tool_request_expected.json" => {
+            include_str!("fixtures/openai_tool_request_expected.json")
+        }
+        "openai_multi_tool_request.json" => {
+            include_str!("fixtures/openai_multi_tool_request.json")
+        }
+        "anthropic_multi_tool_request_expected.json" => {
+            include_str!("fixtures/anthropic_multi_tool_request_expected.json")
+        }
+        "anthropic_text_response.json" => include_str!("fixtures/anthropic_text_response.json"),
+        "openai_text_response_expected.json" => {
+            include_str!("fixtures/openai_text_response_expected.json")
+        }
+        "openai_tool_response.json" => include_str!("fixtures/openai_tool_response.json"),
+        "anthropic_tool_response_expected.json" => {
+            include_str!("fixtures/anthropic_tool_response_expected.json")
+        }
+        "strictify_optional.json" => include_str!("fixtures/strictify_optional.json"),
+        "strictify_optional_expected.json" => {
+            include_str!("fixtures/strictify_optional_expected.json")
+        }
+        "strictify_constraints.json" => include_str!("fixtures/strictify_constraints.json"),
+        "stream_anthropic_events.json" => include_str!("fixtures/stream_anthropic_events.json"),
+        other => panic!("unknown fixture {other}"),
+    };
+    serde_json::from_str(raw).unwrap_or_else(|e| panic!("parse {name}: {e}"))
 }
 
 fn assert_json_subset(actual: &Value, expected: &Value, path: &str) {

@@ -133,6 +133,34 @@ x-pstack:
       - router-auth
       - router-telemetry
       - router-api
+  # Static analysis: stricter Clippy, ast-grep (Rust binary), crate DAG, cargo-machete.
+  # Does not duplicate cargo-deny (see securityScan).
+  staticAnalysis:
+    docs: docs/STATIC_ANALYSIS.md
+    script: scripts/static_analysis.sh
+    dagScript: scripts/check_crate_dag.sh
+    clippyToml: clippy.toml
+    sgconfig: sgconfig.yml
+    ruleDir: ast-grep/rules
+    workflow: .github/workflows/ci.yml
+    tools:
+      ast-grep:
+        version: "0.39.7"
+        install: cargo-binstall
+      cargo-machete:
+        version: "0.9.1"
+        install: cargo-binstall
+    coreCrates:
+      - router-core
+      - router-classifier
+      - router-hmm
+      - router-config
+      - router-translate
+    checks:
+      - clippy
+      - ast-grep
+      - dag
+      - machete
   # Dependency security: cargo-deny + cargo-audit on PRs; daily cron opens security-finding issues.
   securityScan:
     docs: docs/SECURITY_SCANNING.md
@@ -283,6 +311,27 @@ x-pstack:
         Escapes open verification-escape; stale patches open canary-stale.
       command: python3 factory/scripts/canary.py --check-apply
       workflow: .github/workflows/canary.yml
+    - id: static-analysis-clippy
+      description: >
+        Stricter workspace Clippy (unwrap_used/expect_used/panic/todo + unreachable_pub).
+        Violations fixed in code; clippy.toml allows unwraps in tests only.
+      command: ./factory/scripts/static_analysis.sh clippy
+      workflow: .github/workflows/ci.yml
+    - id: static-analysis-ast-grep
+      description: >
+        ast-grep project rules for forbidden Rust runtime patterns (Rust binary; zero npm).
+      command: ./factory/scripts/static_analysis.sh ast-grep
+      workflow: .github/workflows/ci.yml
+    - id: static-analysis-dag
+      description: >
+        Crate dependency DAG / import boundary: backend must not depend on factory;
+        core crates must not take IO dependencies.
+      command: ./factory/scripts/static_analysis.sh dag
+      workflow: .github/workflows/ci.yml
+    - id: static-analysis-machete
+      description: cargo-machete unused dependency detection (workspace + factory/fuzz).
+      command: ./factory/scripts/static_analysis.sh machete
+      workflow: .github/workflows/ci.yml
   # Self-directed refactoring: foreman reads cheap signals and may file one `refactor` issue.
   refactoringPolicy:
     docs: docs/refactoring.md

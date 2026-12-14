@@ -56,13 +56,13 @@ impl AdminAuth {
             return Err(AuthError::AdminPasswordNotConfigured);
         }
         Ok(Self {
-            session_key: derive_session_key(password),
+            session_key: derive_session_key(password)?,
         })
     }
 
     /// Constant-time password check via fixed-length session-key derivation.
     pub fn verify_password(&self, password: &str) -> Result<(), AuthError> {
-        let candidate = derive_session_key(password);
+        let candidate = derive_session_key(password)?;
         let ok: bool = self.session_key.ct_eq(&candidate).into();
         if ok {
             Ok(())
@@ -91,8 +91,7 @@ impl AdminAuth {
         let payload = serde_json::to_vec(&claims)
             .map_err(|err| AuthError::Failed(format!("marshal admin claims: {err}")))?;
         let encoded_payload = URL_SAFE_NO_PAD.encode(payload);
-        let mut mac =
-            HmacSha256::new_from_slice(&self.session_key).expect("HMAC accepts any key length");
+        let mut mac = hmac_sha256(&self.session_key)?;
         mac.update(encoded_payload.as_bytes());
         let encoded_sig = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
         Ok((format!("{encoded_payload}.{encoded_sig}"), expires_at))
@@ -118,8 +117,7 @@ impl AdminAuth {
             .decode(encoded_sig)
             .map_err(|_| AuthError::AdminSessionInvalid)?;
 
-        let mut mac =
-            HmacSha256::new_from_slice(&self.session_key).expect("HMAC accepts any key length");
+        let mut mac = hmac_sha256(&self.session_key)?;
         mac.update(encoded_payload.as_bytes());
         let want_sig = mac.finalize().into_bytes();
         if !bool::from(got_sig.as_slice().ct_eq(want_sig.as_slice())) {
@@ -143,14 +141,17 @@ impl AdminAuth {
     }
 }
 
-fn derive_session_key(password: &str) -> [u8; 32] {
-    let mut mac =
-        HmacSha256::new_from_slice(password.as_bytes()).expect("HMAC accepts any key length");
+fn hmac_sha256(key: &[u8]) -> Result<HmacSha256, AuthError> {
+    HmacSha256::new_from_slice(key).map_err(|err| AuthError::Failed(format!("HMAC key: {err}")))
+}
+
+fn derive_session_key(password: &str) -> Result<[u8; 32], AuthError> {
+    let mut mac = hmac_sha256(password.as_bytes())?;
     mac.update(ADMIN_SESSION_LABEL);
     let digest = mac.finalize().into_bytes();
     let mut session_key = [0u8; 32];
     session_key.copy_from_slice(&digest);
-    session_key
+    Ok(session_key)
 }
 
 fn now_unix() -> i64 {

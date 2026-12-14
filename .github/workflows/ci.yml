@@ -42,6 +42,49 @@ jobs:
       - name: Guard — no Node toolchain in product tree
         run: bash factory/scripts/check_no_node.sh
 
+  static-analysis:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    env:
+      AST_GREP_VERSION: "0.39.7"
+      CARGO_MACHETE_VERSION: "0.9.1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: static-analysis
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Install ast-grep + cargo-machete (pinned Rust binaries)
+        run: |
+          set -euo pipefail
+          cargo binstall -y "ast-grep@${AST_GREP_VERSION}"
+          cargo binstall -y "cargo-machete@${CARGO_MACHETE_VERSION}"
+          ast-grep --version
+          cargo machete --version
+
+      - name: Strict Clippy (workspace lints)
+        run: ./factory/scripts/static_analysis.sh clippy
+
+      - name: ast-grep rules
+        run: ./factory/scripts/static_analysis.sh ast-grep
+
+      - name: Crate dependency DAG
+        run: ./factory/scripts/static_analysis.sh dag
+
+      - name: Unused dependencies (cargo-machete)
+        run: ./factory/scripts/static_analysis.sh machete
+
   tla:
     name: TLA+ model check
     runs-on: ubuntu-latest

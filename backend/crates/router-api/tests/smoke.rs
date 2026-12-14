@@ -70,7 +70,7 @@ async fn smoke_env() -> SmokeEnv {
     };
 
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x11; 32]));
-    let admin = AdminUiState::for_tests(ADMIN_PASSWORD, encryptor);
+    let admin = AdminUiState::for_tests(ADMIN_PASSWORD, encryptor).unwrap();
 
     SmokeEnv {
         app: build_app(state, Some(admin)),

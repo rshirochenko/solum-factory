@@ -15,7 +15,7 @@ use crate::{admin_ui_router, AdminUiState};
 fn test_state() -> AdminUiState {
     let key = [9u8; 32];
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&key));
-    AdminUiState::for_tests("test-admin-password", encryptor)
+    AdminUiState::for_tests("test-admin-password", encryptor).unwrap()
 }
 
 fn app() -> axum::Router {

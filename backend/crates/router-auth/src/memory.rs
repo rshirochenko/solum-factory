@@ -23,7 +23,7 @@ impl MemoryAuthStore {
 
     /// Insert a pre-hashed routing key row.
     pub fn insert(&self, resolved: ResolvedApiKey) {
-        let mut guard = self.keys.write().expect("memory auth store lock");
+        let mut guard = self.keys.write().unwrap_or_else(|e| e.into_inner());
         guard.insert(resolved.key_hash.clone(), resolved);
     }
 
@@ -54,7 +54,7 @@ impl AuthStore for MemoryAuthStore {
         &self,
         key_hash: &str,
     ) -> Result<Option<ResolvedApiKey>, AuthError> {
-        let guard = self.keys.read().expect("memory auth store lock");
+        let guard = self.keys.read().unwrap_or_else(|e| e.into_inner());
         Ok(guard.get(key_hash).cloned())
     }
 }
