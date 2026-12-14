@@ -69,7 +69,7 @@ fn force_model_decision(
     };
     Ok(Some(Decision {
         provider: binding.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.clone().into(),
         effort: String::new(),
         reason: "force_model".into(),
         metadata: Some(RoutingMetadata {
@@ -97,7 +97,7 @@ fn pick_baseline(
             if let Some(binding) = model.binding_preferring(preferred) {
                 return Ok(Decision {
                     provider: binding.provider.clone(),
-                    model: model.id.clone(),
+                    model: model.id.clone().into(),
                     effort: "low".into(),
                     reason: "stub:baseline".into(),
                     metadata: Some(RoutingMetadata {
@@ -139,7 +139,7 @@ fn pick_baseline(
         .ok_or(RouteError::NoEligibleProvider)?;
     Ok(Decision {
         provider: binding.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.clone().into(),
         effort: "low".into(),
         reason: "stub:baseline_fallback".into(),
         metadata: Some(RoutingMetadata {

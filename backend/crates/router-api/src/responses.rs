@@ -181,7 +181,7 @@ async fn dispatch_responses_upstream(
     chat_request: &mut OpenAiChatRequest,
     byok: Option<&str>,
 ) -> Result<UpstreamCompletion, AttemptFailure> {
-    chat_request.model = Some(decision.model.clone());
+    chat_request.model = Some(decision.model.to_string());
     chat_request.stream = Some(false);
 
     match decision.provider.as_str() {
@@ -202,7 +202,7 @@ async fn dispatch_responses_upstream(
             let translated = openai_to_anthropic_request(
                 chat_request,
                 &OpenAiToAnthropicOptions {
-                    target_model: Some(decision.model.clone()),
+                    target_model: Some(decision.model.to_string()),
                 },
             )
             .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;

@@ -81,7 +81,8 @@ impl<C: ClassifierClient> HmmStrategy<C> {
     ) -> Result<Decision, RouteError> {
         let preferred = req
             .preferred_provider
-            .clone()
+            .as_ref()
+            .map(|p| p.as_str().to_string())
             .or_else(|| req.candidates.preferred_provider.clone());
         let mut candidates = req.candidates.clone();
         if preferred.is_some() {
@@ -172,7 +173,7 @@ fn force_model_decision(
     };
     Ok(Some(Decision {
         provider: binding.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.clone().into(),
         effort: String::new(),
         reason: "force_model".into(),
         metadata: Some(RoutingMetadata {
@@ -193,7 +194,12 @@ fn pin_fallback(req: &Request) -> Option<Decision> {
     if req.candidates.hard_filter_violation(&pin.model).is_some() {
         return None;
     }
-    if !req.candidates.models.iter().any(|m| m == &pin.model) {
+    if !req
+        .candidates
+        .models
+        .iter()
+        .any(|m| m == pin.model.as_str())
+    {
         return None;
     }
     Some(Decision {
@@ -229,7 +235,7 @@ fn baseline_fallback(
                 if let Some(binding) = model.binding_preferring(preferred) {
                     return Ok(Decision {
                         provider: binding.provider.clone(),
-                        model: model.id.clone(),
+                        model: model.id.clone().into(),
                         effort: "low".into(),
                         reason: "hmm_fallback:baseline".into(),
                         metadata: Some(RoutingMetadata {
@@ -275,7 +281,7 @@ fn baseline_fallback(
         .ok_or(RouteError::NoEligibleProvider)?;
     Ok(Decision {
         provider: binding.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.clone().into(),
         effort: "low".into(),
         reason: "hmm_fallback:baseline".into(),
         metadata: Some(RoutingMetadata {
@@ -295,8 +301,8 @@ fn decision_from_arm(
     reason_prefix: &str,
 ) -> Decision {
     Decision {
-        provider: arm.provider,
-        model: arm.model,
+        provider: arm.provider.into(),
+        model: arm.model.into(),
         effort: arm.effort,
         reason: format!(
             "{reason_prefix}:{}:{}",

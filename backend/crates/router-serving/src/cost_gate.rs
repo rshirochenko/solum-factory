@@ -62,7 +62,7 @@ pub fn apply_cost_gate(
             continue;
         };
         if let Some(enabled) = &turn.enabled_providers {
-            if !enabled.contains(&binding.provider) {
+            if !enabled.contains(binding.provider.as_str()) {
                 continue;
             }
         }
@@ -117,8 +117,8 @@ pub fn apply_cost_gate(
     let models: Vec<String> = kept.iter().map(|a| a.model.id.clone()).collect();
     let resolved = if prefer_cheap {
         kept.first().map(|arm| Decision {
-            provider: arm.provider.to_string(),
-            model: arm.model.id.clone(),
+            provider: arm.provider.into(),
+            model: arm.model.id.clone().into(),
             effort: String::new(),
             reason: cost_gate_reason(policy),
             metadata: Some(RoutingMetadata {

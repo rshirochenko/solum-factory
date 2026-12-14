@@ -61,7 +61,7 @@ pub fn resolve_force_model(
     };
 
     if let Some(enabled) = &turn.enabled_providers {
-        if !enabled.contains(&binding.provider) {
+        if !enabled.contains(binding.provider.as_str()) {
             return Err(ServingError::ForceModelExcluded {
                 model: model_id.to_string(),
             });
@@ -70,7 +70,7 @@ pub fn resolve_force_model(
 
     Ok(Some(Decision {
         provider: binding.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.clone().into(),
         effort: String::new(),
         reason: "force_model".into(),
         metadata: Some(RoutingMetadata {
