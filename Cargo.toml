@@ -42,7 +42,8 @@ tokio = { version = "1", default-features = false }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace"] }
 http-body-util = "0.1"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "chrono", "json", "uuid"] }
+# 0.9+ drops vulnerable rsa (MySQL) and bumps libsqlite3-sys past RUSTSEC-2026-0459.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "chrono", "json", "uuid"] }
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 # `js` enables wasm32 randomness for Cloudflare Workers without affecting native.

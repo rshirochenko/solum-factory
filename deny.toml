@@ -1,0 +1,67 @@
+# cargo-deny configuration for solum-factory (Rust workspace root).
+# Docs: https://embarkstudios.github.io/cargo-deny/
+# Factory wiring: factory/factory.yaml → x-pstack.securityScan
+
+[graph]
+# Native router + Cloudflare Workers wasm surface.
+targets = [
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "aarch64-unknown-linux-gnu" },
+    { triple = "wasm32-unknown-unknown" },
+]
+all-features = false
+
+[advisories]
+yanked = "deny"
+# cargo-deny 0.22+: scope is all | workspace | transitive | none (not deny/warn).
+unmaintained = "all"
+unsound = "all"
+# Never ignore without a reason string. Prefer upgrading over ignores.
+ignore = [
+    # chrono is unmaintained (RUSTSEC-2026-0543). No patched release exists.
+    # Direct use: Timestamp / DateTime fields across router-* + sqlx `chrono` feature
+    # for Postgres timestamptz. Migrating to `time`/`jiff` requires a coordinated
+    # sqlx feature switch and API rewrite; tracked as follow-up, not silenced quietly.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no upgrade path yet — still required by sqlx chrono feature and router Timestamp fields; migration to time/jiff planned separately" },
+]
+
+[licenses]
+confidence-threshold = 0.8
+# Allowlist matched to current Cargo.lock (Apache-2.0 workspace + permissive deps).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+    "Unlicense",
+    "BSL-1.0",
+]
+exceptions = []
+
+[licenses.private]
+# Workspace crates set publish = false.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# Deny `version = "*"` on registry crates; path workspace deps have no version.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

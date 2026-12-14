@@ -473,6 +473,46 @@ def main() -> int:
                                 f"x-pstack.mutationVerify.criticalPackages: unknown crate {pkg!r}"
                             )
 
+    # Security scanning: cargo-deny policy + GitHub workflow/dependabot must exist.
+    security = x_pstack.get("securityScan")
+    if security is not None:
+        if not isinstance(security, dict):
+            errors.append("x-pstack.securityScan: must be a mapping")
+        else:
+            docs = security.get("docs")
+            if docs and not (ROOT / docs).is_file():
+                errors.append(f"x-pstack.securityScan.docs: missing {docs}")
+
+            policy = security.get("policy")
+            if not policy:
+                errors.append("x-pstack.securityScan.policy: required")
+            elif policy != "deny.toml" and not str(policy).endswith("/deny.toml"):
+                errors.append(
+                    "x-pstack.securityScan.policy: expected deny.toml at repo root"
+                )
+            if not (REPO_ROOT / "deny.toml").is_file():
+                errors.append("securityScan: repo-root deny.toml is required")
+
+            for key in ("workflow", "dependabot"):
+                rel = security.get(key)
+                if not rel:
+                    errors.append(f"x-pstack.securityScan.{key}: required")
+                    continue
+                if not (REPO_ROOT / rel).is_file():
+                    errors.append(f"x-pstack.securityScan.{key}: missing {rel}")
+
+            if not (REPO_ROOT / ".github" / "workflows" / "security.yml").is_file():
+                errors.append("securityScan: .github/workflows/security.yml is required")
+
+            tools = security.get("tools")
+            if tools is not None and not isinstance(tools, dict):
+                errors.append("x-pstack.securityScan.tools: must be a mapping")
+
+            label = security.get("issueLabel")
+            if label is not None and label != "security-finding":
+                errors.append(
+                    "x-pstack.securityScan.issueLabel: must be security-finding"
+                )
 
     # Self-directed refactoring policy: foreman section + signals workflow/script/docs.
     refactor = x_pstack.get("refactoringPolicy")
