@@ -83,18 +83,8 @@ is **expected to fail** `MustPersistFramed`.
 
 TLC against models of **current** code (not weakened):
 
-1. **Session pin LWW race** — `PinConsistentWhenStable` / `NoStaleResurrection`
-   fail on `SessionPin.cfg`. Counterexample shape: two workers both `get` the
-   same `turn_count`, both `touch`, both `upsert`; DB keeps a single increment;
-   or one `delete`s while the other `upsert`s and the pin returns.
-2. **Passthrough usage not persisted** — `MustPersistFramed` fails on
-   `SseLifecycle_NoPersist.cfg`. `passthrough_byte_stream` observes frames but
-   never records telemetry on disconnect/EOF (translate path finishes the
-   translator, not a `TelemetrySink`).
-
-GitHub issues with label `tla-finding` could not be opened from this agent
-token (403). Track both findings in the PR that lands TLA verification and
-file/label issues once a human or token with `issues: write` is available.
+1. **[#41](https://github.com/rshirochenko/solum-factory/issues/41) Session pin LWW race** (`tla-finding`) — `PinConsistentWhenStable` / `NoStaleResurrection` fail on `SessionPin.cfg`. Counterexample shape: two workers both `get` the same `turn_count`, both `touch`, both `upsert`; DB keeps a single increment; or one `delete`s while the other `upsert`s and the pin returns.
+2. **[#42](https://github.com/rshirochenko/solum-factory/issues/42) Passthrough usage not persisted** (`tla-finding`) — `MustPersistFramed` fails on `SseLifecycle_NoPersist.cfg`. `passthrough_byte_stream` observes frames but never records telemetry on disconnect/EOF (translate path finishes the translator, not a `TelemetrySink`).
 
 ## Trace validation (closing the model↔code gap)
 

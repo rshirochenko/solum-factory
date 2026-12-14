@@ -86,8 +86,10 @@ writers to the same state. Diff against `SYNC_COMMIT`, then run
 
 Same as before for `*_Buggy.cfg` / finding configs. Known findings:
 
-- `session_pin/SessionPin.cfg` — LWW lost updates / stale resurrection.
-- `sse_lifecycle/SseLifecycle_NoPersist.cfg` — no telemetry persist on
+- [#41](https://github.com/rshirochenko/solum-factory/issues/41) —
+  `session_pin/SessionPin.cfg` — LWW lost updates / stale resurrection.
+- [#42](https://github.com/rshirochenko/solum-factory/issues/42) —
+  `sse_lifecycle/SseLifecycle_NoPersist.cfg` — no telemetry persist on
   passthrough end.
 
 A **trace** the real code produces that Spec rejects is also a finding.
