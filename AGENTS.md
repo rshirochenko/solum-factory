@@ -6,17 +6,18 @@ Python** in the router runtime).
 
 ## Required tooling
 
-1. Install pstack in Cursor: `/add-plugin pstack` (optional for interactive `/` commands; factory embeds skills under `skills/pstack/`)
+1. Install pstack in Cursor: `/add-plugin pstack` (optional for interactive `/` commands; factory embeds skills under `factory/skills/pstack/`)
 2. Use `/poteto-mode` or follow the factory blueprint for non-trivial work
-3. Model defaults: `.cursor/rules/pstack-models.mdc` and `factory.yaml` → `x-pstack.roleModels` (`gpt-6.3-astra` planning / `gpt-6.2-sol` implementation)
-4. Factory definition: `factory.yaml` (`schemaVersion: "0.1"`)
+3. Model defaults: `.cursor/rules/pstack-models.mdc` and `factory/factory.yaml` → `x-pstack.roleModels` (`gpt-6.3-astra` planning / `gpt-6.2-sol` implementation)
+4. Factory definition: `factory/factory.yaml` (`schemaVersion: "0.1"`)
 
 ## App layout
 
-- `crates/router-bin` — Axum HTTP binary (`/healthz`, `/validate`, `/v1/*`, `/ui`, `/admin/v1/*`)
-- `crates/router-*` — workspace libraries (api, auth, serving, providers, sse, ui, …)
-- `db/migrations/` — squashed sqlx baseline (self-hosted P0–P3)
-- `scripts/validate_factory.py` — factory YAML/schema only (Python OK here)
+- `backend/crates/router-bin` — Axum HTTP binary (`/healthz`, `/validate`, `/v1/*`, `/ui`, `/admin/v1/*`)
+- `backend/crates/router-*` — workspace libraries (api, auth, serving, providers, sse, ui, …)
+- `frontend/` — plain HTML/CSS for `/ui` (embedded by `router-ui` via `include_str!`)
+- `backend/db/migrations/` — squashed sqlx baseline (self-hosted P0–P3)
+- `factory/scripts/validate_factory.py` — factory YAML/schema only (Python OK here)
 
 ## Factory / pstack coherence
 
@@ -24,28 +25,28 @@ Blueprint stages encode Spec/Gate plus poteto-mode end-to-end:
 
 `Spec → Gate → Breakdown → frame → recall → how → architect → implement|implement-swarm|implement-arena|implement-tdd → review → verify → learn → merge → handoff`
 
-**Auto-merge:** after review + verify + required scorers + clean checks, the `merger` worker squash-merges per `factory.yaml` → `x-pstack.mergePolicy`. Do not wait for chat approval on a green PR. Escalate only via the `merge-blocked` gate when merge is blocked.
+**Auto-merge:** after review + verify + required scorers + clean checks, the `merger` worker squash-merges per `factory/factory.yaml` → `x-pstack.mergePolicy`. Do not wait for chat approval on a green PR. Escalate only via the `merge-blocked` gate when merge is blocked.
 
 | Layer | Location |
 |---|---|
-| Flow + model routing + merge policy | `factory.yaml` (`blueprint`, `x-pstack`) |
-| Stage prompts | `stages/*.md` |
-| Workers + roles | `workers/*/worker.md` (includes `merger`) |
-| Embedded pstack skills | `skills/pstack/**` |
-| Skill catalog | `skills/pstack-index/catalog.yaml` |
-| Quality gates | `scorers/*` (incl. `merge-readiness`) |
-| Intake / auto-merge | `automations/*` |
+| Flow + model routing + merge policy | `factory/factory.yaml` (`blueprint`, `x-pstack`) |
+| Stage prompts | `factory/stages/*.md` |
+| Workers + roles | `factory/workers/*/worker.md` (includes `merger`) |
+| Embedded pstack skills | `factory/skills/pstack/**` |
+| Skill catalog | `factory/skills/pstack-index/catalog.yaml` |
+| Quality gates | `factory/scorers/*` (incl. `merge-readiness`) |
+| Intake / auto-merge | `factory/automations/*` |
 
 ## Verification
 
-Canonical recipe: `skills/router-verify`
+Canonical recipe: `factory/skills/router-verify`
 
 ```bash
 cargo fmt --check
 cargo clippy --workspace -- -D warnings
 cargo test --workspace
-./scripts/smoke.sh
-python3 scripts/validate_factory.py
+./factory/scripts/smoke.sh
+python3 factory/scripts/validate_factory.py
 ```
 
 No `npm` / Node. No Python HMM sidecars. Smoke uses wiremock (no live provider keys).

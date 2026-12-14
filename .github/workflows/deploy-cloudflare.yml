@@ -8,15 +8,15 @@ on:
   push:
     branches: [main]
     paths:
-      - "crates/router-worker/**"
-      - "crates/router-core/**"
-      - "crates/router-classifier/**"
-      - "crates/router-hmm/**"
-      - "crates/router-translate/**"
-      - "crates/router-sse/**"
-      - "deploy/cloudflare/**"
-      - "wrangler.jsonc"
-      - "db/d1/**"
+      - "backend/crates/router-worker/**"
+      - "backend/crates/router-core/**"
+      - "backend/crates/router-classifier/**"
+      - "backend/crates/router-hmm/**"
+      - "backend/crates/router-translate/**"
+      - "backend/crates/router-sse/**"
+      - "backend/deploy/cloudflare/**"
+      - "backend/wrangler.jsonc"
+      - "backend/db/d1/**"
       - ".github/workflows/deploy-cloudflare.yml"
 
 concurrency:
@@ -71,7 +71,7 @@ jobs:
 
       - name: Build router-worker (wasm)
         if: steps.secrets.outputs.configured == 'true'
-        working-directory: crates/router-worker
+        working-directory: backend/crates/router-worker
         run: worker-build --release
 
       - name: Deploy to Cloudflare Workers Free
@@ -86,4 +86,4 @@ jobs:
           # Explicit config path; wasm was already built in the previous step.
           # Wrangler may re-run `build.command` from the config — that is fine
           # (cargo cache is warm). D1 stays commented-out / optional.
-          command: deploy -c wrangler.jsonc
+          command: deploy -c backend/wrangler.jsonc

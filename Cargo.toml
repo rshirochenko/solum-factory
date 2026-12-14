@@ -1,25 +1,25 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/router-bin",
-    "crates/router-core",
-    "crates/router-serving",
-    "crates/router-classifier",
-    "crates/router-hmm",
-    "crates/router-translate",
-    "crates/router-sse",
-    "crates/router-providers",
-    "crates/router-db",
-    "crates/router-auth",
-    "crates/router-api",
-    "crates/router-ui",
-    "crates/router-config",
-    "crates/router-telemetry",
-    "crates/router-worker",
-    "crates/router-tla-trace",
+    "backend/crates/router-bin",
+    "backend/crates/router-core",
+    "backend/crates/router-serving",
+    "backend/crates/router-classifier",
+    "backend/crates/router-hmm",
+    "backend/crates/router-translate",
+    "backend/crates/router-sse",
+    "backend/crates/router-providers",
+    "backend/crates/router-db",
+    "backend/crates/router-auth",
+    "backend/crates/router-api",
+    "backend/crates/router-ui",
+    "backend/crates/router-config",
+    "backend/crates/router-telemetry",
+    "backend/crates/router-worker",
+    "backend/crates/router-tla-trace",
 ]
 # cargo-fuzz crate (nightly/libFuzzer) — keep out of stable workspace builds.
-exclude = ["fuzz"]
+exclude = ["factory/fuzz"]
 
 [workspace.package]
 version = "0.1.0"
