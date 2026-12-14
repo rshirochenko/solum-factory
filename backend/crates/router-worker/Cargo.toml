@@ -22,6 +22,9 @@ serde_json = { workspace = true }
 sha2.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+router-telemetry = { path = "../router-telemetry" }
+tracing.workspace = true
+uuid.workspace = true
 worker = { version = "0.9.0", features = ["http", "d1"] }
 console_error_panic_hook = "0.1"
 

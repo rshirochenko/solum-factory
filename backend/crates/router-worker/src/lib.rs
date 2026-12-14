@@ -21,4 +21,6 @@ pub use sse_util::{done_frame, keepalive_comment, looks_like_sse};
 pub use translate_util::{parse_anthropic_messages, parse_openai_chat};
 
 #[cfg(target_arch = "wasm32")]
+mod observability;
+#[cfg(target_arch = "wasm32")]
 mod worker_main;

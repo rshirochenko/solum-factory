@@ -109,7 +109,7 @@ overrides; Compose embeds safe defaults for Postgres + router.
 | `ROUTER_FEATURE_RESPONSES_API` | No | `false` (MVP off) |
 | `ROUTER_FEATURE_GEMINI_API` | No | `false` |
 | `ROUTER_FEATURE_TASK_DOMAIN` | No | `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | No | Optional OTLP collector URL when `router-telemetry` OTLP export is enabled. Until then, use `RUST_LOG` (default `info`) for process logs. |
+| `ROUTER_LOG_FORMAT` | No | `json` (default) or `text` — structured fields match Workers Observability (`request_id`, `route`, `model`, `provider`, `status`, `latency_ms`, `failover`, `stream`). No OTLP / OpenTelemetry. |
 | `RUST_LOG` | No | `tracing` filter, e.g. `info` or `router_bin=debug` |
 | `SEED_EXTERNAL_ID` | No | Overrides seed installation external id |
 
@@ -307,7 +307,7 @@ validate** — **no Node**, no Python HMM sidecars.
 | `router-auth` | `rk_` keys, admin session, BYOK encryptor |
 | `router-db` | sqlx pool, migrations, auth/pin stores |
 | `router-config` | Env → typed `Config` |
-| `router-telemetry` | Tracing (+ optional OTLP) |
+| `router-telemetry` | Structured tracing (JSON stdout / Workers Observability); session cost sink |
 
 ---
 
