@@ -127,12 +127,16 @@ check_threshold() {
 
   log "$pkg: total=$total caught=$caught missed=$missed timeout=$timeout unviable=$unviable score=${score}% (min ${min_score}%, max_missed=${allow_missed})"
 
-  awk -v s="$score" -v m="$min_score" 'BEGIN { exit !(s+0 >= m+0) }' \
-    || die "$pkg mutation score ${score}% below threshold ${min_score}%"
+  if ! awk -v s="$score" -v m="$min_score" 'BEGIN { exit !(s+0 >= m+0) }'; then
+    log "$pkg mutation score ${score}% below threshold ${min_score}%"
+    return 1
+  fi
 
   if [[ "$missed" -gt "$allow_missed" ]]; then
-    die "$pkg missed=$missed exceeds max_missed=$allow_missed"
+    log "$pkg missed=$missed exceeds max_missed=$allow_missed"
+    return 1
   fi
+  return 0
 }
 
 run_package_full() {
@@ -150,18 +154,22 @@ run_package_full() {
     2>&1 | tee "$out_dir/run.log"
   local rc=${PIPESTATUS[0]}
   set -e
-  [[ -f "$out_dir/mutants.out/outcomes.json" ]] || die "$pkg: no outcomes.json (rc=$rc)"
-  check_threshold "$pkg" "$out_dir/mutants.out/outcomes.json"
-  # Persist a copy at the aggregate root for artifact upload convenience.
+  if [[ ! -f "$out_dir/mutants.out/outcomes.json" ]]; then
+    log "$pkg: no outcomes.json (rc=$rc)"
+    return 1
+  fi
   mkdir -p "$2/aggregate"
   cp -f "$out_dir/mutants.out/outcomes.json" "$2/aggregate/${pkg}.outcomes.json"
   if [[ -f "$out_dir/mutants.out/missed.txt" ]]; then
     cp -f "$out_dir/mutants.out/missed.txt" "$2/aggregate/${pkg}.missed.txt"
   fi
+  if ! check_threshold "$pkg" "$out_dir/mutants.out/outcomes.json"; then
+    return 1
+  fi
   return 0
 }
 
-cmd_install() {
+cmd_installcmd_install() {
   install_mutants
   log "installed cargo-mutants $(cargo mutants --version)"
 }
@@ -187,10 +195,11 @@ cmd_full() {
   local pkg
   local failed=0
   for pkg in "${CRITICAL_PACKAGES[@]}"; do
+    # Continue across packages so weekly artifacts cover every crate even if one fails.
     if ! run_package_full "$pkg" "$output"; then
       failed=1
     fi
-  done
+  done || true
   [[ "$failed" -eq 0 ]] || die "one or more packages failed threshold check"
   log "full mutation run ok"
 }
@@ -259,9 +268,10 @@ cmd_diff() {
 
     local outcomes="$out_dir/mutants.out/outcomes.json"
     if [[ ! -f "$outcomes" ]]; then
-      # No mutants in the touched region for this package.
-      if grep -q 'Found 0 mutants' "$out_dir/run.log" 2>/dev/null \
-        || grep -q '0 mutants' "$out_dir/run.log" 2>/dev/null; then
+      # No mutants in the touched region. Match only exact zero-count / empty-filter
+      # phrases — never a bare "0 mutants" substring (hits "10 mutants", "100 mutants").
+      if grep -qE 'Found 0 mutants( to test)?([[:space:]]|$)' "$out_dir/run.log" 2>/dev/null \
+        || grep -qF 'No mutants to filter' "$out_dir/run.log" 2>/dev/null; then
         log "diff: $pkg produced 0 mutants in changed lines"
         continue
       fi
@@ -308,7 +318,7 @@ cmd_threshold() {
   require_cmd jq
   if [[ -n "$outcomes" ]]; then
     [[ -n "$package" ]] || die "--package required with --outcomes"
-    check_threshold "$package" "$outcomes"
+    check_threshold "$package" "$outcomes" || die "threshold check failed for $package"
     exit 0
   fi
   critical_packages

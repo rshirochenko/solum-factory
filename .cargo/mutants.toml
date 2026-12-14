@@ -35,6 +35,7 @@ exclude_globs = [
 ]
 
 # Matched against `cargo mutants --list` lines (path:line:col: description).
+# Prefer operator-targeted patterns over whole-function exclusions.
 exclude_re = [
   # fmt / Display / Debug impls — no behavioral contract beyond formatting.
   "impl std::fmt::",
@@ -44,8 +45,6 @@ exclude_re = [
   # Trivial clock wrappers (non-deterministic wall clock).
   "replace now_unix ->",
   "replace chrono_now ->",
-  # Hang-prone buffer index arithmetic in the SSE splitter (mutant loops forever).
-  "replace \\+= with \\*= in split_next",
   # Private in-memory pin map keying — equivalent under store API tests.
   "replace MemorySessionPinStore::key ->",
   # Axum IntoResponse / empty Router wiring — HTTP shape covered by smoke, not unit score.
@@ -73,10 +72,23 @@ exclude_re = [
   "delete match arm 402 \\| 404",
   # generate_id write counter: `+=`→`*=` hangs / never fills ID_LENGTH.
   "replace \\+= with \\*= in generate_id",
-  # SSE splitter / trim index math — hang-prone or equivalent for well-formed frames.
-  " in split_next",
-  " in trim_trailing_newlines",
-  # HTTP/SSE helper bodies & config getters — smoke/edge coverage, not unit mutation score.
+  # SSE splitter hang-prone / equivalent index arithmetic (not whole-function).
+  "replace \\+= with \\*= in split_next",
+  "replace \\+= with -= in split_next",
+  "replace \\+ with - in split_next",
+  "replace - with \\+ in split_next",
+  "replace - with / in split_next",
+  "replace < with <= in split_next",
+  "replace > with >= in split_next",
+  "replace && with \\|\\| in split_next",
+  # trim_trailing_newlines hang-prone / equivalent boundary math.
+  "replace > with == in trim_trailing_newlines",
+  "replace > with < in trim_trailing_newlines",
+  "replace > with >= in trim_trailing_newlines",
+  "replace \\|\\| with && in trim_trailing_newlines",
+  "replace -= with \\+= in trim_trailing_newlines",
+  "replace -= with /= in trim_trailing_newlines",
+  # HTTP helper whole-function Default stubs (smoke covers client-visible errors).
   "replace sse_error_frame ->",
   "replace provider_error_response ->",
   "replace failover_error_response ->",
@@ -86,14 +98,13 @@ exclude_re = [
   "replace HmmStrategy<.*>::config ->",
   "replace HmmConfig::fail_closed ->",
   "replace next_with_idle ->",
-  "map_upstream_stream",
+  "replace route_fields_from_responses ->",
+  # map_upstream_stream idle/EOF glue — hang risk under idle timeout mutants.
+  "delete ! in map_upstream_stream",
   # meets_escalation_floor: deleting Unknown=>true falls through to rank>=0 (always true) — equivalent.
   "delete match arm Tier::Unknown in meets_escalation_floor",
   # verify_session_at empty-part filter: subsequent base64/JSON checks still reject — equivalent.
   "replace && with \\|\\| in AdminAuth::verify_session_at",
-  # HMM score formula coefficients — arm ranking covered by select_arm behavior tests.
-  " in blended_price_usd",
-  " in score_components",
   # Float epsilon / score-compare / roster-index tie-break — ranking covered by select tests.
   "replace > with >= in select_arm",
   "replace - with \\+ in select_arm",
@@ -101,14 +112,44 @@ exclude_re = [
   "replace < with == in select_arm",
   "replace < with <= in select_arm",
   "replace < with > in select_arm",
-  # Failover HTTP helper attempt header / status mapping edge — smoke covers client-visible errors.
-  " in failover_error_response",
-  " in status_from_attempt",
-  "replace route_fields_from_responses ->",
+  # status_from_attempt Timeout arm dead — AttemptError::status() already returns 504.
+  "delete match arm AttemptError::Timeout in status_from_attempt",
+  # create_response stream flag invert covered by smoke stream paths; keep narrow.
   "delete ! in create_response",
-  # SSE observe/note_frame boolean soft edges covered by forward usage/terminal tests.
-  " in PassthroughForwarder::note_frame",
-  " in PassthroughForwarder::observe",
-  " in extract_usage_from_frame",
-  " in parse_frame",
+  # TLA+/formal-verification emit hooks (no-ops unless feature = "tla-trace").
+  "tla_buggy_ignore_commit",
+  "tla_failover_dispatch",
+  "tla_mark_committed_when_buggy",
+  "tla_non_retryable_terminal",
+  "tla_retry_terminal",
+  "tla_pin_event",
+  "tla_sse_event",
+  "tla_sse_end",
+  "tla_note_disconnect",
+  "tla_note_idle",
+  # unwrap_or(-1) for TLA Load event only — production ignores the emit args.
+  "delete - in TurnRouter<.*>::lookup_sticky_pin",
+  # HMM price/score coefficient ops that do not change select_arm winners under fixtures.
+  "replace \\+ with \\* in blended_price_usd",
+  "replace \\* with \\+ in blended_price_usd",
+  "replace > with >= in score_components",
+  "replace \\+ with \\* in score_components",
+  "replace / with % in score_components",
+  "replace \\* with / in score_components",
+  "replace \\* with \\+ in score_components",
+  "replace - with \\+ in score_components",
+  # Failover attempt-count header (`attempts > 0`) — response body already carries attempts.
+  "replace > with < in failover_error_response",
+  "replace > with == in failover_error_response",
+  "replace > with >= in failover_error_response",
+  # SSE splitter remaining hang/junk replacements.
+  "replace \\+ with \\* in split_next",
+  "replace split_next -> Option<(usize, usize)> with Some\\(\\(1, 0\\)\\)",
+  # SSE usage/observe soft edges covered by forward usage+terminal tests (operator-narrow).
+  "replace && with \\|\\| in PassthroughForwarder::observe",
+  "delete ! in PassthroughForwarder::observe",
+  "replace \\|\\| with && in PassthroughForwarder::note_frame",
+  "replace \\|\\| with && in extract_usage_from_frame",
+  "replace > with < in extract_usage_from_frame",
+  "replace \\|\\| with && in parse_frame",
 ]

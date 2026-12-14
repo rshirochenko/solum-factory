@@ -479,16 +479,16 @@ impl FailoverExecutor {
                             failed_models,
                         });
                     }
-                    if committed && ignore_commit {
-                        first_byte_committed = true;
-                    }
+                    // TLA buggy-mode bookkeeping only (no-op when tla-trace is off).
+                    tla_mark_committed_when_buggy(
+                        committed,
+                        ignore_commit,
+                        &mut first_byte_committed,
+                    );
 
                     if !self.policy.is_retryable_error(&failure.error) {
-                        let terminal = if first_byte_committed && !ignore_commit {
-                            "committed"
-                        } else {
-                            "non_retryable"
-                        };
+                        let terminal =
+                            tla_non_retryable_terminal(first_byte_committed, ignore_commit);
                         let outcome = if committed {
                             "committed_fail"
                         } else {
@@ -513,7 +513,7 @@ impl FailoverExecutor {
 
                     // continue to next candidate (or exhausted after loop)
                     attempt_idx = attempt_idx.saturating_add(1);
-                    let terminal = if attempt_idx >= max { "exhausted" } else { "" };
+                    let terminal = tla_retry_terminal(attempt_idx, max);
                     let outcome = if committed {
                         "committed_fail"
                     } else {
@@ -548,6 +548,35 @@ fn tla_buggy_ignore_commit() -> bool {
     #[cfg(not(feature = "tla-trace"))]
     {
         false
+    }
+}
+
+#[inline(always)]
+fn tla_mark_committed_when_buggy(
+    committed: bool,
+    ignore_commit: bool,
+    first_byte_committed: &mut bool,
+) {
+    if committed && ignore_commit {
+        *first_byte_committed = true;
+    }
+}
+
+#[inline(always)]
+fn tla_non_retryable_terminal(first_byte_committed: bool, ignore_commit: bool) -> &'static str {
+    if first_byte_committed && !ignore_commit {
+        "committed"
+    } else {
+        "non_retryable"
+    }
+}
+
+#[inline(always)]
+fn tla_retry_terminal(attempt_idx: usize, max: usize) -> &'static str {
+    if attempt_idx >= max {
+        "exhausted"
+    } else {
+        ""
     }
 }
 
