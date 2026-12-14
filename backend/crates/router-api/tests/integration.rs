@@ -107,7 +107,7 @@ async fn integration_env() -> Option<IntegrationEnv> {
     };
 
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x22; 32]));
-    let admin = AdminUiState::for_tests(ADMIN_PASSWORD, encryptor);
+    let admin = AdminUiState::for_tests(ADMIN_PASSWORD, encryptor).expect("admin ui");
 
     Some(IntegrationEnv {
         app: build_app(state, Some(admin)),

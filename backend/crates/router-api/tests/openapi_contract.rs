@@ -218,7 +218,10 @@ async fn openapi_live_route_and_strategies_responses_match_schema() {
         telemetry: Some(telemetry),
     };
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x44; 32]));
-    let app = build_app(state, Some(AdminUiState::for_tests("pw", encryptor)));
+    let app = build_app(
+        state,
+        Some(AdminUiState::for_tests("pw", encryptor).expect("admin ui")),
+    );
 
     let route = app
         .clone()

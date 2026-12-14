@@ -57,7 +57,7 @@ async fn snap_env() -> SnapEnv {
     };
 
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x33; 32]));
-    let admin = AdminUiState::for_tests(ADMIN_PASSWORD, encryptor);
+    let admin = AdminUiState::for_tests(ADMIN_PASSWORD, encryptor).expect("admin ui");
 
     SnapEnv {
         app: build_app(state, Some(admin)),
