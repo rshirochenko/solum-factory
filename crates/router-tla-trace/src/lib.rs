@@ -140,13 +140,8 @@ mod enabled {
         let line = Value::Object(fields).to_string();
         let slot = SINK.get_or_init(|| {
             let path = std::env::var("SOLUM_TLA_TRACE").ok();
-            let file = path.and_then(|p| {
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&p)
-                    .ok()
-            });
+            let file =
+                path.and_then(|p| OpenOptions::new().create(true).append(true).open(&p).ok());
             Mutex::new(file)
         });
         if let Ok(mut guard) = slot.lock() {

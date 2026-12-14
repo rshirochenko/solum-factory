@@ -49,7 +49,9 @@ fn trace_observe_then_eof() {
 
     let mut f = PassthroughForwarder::new();
     let _ = f
-        .observe(Bytes::from_static(b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n"))
+        .observe(Bytes::from_static(
+            b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n",
+        ))
         .unwrap();
     let _ = f.finish().unwrap();
 

@@ -168,10 +168,7 @@ impl<S: Strategy> TurnRouter<S> {
         let loaded = self.pin_store.get(session_key, &turn.pin_role).await?;
         tla_pin_event(
             "Load",
-            loaded
-                .as_ref()
-                .map(|p| p.turn_count as i64)
-                .unwrap_or(-1),
+            loaded.as_ref().map(|p| p.turn_count as i64).unwrap_or(-1),
             loaded.is_some(),
         );
         let Some(mut pin) = loaded else {
