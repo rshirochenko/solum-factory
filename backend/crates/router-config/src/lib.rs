@@ -95,6 +95,8 @@ pub struct Config {
     pub features: FeatureFlags,
     /// Cloudflare Web Analytics token for `/ui` beacon (omit to disable).
     pub cf_web_analytics_token: Option<String>,
+    /// PostHog product analytics (off unless `POSTHOG_API_KEY` is set).
+    pub posthog: PostHogSettings,
 }
 
 impl Default for Config {
@@ -114,7 +116,34 @@ impl Default for Config {
             provider_keys: ProviderKeys::default(),
             features: FeatureFlags::default(),
             cf_web_analytics_token: None,
+            posthog: PostHogSettings::default(),
         }
+    }
+}
+
+/// PostHog settings loaded from env (never commit the project key).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostHogSettings {
+    pub api_key: Option<String>,
+    pub host: String,
+    pub disabled: bool,
+}
+
+impl Default for PostHogSettings {
+    fn default() -> Self {
+        Self {
+            api_key: None,
+            host: "https://us.i.posthog.com".to_string(),
+            disabled: false,
+        }
+    }
+}
+
+impl PostHogSettings {
+    /// True when server + /ui capture should run.
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        !self.disabled && self.api_key.as_ref().is_some_and(|k| !k.is_empty())
     }
 }
 
@@ -211,6 +240,19 @@ impl Config {
         // Prefer CF_WEB_ANALYTICS_TOKEN; ROUTER_CF_WEB_ANALYTICS_TOKEN is an alias.
         config.cf_web_analytics_token = nonempty(lookup("CF_WEB_ANALYTICS_TOKEN"))
             .or_else(|| nonempty(lookup("ROUTER_CF_WEB_ANALYTICS_TOKEN")));
+
+        let posthog_disabled = match lookup("POSTHOG_DISABLED") {
+            Some(raw) if !raw.is_empty() => parse_bool("POSTHOG_DISABLED", &raw)?,
+            _ => false,
+        };
+        let posthog_host = nonempty(lookup("POSTHOG_HOST"))
+            .map(|h| h.trim_end_matches('/').to_string())
+            .unwrap_or_else(|| "https://us.i.posthog.com".to_string());
+        config.posthog = PostHogSettings {
+            api_key: nonempty(lookup("POSTHOG_API_KEY")),
+            host: posthog_host,
+            disabled: posthog_disabled,
+        };
 
         Ok(config)
     }
@@ -435,5 +477,24 @@ mod tests {
         assert_eq!(cfg.cf_web_analytics_token.as_deref(), Some("tok_abc"));
         let alias = load(&[("ROUTER_CF_WEB_ANALYTICS_TOKEN", "tok_alias")]).expect("config");
         assert_eq!(alias.cf_web_analytics_token.as_deref(), Some("tok_alias"));
+    }
+
+    #[test]
+    fn posthog_defaults_off() {
+        let cfg = load(&[]).expect("config");
+        assert!(!cfg.posthog.enabled());
+        assert_eq!(cfg.posthog.host, "https://us.i.posthog.com");
+    }
+
+    #[test]
+    fn posthog_enabled_from_env() {
+        let cfg = load(&[
+            ("POSTHOG_API_KEY", "phc_test"),
+            ("POSTHOG_HOST", "https://eu.i.posthog.com/"),
+        ])
+        .expect("config");
+        assert!(cfg.posthog.enabled());
+        assert_eq!(cfg.posthog.api_key.as_deref(), Some("phc_test"));
+        assert_eq!(cfg.posthog.host, "https://eu.i.posthog.com");
     }
 }

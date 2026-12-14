@@ -8,6 +8,7 @@ pub fn status_page_html(
     service: &str,
     env_label: &str,
     web_analytics_token: Option<&str>,
+    posthog_snippet: &str,
 ) -> String {
     let beacon = match web_analytics_token.map(str::trim).filter(|t| !t.is_empty()) {
         Some(token) => {
@@ -26,6 +27,7 @@ pub fn status_page_html(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{service} — Cloudflare Workers</title>
+  {posthog_snippet}
   <style>
     :root {{
       --bg: #0f1419;
@@ -91,6 +93,7 @@ pub fn status_page_html(
         service = service,
         env_label = env_label,
         beacon = beacon,
+        posthog_snippet = posthog_snippet,
     )
 }
 
@@ -100,7 +103,7 @@ mod tests {
 
     #[test]
     fn status_page_contains_brand() {
-        let html = status_page_html("solum-router", "workers-free", None);
+        let html = status_page_html("solum-router", "workers-free", None, "");
         assert!(html.contains("solum-router"));
         assert!(html.contains("/healthz"));
         assert!(!html.contains("cloudflareinsights"));
@@ -108,8 +111,19 @@ mod tests {
 
     #[test]
     fn status_page_injects_web_analytics_when_token_set() {
-        let html = status_page_html("solum-router", "workers-free", Some("tok_worker"));
+        let html = status_page_html("solum-router", "workers-free", Some("tok_worker"), "");
         assert!(html.contains("static.cloudflareinsights.com/beacon.min.js"));
         assert!(html.contains("tok_worker"));
+    }
+
+    #[test]
+    fn status_page_injects_posthog_when_provided() {
+        let html = status_page_html(
+            "solum-router",
+            "workers-free",
+            None,
+            "<script>posthog.init('phc_x')</script>",
+        );
+        assert!(html.contains("posthog.init"));
     }
 }

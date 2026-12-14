@@ -2248,6 +2248,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "router-analytics"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
 name = "router-api"
 version = "0.1.0"
 dependencies = [
@@ -2257,6 +2273,7 @@ dependencies = [
  "http-body-util",
  "insta",
  "jsonschema",
+ "router-analytics",
  "router-auth",
  "router-classifier",
  "router-core",
@@ -2306,6 +2323,7 @@ dependencies = [
  "anyhow",
  "axum",
  "http-body-util",
+ "router-analytics",
  "router-api",
  "router-auth",
  "router-config",
@@ -2486,6 +2504,7 @@ dependencies = [
  "axum",
  "chrono",
  "http-body-util",
+ "router-analytics",
  "router-auth",
  "router-core",
  "router-db",

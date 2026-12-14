@@ -115,7 +115,7 @@ pub struct ResponsesUsage {
 
 /// `POST /v1/responses` — auth-gated Responses MVP with failover.
 pub async fn create_response(
-    _auth: AuthContext,
+    auth: AuthContext,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<ResponsesRequest>,
@@ -170,9 +170,43 @@ pub async fn create_response(
         .await
         .map_err(ResponsesError::from)?;
 
+    let input_tokens = built.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0);
+    let output_tokens = built.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0);
     let response = build_responses_body(built, &trace.decision.model, metadata);
     let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let failover = responses_failover_flag(trace.attempt_count(), trace.rescued);
+    let attempts = trace.attempt_count();
+    let failover = responses_failover_flag(attempts, trace.rescued);
+    if failover {
+        if let (Some(first), Some(last)) = (trace.attempts.first(), trace.attempts.last()) {
+            crate::analytics::emit_failover_triggered(
+                &state.analytics,
+                &auth,
+                router_analytics::FailoverTriggeredProps {
+                    from_provider: first.provider.to_string(),
+                    from_model: first.model.to_string(),
+                    to_provider: last.provider.to_string(),
+                    to_model: last.model.to_string(),
+                    attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
+                },
+            );
+        }
+    }
+    crate::analytics::emit_request_completed_for_auth(
+        &state.analytics,
+        &auth,
+        crate::analytics::request_completed_props(
+            trace.decision.model.to_string(),
+            trace.decision.provider.to_string(),
+            200,
+            false,
+            failover,
+            latency_ms,
+            input_tokens,
+            output_tokens,
+            0,
+            Some("/v1/responses".into()),
+        ),
+    );
     Ok(responses_success(
         response,
         &trace,
@@ -684,6 +718,7 @@ mod tests {
             routing: RouteServices::default(),
             providers,
             telemetry: None,
+            analytics: Arc::new(router_analytics::NoopEmitter),
         };
 
         TestEnv {

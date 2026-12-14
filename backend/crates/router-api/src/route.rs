@@ -401,6 +401,7 @@ mod tests {
             routing: RouteServices::default(),
             providers: std::sync::Arc::new(router_providers::ProviderRegistry::empty()),
             telemetry: None,
+            analytics: std::sync::Arc::new(router_analytics::NoopEmitter),
         };
         (state, raw)
     }

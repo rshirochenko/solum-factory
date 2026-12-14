@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
+use router_analytics::{emitter_from_config, PostHogConfig, PostHogUiConfig};
 use router_api::{build_app, AppState, RouteServices};
 use router_auth::{
     api_token_fingerprint, generate_routing_key, hash_api_key_sha256, AdminAuth,
@@ -55,6 +56,16 @@ async fn run(config: Config) -> Result<()> {
             .context("build provider registry")?,
     );
 
+    let posthog_cfg = PostHogConfig {
+        api_key: config.posthog.api_key.clone(),
+        host: config.posthog.host.clone(),
+        disabled: config.posthog.disabled,
+    };
+    let analytics = emitter_from_config(&posthog_cfg);
+    if posthog_cfg.enabled() {
+        info!(host = %posthog_cfg.host, "posthog product analytics enabled");
+    }
+
     let state = if let Some(database_url) = config.database_url.as_deref() {
         let pool = router_db::connect_and_migrate(database_url)
             .await
@@ -66,6 +77,7 @@ async fn run(config: Config) -> Result<()> {
             routing,
             providers: providers.clone(),
             telemetry: None,
+            analytics: analytics.clone(),
         }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
@@ -113,10 +125,16 @@ async fn run(config: Config) -> Result<()> {
             routing,
             providers: providers.clone(),
             telemetry: None,
+            analytics: analytics.clone(),
         }
     };
 
-    let admin = build_admin_ui_state(&config, providers.as_ref(), state.db.clone())?;
+    let admin = build_admin_ui_state(
+        &config,
+        providers.as_ref(),
+        state.db.clone(),
+        analytics.clone(),
+    )?;
     if admin.is_some() {
         info!("admin UI mounted at /ui (self-hosted)");
     } else if config.deployment_mode == DeploymentMode::SelfHosted {
@@ -152,6 +170,7 @@ fn build_admin_ui_state(
     config: &Config,
     providers: &ProviderRegistry,
     db: Option<router_db::DbPool>,
+    analytics: Arc<dyn router_analytics::AnalyticsEmitter>,
 ) -> Result<Option<AdminUiState>> {
     if config.deployment_mode != DeploymentMode::SelfHosted {
         return Ok(None);
@@ -177,6 +196,17 @@ fn build_admin_ui_state(
         None => Arc::new(EmptyUsageStore),
     };
 
+    let posthog_ui = config.posthog.api_key.as_ref().and_then(|key| {
+        if config.posthog.disabled || key.is_empty() {
+            None
+        } else {
+            Some(PostHogUiConfig::new(
+                key.clone(),
+                config.posthog.host.clone(),
+            ))
+        }
+    });
+
     let catalog = StaticCatalog;
     Ok(Some(AdminUiState {
         admin_auth,
@@ -189,6 +219,8 @@ fn build_admin_ui_state(
         catalog_summary: CatalogSummary::from_catalog(&catalog),
         installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.to_string(),
         cf_web_analytics_token: config.cf_web_analytics_token.clone(),
+        posthog: posthog_ui,
+        analytics,
     }))
 }
 

@@ -15,6 +15,7 @@ members = [
     "backend/crates/router-ui",
     "backend/crates/router-config",
     "backend/crates/router-telemetry",
+    "backend/crates/router-analytics",
     "backend/crates/router-worker",
     "backend/crates/router-tla-trace",
 ]

@@ -1,6 +1,7 @@
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
+use router_analytics::{hash_distinct_id, AnalyticsEvent, ApiKeyCreatedProps};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -29,6 +30,13 @@ pub(crate) async fn create_key(
 ) -> Result<(StatusCode, Json<CreatedApiKey>), UiError> {
     require_admin(&state.admin_auth, &headers)?;
     let created = state.store.create_key(body.name).await?;
+    state.analytics.emit(AnalyticsEvent::api_key_created(
+        hash_distinct_id(&state.installation_external_id),
+        ApiKeyCreatedProps {
+            scope: "routing".into(),
+            key_id: Some(created.id.clone()),
+        },
+    ));
     Ok((StatusCode::CREATED, Json(created)))
 }
 

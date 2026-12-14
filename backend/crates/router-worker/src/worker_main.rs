@@ -43,7 +43,7 @@ thread_local! {
 const JWKS_TTL_MS: u64 = 60 * 60 * 1000; // 1 hour
 
 #[event(fetch)]
-async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     console_error_panic_hook::set_once();
     crate::observability::init_worker_tracing();
 
@@ -74,6 +74,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         Ok(response) => {
             let status = response.status_code();
             emit_usage_event(&env, &meta, status, latency_ms, &tenant_raw);
+            schedule_posthog(&ctx, &env, &tenant_raw, &meta, status, latency_ms as u64);
             crate::observability::log_request(
                 &path,
                 &meta.model,
@@ -88,6 +89,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         Err(err) => {
             // Still record a 5xx-class point; never let analytics fail the request path.
             emit_usage_event(&env, &meta, 500, latency_ms, &tenant_raw);
+            schedule_posthog(&ctx, &env, &tenant_raw, &meta, 500, latency_ms as u64);
             crate::observability::log_request(
                 &path,
                 &meta.model,
@@ -199,8 +201,110 @@ fn ui_page(env: &Env) -> Result<Response> {
                 .map(|s| s.to_string())
                 .filter(|v| !v.is_empty())
         });
-    let html = status_page_html(SERVICE_NAME, "cloudflare-workers-free", token.as_deref());
+    let posthog_disabled = matches!(
+        secret_or_var(env, "POSTHOG_DISABLED")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    );
+    let posthog_snippet = if posthog_disabled {
+        String::new()
+    } else {
+        crate::posthog::ui_snippet(
+            &secret_or_empty(env, "POSTHOG_API_KEY"),
+            &secret_or_var(env, "POSTHOG_HOST"),
+        )
+    };
+    let html = status_page_html(
+        SERVICE_NAME,
+        "cloudflare-workers-free",
+        token.as_deref(),
+        &posthog_snippet,
+    );
     Response::from_html(html)
+}
+
+fn secret_or_var(env: &Env, name: &str) -> String {
+    if let Ok(secret) = env.secret(name) {
+        let value = secret.to_string();
+        if !value.is_empty() {
+            return value;
+        }
+    }
+    env.var(name)
+        .ok()
+        .map(|v| v.to_string())
+        .unwrap_or_default()
+}
+
+/// Fire-and-forget PostHog `/capture/` via `wait_until` (never blocks the response).
+fn schedule_posthog(
+    ctx: &Context,
+    env: &Env,
+    distinct_raw: &str,
+    meta: &UsageMeta,
+    status: u16,
+    latency_ms: u64,
+) {
+    if !meta.route.starts_with("/v1/") {
+        return;
+    }
+    let disabled = secret_or_var(env, "POSTHOG_DISABLED");
+    if matches!(
+        disabled.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    ) {
+        return;
+    }
+    let api_key = secret_or_empty(env, "POSTHOG_API_KEY");
+    let host = secret_or_var(env, "POSTHOG_HOST");
+    let event = crate::posthog::RequestCompleted {
+        model: meta.model.clone(),
+        provider: meta.provider.clone(),
+        status,
+        stream: meta.stream,
+        failover: meta.failover,
+        latency_ms,
+        input_tokens: meta.prompt_tokens as u64,
+        output_tokens: meta.completion_tokens as u64,
+        cost_micros: meta.cost_micros as i64,
+        route: meta.route.clone(),
+    };
+    let Some(body) = crate::posthog::build_request_completed_body(&api_key, distinct_raw, &event)
+    else {
+        return;
+    };
+    let budget_body = if status == 402 {
+        Some(serde_json::json!({
+            "api_key": api_key,
+            "event": "budget_exceeded",
+            "distinct_id": crate::posthog::hash_distinct_id(distinct_raw),
+            "properties": {
+                "budget_micros": 0,
+                "model": event.model,
+            }
+        }))
+    } else {
+        None
+    };
+    let url = crate::posthog::capture_url(&host);
+    ctx.wait_until(async move {
+        let _ = posthog_post_json(&url, &body).await;
+        if let Some(budget) = budget_body {
+            let _ = posthog_post_json(&url, &budget).await;
+        }
+    });
+}
+
+async fn posthog_post_json(url: &str, body: &serde_json::Value) -> Result<()> {
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post);
+    init.with_body(Some(serde_json::to_string(body)?.into()));
+    let mut req = Request::new_with_init(url, &init)?;
+    req.headers_mut()?.set("content-type", "application/json")?;
+    let _ = Fetch::Request(req).send().await;
+    Ok(())
 }
 
 fn secret_or_empty(env: &Env, name: &str) -> String {

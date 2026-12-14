@@ -133,13 +133,22 @@ pub async fn chat_completions(
         }
     };
 
+    let latency_ms = started.elapsed().as_millis() as u64;
+    emit_nonstream_completed(
+        &state,
+        &auth,
+        &decision.model,
+        &decision.provider,
+        latency_ms,
+        "/v1/chat/completions",
+    );
     Ok(proxy_success(
         "/v1/chat/completions",
         response_json,
         &decision.model,
         &decision.provider,
         &strategy_name,
-        started.elapsed().as_millis() as u64,
+        latency_ms,
         correlation_id(&headers),
         false,
     )
@@ -234,13 +243,22 @@ pub async fn messages(
         }
     };
 
+    let latency_ms = started.elapsed().as_millis() as u64;
+    emit_nonstream_completed(
+        &state,
+        &auth,
+        &decision.model,
+        &decision.provider,
+        latency_ms,
+        "/v1/messages",
+    );
     Ok(proxy_success(
         "/v1/messages",
         response_json,
         &decision.model,
         &decision.provider,
         &strategy_name,
-        started.elapsed().as_millis() as u64,
+        latency_ms,
         correlation_id(&headers),
         false,
     )
@@ -262,7 +280,16 @@ async fn stream_chat_completions(
     request_started: Instant,
 ) -> Result<Response, ProxyError> {
     let idle = DEFAULT_SSE_IDLE_TIMEOUT;
-    let persist = stream_persist_ctx(state, auth, headers, provider, model, strategy, latency_ms);
+    let persist = stream_persist_ctx(
+        state,
+        auth,
+        headers,
+        provider,
+        model,
+        strategy,
+        latency_ms,
+        "/v1/chat/completions",
+    );
     let request_id = correlation_id(headers);
     match provider {
         "openai" => {
@@ -360,7 +387,16 @@ async fn stream_messages(
     request_started: Instant,
 ) -> Result<Response, ProxyError> {
     let idle = DEFAULT_SSE_IDLE_TIMEOUT;
-    let persist = stream_persist_ctx(state, auth, headers, provider, model, strategy, latency_ms);
+    let persist = stream_persist_ctx(
+        state,
+        auth,
+        headers,
+        provider,
+        model,
+        strategy,
+        latency_ms,
+        "/v1/messages",
+    );
     let request_id = correlation_id(headers);
     match provider {
         "anthropic" => {
@@ -443,10 +479,11 @@ async fn stream_messages(
     }
 }
 
-/// Context for a single streaming request's `TelemetrySink::record` call.
+/// Context for a single streaming request's telemetry + PostHog emit.
 #[derive(Clone)]
 struct StreamPersistCtx {
-    sink: Arc<dyn TelemetrySink>,
+    sink: Option<Arc<dyn TelemetrySink>>,
+    analytics: Arc<dyn router_analytics::AnalyticsEmitter>,
     installation_id: Uuid,
     api_key_id: Uuid,
     session_id: String,
@@ -454,8 +491,10 @@ struct StreamPersistCtx {
     model: String,
     strategy: String,
     route_latency_ms: i64,
+    route: String,
 }
 
+#[allow(clippy::too_many_arguments)] // packs stream telemetry + analytics context
 fn stream_persist_ctx(
     state: &AppState,
     auth: &AuthContext,
@@ -464,10 +503,11 @@ fn stream_persist_ctx(
     model: &str,
     strategy: &str,
     latency_ms: u64,
-) -> Option<StreamPersistCtx> {
-    let sink = state.telemetry.clone()?;
-    Some(StreamPersistCtx {
-        sink,
+    route: &str,
+) -> StreamPersistCtx {
+    StreamPersistCtx {
+        sink: state.telemetry.clone(),
+        analytics: state.analytics.clone(),
         installation_id: auth.installation_id,
         api_key_id: auth.api_key_id,
         session_id: session_id_from_headers(headers),
@@ -475,7 +515,8 @@ fn stream_persist_ctx(
         model: model.to_string(),
         strategy: strategy.to_string(),
         route_latency_ms: latency_ms as i64,
-    })
+        route: route.to_string(),
+    }
 }
 
 fn session_id_from_headers(headers: &HeaderMap) -> String {
@@ -492,10 +533,6 @@ fn spawn_stream_telemetry(persist: StreamPersistCtx, telemetry: StreamTelemetry,
     if records == 0 {
         return;
     }
-    let Some(handle) = tokio::runtime::Handle::try_current().ok() else {
-        tracing::warn!("no tokio runtime; dropping SSE stream telemetry persist");
-        return;
-    };
     let usage = telemetry.usage.unwrap_or_default();
     let input_tokens = i32::try_from(usage.input_tokens).unwrap_or(i32::MAX);
     let output_tokens = i32::try_from(usage.output_tokens).unwrap_or(i32::MAX);
@@ -504,6 +541,30 @@ fn spawn_stream_telemetry(persist: StreamPersistCtx, telemetry: StreamTelemetry,
         .ttft
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
 
+    crate::analytics::emit_request_completed(
+        &persist.analytics,
+        &persist.api_key_id.to_string(),
+        crate::analytics::request_completed_props(
+            persist.model.clone(),
+            persist.provider.clone(),
+            200,
+            true,
+            false,
+            persist.route_latency_ms.max(0) as u64,
+            usage.input_tokens,
+            usage.output_tokens,
+            cost_micros,
+            Some(persist.route.clone()),
+        ),
+    );
+
+    let Some(sink) = persist.sink.clone() else {
+        return;
+    };
+    let Some(handle) = tokio::runtime::Handle::try_current().ok() else {
+        tracing::warn!("no tokio runtime; dropping SSE stream telemetry persist");
+        return;
+    };
     handle.spawn(async move {
         let mut row = TelemetryRecord::request(
             persist.installation_id,
@@ -519,7 +580,7 @@ fn spawn_stream_telemetry(persist: StreamPersistCtx, telemetry: StreamTelemetry,
         row.output_tokens = output_tokens;
         row.cost_micros = cost_micros;
         row.status_code = Some(200);
-        if let Err(err) = persist.sink.record(row).await {
+        if let Err(err) = sink.record(row).await {
             tracing::warn!(error = %err, "failed to persist SSE stream telemetry");
         }
     });
@@ -550,12 +611,10 @@ fn estimate_stream_cost_micros(
 fn passthrough_byte_stream(
     upstream: ProviderByteStream,
     idle: Duration,
-    persist: Option<StreamPersistCtx>,
+    persist: StreamPersistCtx,
 ) -> impl Stream<Item = Result<Bytes, Infallible>> + Send {
     passthrough_with_persist(upstream, idle, move |_reason, telemetry, records| {
-        if let Some(ctx) = persist {
-            spawn_stream_telemetry(ctx, telemetry, records);
-        }
+        spawn_stream_telemetry(persist, telemetry, records);
     })
     .map(|item| {
         let out = match item {
@@ -569,7 +628,7 @@ fn passthrough_byte_stream(
 fn translate_byte_stream<P, F>(
     upstream: ProviderByteStream,
     idle: Duration,
-    persist: Option<StreamPersistCtx>,
+    persist: StreamPersistCtx,
     push: P,
     finish: F,
 ) -> impl Stream<Item = Result<Bytes, Infallible>> + Send
@@ -581,9 +640,7 @@ where
     // then translate frames for the client. Idle is enforced once upstream.
     let observed: Pin<Box<dyn Stream<Item = Result<Bytes, SseError>> + Send>> = Box::pin(
         passthrough_with_persist(upstream, idle, move |_reason, telemetry, records| {
-            if let Some(ctx) = persist {
-                spawn_stream_telemetry(ctx, telemetry, records);
-            }
+            spawn_stream_telemetry(persist, telemetry, records);
         }),
     );
     // Upstream idle already applied; use a large idle here so translate drain is not cut short.
@@ -717,6 +774,32 @@ fn proxy_success(
         header_map.insert(X_ROUTER_STRATEGY, value);
     }
     (StatusCode::OK, header_map, Json(body))
+}
+
+fn emit_nonstream_completed(
+    state: &AppState,
+    auth: &AuthContext,
+    model: &str,
+    provider: &str,
+    latency_ms: u64,
+    route: &str,
+) {
+    crate::analytics::emit_request_completed_for_auth(
+        &state.analytics,
+        auth,
+        crate::analytics::request_completed_props(
+            model,
+            provider,
+            200,
+            false,
+            false,
+            latency_ms,
+            0,
+            0,
+            0,
+            Some(route.to_string()),
+        ),
+    );
 }
 
 fn byok_from_headers(headers: &HeaderMap) -> Option<&str> {
@@ -964,6 +1047,7 @@ mod tests {
             routing: RouteServices::default(),
             providers,
             telemetry: Some(telemetry_dyn),
+            analytics: Arc::new(router_analytics::NoopEmitter),
         };
 
         TestEnv {
@@ -985,6 +1069,39 @@ mod tests {
     async fn body_text(response: axum::response::Response) -> String {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         String::from_utf8(bytes.to_vec()).expect("utf8")
+    }
+
+    #[tokio::test]
+    async fn emit_nonstream_completed_records_request_completed() {
+        let q = Arc::new(router_analytics::QueuedEmitter::new());
+        let state = AppState {
+            analytics: q.clone(),
+            ..AppState::default()
+        };
+        let auth = AuthContext {
+            installation_id: Uuid::from_u128(1),
+            installation_external_id: "ext".into(),
+            installation_name: "Test".into(),
+            api_key_id: Uuid::from_u128(99),
+            api_key_scope: "routing".into(),
+        };
+        emit_nonstream_completed(
+            &state,
+            &auth,
+            "gpt-4.1-mini",
+            "openai",
+            7,
+            "/v1/chat/completions",
+        );
+        let snap = q.snapshot().await;
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].name.as_str(), "request_completed");
+        assert_eq!(snap[0].properties["route"], "/v1/chat/completions");
+        assert_eq!(snap[0].properties["latency_ms"], 7);
+        assert_eq!(
+            snap[0].distinct_id,
+            router_analytics::hash_distinct_id(&auth.api_key_id.to_string())
+        );
     }
 
     #[tokio::test]

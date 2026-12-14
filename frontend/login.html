@@ -21,6 +21,11 @@
     </div>
   </div>
   <script>
+    function track(event, props) {
+      if (window.posthog && typeof window.posthog.capture === "function") {
+        window.posthog.capture(event, props || {});
+      }
+    }
     const form = document.getElementById("login-form");
     const flash = document.getElementById("flash");
     form.addEventListener("submit", async (event) => {
@@ -37,8 +42,10 @@
         flash.textContent = "Invalid password.";
         flash.className = "flash err";
         flash.hidden = false;
+        track("console_login_failed");
         return;
       }
+      track("console_login");
       window.location.href = "/ui";
     });
   </script>

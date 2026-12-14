@@ -19,6 +19,7 @@ router-config = { path = "../router-config" }
 router-core = { path = "../router-core" }
 router-db = { path = "../router-db" }
 router-providers = { path = "../router-providers" }
+router-analytics = { path = "../router-analytics" }
 router-telemetry = { path = "../router-telemetry" }
 router-ui = { path = "../router-ui" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "time"] }

@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{extract::State, http::StatusCode, Json};
+use router_analytics::{AnalyticsEmitter, NoopEmitter};
 use router_auth::{AuthStore, HasAuthStore};
 use router_db::DbPool;
 use router_providers::ProviderRegistry;
@@ -24,6 +25,8 @@ pub struct AppState {
     pub providers: Arc<ProviderRegistry>,
     /// Optional telemetry sink (in-memory for smoke; Postgres when `db` is set).
     pub telemetry: Option<Arc<dyn TelemetrySink>>,
+    /// PostHog product analytics (no-op when unset / disabled).
+    pub analytics: Arc<dyn AnalyticsEmitter>,
 }
 
 impl Default for AppState {
@@ -34,6 +37,7 @@ impl Default for AppState {
             routing: RouteServices::default(),
             providers: Arc::new(ProviderRegistry::empty()),
             telemetry: None,
+            analytics: Arc::new(NoopEmitter),
         }
     }
 }
@@ -48,6 +52,7 @@ impl AppState {
                 routing: RouteServices::default(),
                 providers: Arc::new(ProviderRegistry::empty()),
                 telemetry: None,
+                analytics: Arc::new(NoopEmitter),
             },
             None => Self::default(),
         }
