@@ -47,7 +47,7 @@ jobs:
           sccache --version
 
       - name: Cache sccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.SCCACHE_DIR }}
           key: sccache-nextest-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
@@ -128,7 +128,7 @@ jobs:
         run: cargo binstall -y "sccache@${SCCACHE_VERSION}"
 
       - name: Cache sccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.SCCACHE_DIR }}
           key: sccache-gates-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
@@ -259,7 +259,7 @@ jobs:
           sccache --version
 
       - name: Cache sccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.SCCACHE_DIR }}
           key: sccache-static-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
@@ -332,7 +332,7 @@ jobs:
 
       - name: Cache Z3
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/solum-z3
           key: z3-${{ env.Z3_VERSION }}-${{ env.Z3_ZIP_SHA256 }}-${{ runner.os }}

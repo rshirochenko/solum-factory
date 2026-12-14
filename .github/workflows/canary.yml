@@ -90,7 +90,7 @@ jobs:
           shared-key: canary
 
       - name: Cache Kani installer + toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.kani
