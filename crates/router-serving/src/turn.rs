@@ -165,60 +165,75 @@ impl<S: Strategy> TurnRouter<S> {
             return Ok(None);
         };
 
-        let loaded = self.pin_store.get(session_key, &turn.pin_role).await?;
-        tla_pin_event(
-            "Load",
-            loaded.as_ref().map(|p| p.turn_count as i64).unwrap_or(-1),
-            loaded.is_some(),
-        );
-        let Some(mut pin) = loaded else {
-            return Ok(None);
-        };
-
-        if !pin.is_fresh(turn.now) {
-            debug!(model = %pin.model, "session pin expired; treating as missing");
-            tla_pin_event("Decide", pin.turn_count as i64, true);
-            return Ok(None);
-        }
-
-        if !self.pin_still_servable(turn, &pin) {
-            debug!(
-                model = %pin.model,
-                provider = %pin.provider,
-                "session pin ineligible; invalidating"
+        // Compare-and-swap refresh (TLA SessionPin UseCompareAndSwap): on a lost race,
+        // retry get→decide→CAS so turn_count increments are not lost to LWW upsert.
+        const MAX_CAS_ATTEMPTS: u32 = 32;
+        for _ in 0..MAX_CAS_ATTEMPTS {
+            let loaded = self.pin_store.get(session_key, &turn.pin_role).await?;
+            tla_pin_event(
+                "Load",
+                loaded.as_ref().map(|p| p.turn_count as i64).unwrap_or(-1),
+                loaded.is_some(),
             );
-            tla_pin_event("MarkIneligible", pin.turn_count as i64, true);
+            let Some(mut pin) = loaded else {
+                return Ok(None);
+            };
+
+            if !pin.is_fresh(turn.now) {
+                debug!(model = %pin.model, "session pin expired; treating as missing");
+                tla_pin_event("Decide", pin.turn_count as i64, true);
+                return Ok(None);
+            }
+
+            if !self.pin_still_servable(turn, &pin) {
+                debug!(
+                    model = %pin.model,
+                    provider = %pin.provider,
+                    "session pin ineligible; invalidating"
+                );
+                tla_pin_event("MarkIneligible", pin.turn_count as i64, true);
+                tla_pin_event("Decide", pin.turn_count as i64, true);
+                self.pin_store.delete(session_key, &turn.pin_role).await?;
+                tla_pin_event("DeletePin", 0, false);
+                *pin_dropped = true;
+                return Ok(None);
+            }
+
+            let seen = pin.turn_count;
+            pin.touch(turn.now, turn.pin_ttl);
             tla_pin_event("Decide", pin.turn_count as i64, true);
-            self.pin_store.delete(session_key, &turn.pin_role).await?;
-            tla_pin_event("DeletePin", 0, false);
-            *pin_dropped = true;
-            return Ok(None);
+            if self.pin_store.compare_and_swap(pin.clone(), seen).await? {
+                tla_pin_event("Upsert", pin.turn_count as i64, true);
+                return Ok(Some(Decision {
+                    provider: pin.provider.clone(),
+                    model: pin.model.clone(),
+                    effort: pin.effort.clone(),
+                    reason: "session_pin".into(),
+                    metadata: Some(RoutingMetadata {
+                        strategy: Some(if pin.strategy.is_empty() {
+                            "session_pin".into()
+                        } else {
+                            pin.strategy.clone()
+                        }),
+                        policy_group: None,
+                        paired_model: None,
+                        paired_provider: None,
+                        candidate_models: turn.request.candidates.models.clone(),
+                    }),
+                }));
+            }
+            // CAS lost: emit Upsert for the Spec's failed-CAS step (pc→idle,
+            // store unchanged), then retry from Load.
+            let after = self.pin_store.get(session_key, &turn.pin_role).await?;
+            tla_pin_event(
+                "Upsert",
+                after.as_ref().map(|p| p.turn_count as i64).unwrap_or(0),
+                after.is_some(),
+            );
         }
 
-        let seen = pin.turn_count;
-        pin.touch(turn.now, turn.pin_ttl);
-        tla_pin_event("Decide", pin.turn_count as i64, true);
-        self.pin_store.upsert(pin.clone()).await?;
-        tla_pin_event("Upsert", pin.turn_count as i64, true);
-        let _ = seen;
-
-        Ok(Some(Decision {
-            provider: pin.provider.clone(),
-            model: pin.model.clone(),
-            effort: pin.effort.clone(),
-            reason: "session_pin".into(),
-            metadata: Some(RoutingMetadata {
-                strategy: Some(if pin.strategy.is_empty() {
-                    "session_pin".into()
-                } else {
-                    pin.strategy.clone()
-                }),
-                policy_group: None,
-                paired_model: None,
-                paired_provider: None,
-                candidate_models: turn.request.candidates.models.clone(),
-            }),
-        }))
+        debug!("sticky pin CAS exhausted; falling through to strategy");
+        Ok(None)
     }
 
     fn pin_still_servable(&self, turn: &TurnRequest, pin: &SessionPin) -> bool {

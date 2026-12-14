@@ -460,3 +460,68 @@ async fn enabled_providers_drop_ineligible_pin() {
     assert_eq!(strategy.call_count(), 1);
     assert_eq!(decision.model(), "gpt-4.1-mini");
 }
+
+/// Regression for TLA finding #41: concurrent sticky hits must not lose turn_count
+/// increments under the old get→touch→LWW upsert race.
+#[tokio::test]
+async fn concurrent_sticky_hits_preserve_turn_count() {
+    let (router, strategy, pins) = router_with(CountingStrategy::prefer_expensive());
+    let key = [9u8; 16];
+    seed_pin(&pins, key, "claude-haiku-4-5", "anthropic").await;
+
+    let router = Arc::new(router);
+    const WORKERS: i32 = 8;
+    let mut handles = Vec::with_capacity(WORKERS as usize);
+    for _ in 0..WORKERS {
+        let router = Arc::clone(&router);
+        handles.push(tokio::spawn(async move {
+            let decision = router.route_turn(base_turn(Some(key))).await.unwrap();
+            assert!(decision.sticky_hit);
+            assert_eq!(decision.model(), "claude-haiku-4-5");
+        }));
+    }
+    for handle in handles {
+        handle.await.unwrap();
+    }
+
+    assert_eq!(strategy.call_count(), 0);
+    let loaded = pins
+        .get(&key, SessionPin::DEFAULT_ROLE)
+        .await
+        .unwrap()
+        .expect("pin present");
+    assert_eq!(
+        loaded.turn_count,
+        1 + WORKERS,
+        "CAS sticky refresh must retain every concurrent turn_count increment"
+    );
+}
+
+/// Stale in-flight refresh must not resurrect a pin deleted for ineligibility.
+#[tokio::test]
+async fn sticky_cas_does_not_resurrect_deleted_pin() {
+    let pins = Arc::new(MemorySessionPinStore::new());
+    let key = [10u8; 16];
+    seed_pin(&pins, key, "claude-haiku-4-5", "anthropic").await;
+
+    let mut pin = pins
+        .get(&key, SessionPin::DEFAULT_ROLE)
+        .await
+        .unwrap()
+        .expect("seeded");
+    let seen = pin.turn_count;
+    pin.touch(Utc::now(), DEFAULT_PIN_TTL);
+
+    pins.delete(&key, SessionPin::DEFAULT_ROLE).await.unwrap();
+    assert!(
+        !pins.compare_and_swap(pin, seen).await.unwrap(),
+        "CAS after delete must fail"
+    );
+    assert!(
+        pins.get(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .unwrap()
+            .is_none(),
+        "deleted pin must stay gone"
+    );
+}

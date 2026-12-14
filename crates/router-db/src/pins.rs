@@ -134,6 +134,57 @@ impl SessionPinStore for PostgresSessionPinStore {
         Ok(())
     }
 
+    async fn compare_and_swap(
+        &self,
+        pin: SessionPin,
+        expected_turn_count: i32,
+    ) -> Result<bool, CoreError> {
+        // UPDATE-only: never INSERT, so a racing refresh cannot resurrect a deleted pin.
+        let result = sqlx::query(
+            r#"
+            UPDATE router.session_pins SET
+              installation_id = $3,
+              pinned_provider = $4,
+              pinned_model = $5,
+              pinned_effort = $6,
+              decision_reason = $7,
+              routing_strategy = $8,
+              policy_group = $9,
+              turn_count = $10,
+              pinned_until = $11,
+              last_seen_at = $12,
+              last_served_model = $13,
+              has_ever_switched = $14,
+              paired_provider = $15,
+              paired_model = $16
+            WHERE session_key = $1
+              AND role = $2
+              AND turn_count = $17
+            "#,
+        )
+        .bind(pin.session_key.as_slice())
+        .bind(&pin.role)
+        .bind(SqlxUuid::from_bytes(*pin.installation_id.as_bytes()))
+        .bind(&pin.provider)
+        .bind(&pin.model)
+        .bind(&pin.effort)
+        .bind(&pin.reason)
+        .bind(&pin.strategy)
+        .bind(&pin.policy_group)
+        .bind(pin.turn_count)
+        .bind(utc_to_naive(pin.pinned_until))
+        .bind(utc_to_naive(pin.last_seen_at))
+        .bind(&pin.last_served_model)
+        .bind(pin.has_ever_switched)
+        .bind(&pin.paired_provider)
+        .bind(&pin.paired_model)
+        .bind(expected_turn_count)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db)?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn delete(
         &self,
         session_key: &[u8; SESSION_KEY_LEN],
@@ -217,6 +268,25 @@ where
         self.inner.upsert(pin.clone()).await?;
         self.cache.insert(key, Some(pin)).await;
         Ok(())
+    }
+
+    async fn compare_and_swap(
+        &self,
+        pin: SessionPin,
+        expected_turn_count: i32,
+    ) -> Result<bool, CoreError> {
+        let key = Self::cache_key(&pin.session_key, &pin.role);
+        let applied = self
+            .inner
+            .compare_and_swap(pin.clone(), expected_turn_count)
+            .await?;
+        if applied {
+            self.cache.insert(key, Some(pin)).await;
+        } else {
+            // Drop stale positive cache so the next get reloads after a lost race / delete.
+            self.cache.invalidate(&key).await;
+        }
+        Ok(applied)
     }
 
     async fn delete(
@@ -426,5 +496,135 @@ mod tests {
             .bind(installation_id)
             .execute(&pool)
             .await;
+    }
+
+    /// Regression for TLA finding #41 against real Postgres CAS UPDATE semantics.
+    #[tokio::test]
+    async fn postgres_concurrent_cas_preserves_turn_count_when_available() {
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            eprintln!("skipping postgres pin CAS concurrency: DATABASE_URL unset");
+            return;
+        };
+
+        let pool = crate::connect_and_migrate(&url).await.expect("migrate");
+        let installation_id = SqlxUuid::new_v4();
+        sqlx::query(
+            r#"
+            INSERT INTO router.model_router_installations (id, external_id, name)
+            VALUES ($1, $2, $3)
+            "#,
+        )
+        .bind(installation_id)
+        .bind(format!("pin-cas-{}", installation_id))
+        .bind("pin-cas")
+        .execute(&pool)
+        .await
+        .expect("seed installation");
+
+        let store = Arc::new(PostgresSessionPinStore::new(pool.clone()));
+        let key = [12u8; 16];
+        let now = Utc::now();
+        let pin = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: Uuid::from_bytes(*installation_id.as_bytes()),
+            provider: "anthropic".into(),
+            model: "claude-haiku-4-5".into(),
+            reason: "pg-cas".into(),
+            strategy: "stub".into(),
+            now,
+            ttl: DEFAULT_PIN_TTL,
+        });
+        store.upsert(pin).await.expect("seed pin");
+
+        const WORKERS: i32 = 12;
+        let mut handles = Vec::with_capacity(WORKERS as usize);
+        for _ in 0..WORKERS {
+            let store = Arc::clone(&store);
+            handles.push(tokio::spawn(async move {
+                loop {
+                    let Some(mut current) = store
+                        .get(&key, SessionPin::DEFAULT_ROLE)
+                        .await
+                        .expect("get")
+                    else {
+                        return;
+                    };
+                    let seen = current.turn_count;
+                    current.touch(now, DEFAULT_PIN_TTL);
+                    if store.compare_and_swap(current, seen).await.expect("cas") {
+                        return;
+                    }
+                }
+            }));
+        }
+        for handle in handles {
+            handle.await.expect("join");
+        }
+
+        let final_count = store
+            .get(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .expect("get")
+            .expect("present")
+            .turn_count;
+        assert_eq!(final_count, 1 + WORKERS);
+
+        // Deleted pin must not be resurrected by a stale CAS.
+        store
+            .delete(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .expect("delete");
+        let mut stale = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: Uuid::from_bytes(*installation_id.as_bytes()),
+            provider: "anthropic".into(),
+            model: "claude-haiku-4-5".into(),
+            reason: "stale".into(),
+            strategy: "stub".into(),
+            now,
+            ttl: DEFAULT_PIN_TTL,
+        });
+        stale.touch(now, DEFAULT_PIN_TTL);
+        assert!(!store
+            .compare_and_swap(stale, final_count)
+            .await
+            .expect("cas after delete"));
+        assert!(store
+            .get(&key, SessionPin::DEFAULT_ROLE)
+            .await
+            .expect("get")
+            .is_none());
+
+        let _ = sqlx::query("DELETE FROM router.model_router_installations WHERE id = $1")
+            .bind(installation_id)
+            .execute(&pool)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn cached_compare_and_swap_invalidates_on_loss() {
+        let inner = MemorySessionPinStore::new();
+        let store = CachedSessionPinStore::with_capacity(inner, 64);
+        let key = [13u8; 16];
+        let now = Utc::now();
+        let pin = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: Uuid::nil(),
+            provider: "openai".into(),
+            model: "gpt-5-mini".into(),
+            reason: "cache-cas".into(),
+            strategy: "stub".into(),
+            now,
+            ttl: DEFAULT_PIN_TTL,
+        });
+        store.upsert(pin.clone()).await.unwrap();
+        let _ = store.get(&key, SessionPin::DEFAULT_ROLE).await.unwrap();
+        assert!(store.cache_contains(&key, SessionPin::DEFAULT_ROLE));
+
+        let mut stale = pin.clone();
+        stale.touch(now, DEFAULT_PIN_TTL);
+        // Wrong expected count → lose CAS and invalidate cache.
+        assert!(!store.compare_and_swap(stale, 99).await.unwrap());
+        assert!(!store.cache_contains(&key, SessionPin::DEFAULT_ROLE));
     }
 }
