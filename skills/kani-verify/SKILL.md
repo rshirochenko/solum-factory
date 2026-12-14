@@ -29,7 +29,7 @@ then runs every covered package with `-Z function-contracts` and
 Harnesses + covered helpers last confirmed at:
 
 ```
-SYNC_COMMIT: 3b92dd80914a89a1e6a2e99965e2e1d5362df1b4
+SYNC_COMMIT: 2a22936c6e3043f59aea4d2aade794ee688e359f
 ```
 
 Move `SYNC_COMMIT` forward **only after** covered functions and harnesses still
