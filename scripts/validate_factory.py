@@ -380,6 +380,10 @@ def main() -> int:
                         "x-pstack.formalVerification.tool.sha256: required 64-char hex"
                     )
 
+    fuzz_skill = x_pstack.get("fuzzVerifySkill")
+    if fuzz_skill and not (ROOT / fuzz_skill / "SKILL.md").is_file():
+        errors.append(f"x-pstack.fuzzVerifySkill: missing {fuzz_skill}/SKILL.md")
+
     # Upstream sync (weave-os/router → Solum): state file, skill, checker, Gate models.
     upstream = x_pstack.get("upstreamSync")
     if upstream is not None:

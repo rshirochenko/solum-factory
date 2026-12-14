@@ -125,11 +125,14 @@ fn parse_frame(raw: &[u8]) -> Result<SseFrame, SseError> {
             continue;
         }
         if let Some(rest) = line.strip_prefix(':') {
-            comments.push(rest.trim_start().to_string());
+            // SSE: at most one leading U+0020 after the field name / colon.
+            let value = rest.strip_prefix(' ').unwrap_or(rest);
+            comments.push(value.to_string());
             continue;
         }
         if let Some(rest) = line.strip_prefix("event:") {
-            event = Some(rest.trim_start().to_string());
+            let value = rest.strip_prefix(' ').unwrap_or(rest);
+            event = Some(value.to_string());
             continue;
         }
         if let Some(rest) = line.strip_prefix("data:") {
@@ -241,6 +244,20 @@ mod tests {
         let frames = p.push(b": keepalive\n\n").unwrap();
         assert!(frames[0].is_comment_only());
         assert_eq!(frames[0].comments, vec!["keepalive".to_string()]);
+    }
+
+    #[test]
+    fn strips_only_one_leading_space_on_fields() {
+        // proptest: encode(" ") / comment " " must round-trip (SSE strips one U+0020 only).
+        let bytes = encode_frame(Some(" "), "");
+        let mut p = SseParser::new();
+        let frames = p.push(&bytes).unwrap();
+        assert_eq!(frames[0].event.as_deref(), Some(" "));
+        assert_eq!(frames[0].data, "");
+
+        let comment_bytes = encode_comment(" ");
+        let frames = p.push(&comment_bytes).unwrap();
+        assert_eq!(frames[0].comments, vec![" ".to_string()]);
     }
 
     #[test]

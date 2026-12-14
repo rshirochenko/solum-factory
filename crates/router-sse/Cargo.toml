@@ -21,6 +21,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "time"] }
 
 [dev-dependencies]
+proptest.workspace = true
 router-tla-trace = { path = "../router-tla-trace", features = ["enabled"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tempfile = "3"
