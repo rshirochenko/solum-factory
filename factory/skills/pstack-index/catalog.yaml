@@ -3,8 +3,8 @@ source: https://github.com/cursor/plugins/tree/main/pstack
 embeddedAt: skills/pstack
 counts:
   principles: 24
-  utilities: 36
-  total: 60
+  utilities: 37
+  total: 61
 blueprintFlow:
 - spec
 - gate
@@ -271,6 +271,11 @@ utilities:
   name: bro
   path: skills/pstack/bro
   description: Restate the last message in plain human language, with no jargon.
+- id: codemod
+  name: codemod
+  path: skills/codemod
+  description: ast-grep and syn codemods for ProviderId/ModelId on Decision and SessionPin. See
+    factory/docs/CODEBASE_SHAPE.md and x-pstack.codebaseShape checks.
 - id: correct
   name: correct
   path: skills/pstack/correct

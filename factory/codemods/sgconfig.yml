@@ -1,0 +1,3 @@
+# ast-grep project config for Solum router domain-id guards (Issue #64).
+ruleDirs:
+  - rules

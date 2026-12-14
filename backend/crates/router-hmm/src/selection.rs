@@ -145,7 +145,7 @@ pub fn select_arm(
     for (index, (model, binding, _)) in pool.iter().enumerate() {
         let components = score_components(model, &binding.price, facts, quality_bias, max_price);
         let arm = ScoredArm {
-            provider: binding.provider.clone(),
+            provider: binding.provider.to_string(),
             model: model.id.clone(),
             effort: effort_for(facts.complexity),
             score: components.total,

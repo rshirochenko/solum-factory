@@ -111,7 +111,7 @@ impl Strategy for CountingStrategy {
                 }
             };
             if replace {
-                best = Some((binding.provider.clone(), model.id.clone(), cost));
+                best = Some((binding.provider.to_string(), model.id.clone(), cost));
             }
         }
 
@@ -333,7 +333,7 @@ async fn cost_gate_budget_caps_expensive_models() {
     // Tiny budget: only nano-class arms (~0.10/0.40 per 1M) survive.
     turn.cost = CostGatePolicy {
         cost_sensitivity: 0.0,
-        budget_micros: Some(500), // 0.0005 USD for 1k in + 500 out
+        budget_micros: Some(router_core::UsdMicros::from_raw(500)), // 0.0005 USD for 1k in + 500 out
         estimated_input_tokens: 1_000,
         estimated_output_tokens: 500,
         escalation_floor: Tier::Unknown,

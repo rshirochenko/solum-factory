@@ -171,8 +171,8 @@ impl WorkerRouting {
 impl From<(Decision, u64)> for RouteResponse {
     fn from((decision, route_latency_ms): (Decision, u64)) -> Self {
         Self {
-            provider: decision.provider,
-            model: decision.model,
+            provider: decision.provider.into_inner(),
+            model: decision.model.into_inner(),
             effort: decision.effort,
             reason: decision.reason,
             route_latency_ms,
@@ -274,11 +274,11 @@ fn build_domain_request(body: &RouteBody, catalog: &dyn router_core::Catalog) ->
 
     RouteRequest {
         candidates,
-        force_model,
+        force_model: force_model.map(Into::into),
         has_tools: require_tools,
         has_images: require_images,
         skip_session_pin: true,
-        preferred_provider: body.preferred_provider.clone(),
+        preferred_provider: body.preferred_provider.clone().map(Into::into),
         session_pin: None,
     }
 }

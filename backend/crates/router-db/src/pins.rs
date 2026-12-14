@@ -114,8 +114,8 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(pin.session_key.as_slice())
         .bind(&pin.role)
         .bind(installation_id)
-        .bind(&pin.provider)
-        .bind(&pin.model)
+        .bind(pin.provider.as_str())
+        .bind(pin.model.as_str())
         .bind(&pin.effort)
         .bind(&pin.reason)
         .bind(&pin.strategy)
@@ -124,10 +124,10 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(utc_to_naive(pin.pinned_until))
         .bind(utc_to_naive(pin.first_pinned_at))
         .bind(utc_to_naive(pin.last_seen_at))
-        .bind(&pin.last_served_model)
+        .bind(pin.last_served_model.as_str())
         .bind(pin.has_ever_switched)
-        .bind(&pin.paired_provider)
-        .bind(&pin.paired_model)
+        .bind(pin.paired_provider.as_str())
+        .bind(pin.paired_model.as_str())
         .execute(&self.pool)
         .await
         .map_err(map_db)?;
@@ -167,8 +167,8 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(pin.session_key.as_slice())
         .bind(&pin.role)
         .bind(SqlxUuid::from_bytes(*pin.installation_id.as_bytes()))
-        .bind(&pin.provider)
-        .bind(&pin.model)
+        .bind(pin.provider.as_str())
+        .bind(pin.model.as_str())
         .bind(&pin.effort)
         .bind(&pin.reason)
         .bind(&pin.strategy)
@@ -176,10 +176,10 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(pin.turn_count)
         .bind(utc_to_naive(pin.pinned_until))
         .bind(utc_to_naive(pin.last_seen_at))
-        .bind(&pin.last_served_model)
+        .bind(pin.last_served_model.as_str())
         .bind(pin.has_ever_switched)
-        .bind(&pin.paired_provider)
-        .bind(&pin.paired_model)
+        .bind(pin.paired_provider.as_str())
+        .bind(pin.paired_model.as_str())
         .bind(expected_turn_count)
         .bind(utc_to_naive(pin.first_pinned_at))
         .execute(&self.pool)
@@ -240,8 +240,8 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(pin.session_key.as_slice())
         .bind(&pin.role)
         .bind(installation_id)
-        .bind(&pin.provider)
-        .bind(&pin.model)
+        .bind(pin.provider.as_str())
+        .bind(pin.model.as_str())
         .bind(&pin.effort)
         .bind(&pin.reason)
         .bind(&pin.strategy)
@@ -250,10 +250,10 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(utc_to_naive(pin.pinned_until))
         .bind(utc_to_naive(pin.first_pinned_at))
         .bind(utc_to_naive(pin.last_seen_at))
-        .bind(&pin.last_served_model)
+        .bind(pin.last_served_model.as_str())
         .bind(pin.has_ever_switched)
-        .bind(&pin.paired_provider)
-        .bind(&pin.paired_model)
+        .bind(pin.paired_provider.as_str())
+        .bind(pin.paired_model.as_str())
         .bind(utc_to_naive(now))
         .execute(&self.pool)
         .await
@@ -426,8 +426,8 @@ impl SessionPinRow {
             session_key,
             role: self.role,
             installation_id: Uuid::from_bytes(*self.installation_id.as_bytes()),
-            provider: self.pinned_provider,
-            model: self.pinned_model,
+            provider: self.pinned_provider.into(),
+            model: self.pinned_model.into(),
             effort: self.pinned_effort,
             reason: self.decision_reason,
             strategy: self.routing_strategy,
@@ -437,10 +437,10 @@ impl SessionPinRow {
             first_pinned_at: naive_to_utc(self.first_pinned_at),
             last_seen_at: naive_to_utc(self.last_seen_at),
             last_output_tokens: self.last_output_tokens,
-            last_served_model: self.last_served_model,
+            last_served_model: self.last_served_model.into(),
             has_ever_switched: self.has_ever_switched,
-            paired_provider: self.paired_provider,
-            paired_model: self.paired_model,
+            paired_provider: self.paired_provider.into(),
+            paired_model: self.paired_model.into(),
         }
     }
 }

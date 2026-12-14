@@ -3,7 +3,9 @@
 //! Raise case count with `PROPTEST_CASES` (default 256).
 
 use proptest::prelude::*;
-use router_core::{filter_candidates, Catalog, FilterRequest, Request, StaticCatalog, Tier};
+use router_core::{
+    filter_candidates, Catalog, FilterRequest, Request, StaticCatalog, Tier, UsdMicros,
+};
 use router_serving::{
     apply_cost_gate, AttemptError, CostGatePolicy, FailoverClass, FailoverPolicy, TurnRequest,
 };
@@ -36,7 +38,7 @@ fn policy_strategy() -> impl Strategy<Value = CostGatePolicy> {
                 CostGatePolicy {
                     cost_sensitivity,
                     escalation_floor,
-                    budget_micros,
+                    budget_micros: budget_micros.map(UsdMicros::from_raw),
                     estimated_input_tokens,
                     estimated_output_tokens,
                 }
@@ -71,7 +73,11 @@ proptest! {
                 let binding = model.binding_preferring(None).expect("binding");
                 let estimate = binding.price.input_cost_micros(policy.estimated_input_tokens)
                     + binding.price.output_cost_micros(policy.estimated_output_tokens);
-                prop_assert!(estimate <= budget, "model {id} estimate {estimate} > budget {budget}");
+                prop_assert!(
+                    estimate <= budget.as_i64(),
+                    "model {id} estimate {estimate} > budget {}",
+                    budget.as_i64()
+                );
             }
         }
     }

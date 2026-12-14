@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
 use router_core::{
-    Candidates, Decision, Request, SessionPin, Tier, DEFAULT_PIN_TTL, SESSION_KEY_LEN,
+    Candidates, Decision, Request, SessionPin, Tier, UsdMicros, DEFAULT_PIN_TTL, SESSION_KEY_LEN,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -13,7 +13,7 @@ pub struct CostGatePolicy {
     /// 0.0..=1.0 — higher prefers cheaper eligible arms.
     pub cost_sensitivity: f64,
     /// Optional hard cap on estimated turn cost (USD micros).
-    pub budget_micros: Option<i64>,
+    pub budget_micros: Option<UsdMicros>,
     /// Tokens used to estimate cost against budget / ranking.
     pub estimated_input_tokens: i64,
     pub estimated_output_tokens: i64,
@@ -138,7 +138,7 @@ mod tests {
         }
         .applies());
         assert!(CostGatePolicy {
-            budget_micros: Some(1),
+            budget_micros: Some(UsdMicros::from_raw(1)),
             ..CostGatePolicy::default()
         }
         .applies());

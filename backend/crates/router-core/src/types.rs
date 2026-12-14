@@ -1,25 +1,26 @@
 use serde::{Deserialize, Serialize};
 
 use crate::candidates::Candidates;
+use crate::ids::{ModelId, ProviderId};
 use crate::session_pin::SessionPin;
 
 /// Ingress routing request (domain shape; fields grow with later issues).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Request {
     pub candidates: Candidates,
-    pub force_model: Option<String>,
+    pub force_model: Option<ModelId>,
     pub has_tools: bool,
     pub has_images: bool,
     pub skip_session_pin: bool,
-    pub preferred_provider: Option<String>,
+    pub preferred_provider: Option<ProviderId>,
     pub session_pin: Option<SessionPin>,
 }
 
 /// Strategy routing decision.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Decision {
-    pub provider: String,
-    pub model: String,
+    pub provider: ProviderId,
+    pub model: ModelId,
     pub effort: String,
     pub reason: String,
     pub metadata: Option<RoutingMetadata>,
@@ -27,8 +28,8 @@ pub struct Decision {
 
 impl Decision {
     pub fn new(
-        provider: impl Into<String>,
-        model: impl Into<String>,
+        provider: impl Into<ProviderId>,
+        model: impl Into<ModelId>,
         reason: impl Into<String>,
     ) -> Self {
         Self {

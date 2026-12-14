@@ -11,9 +11,59 @@
 //! upstream stream/body has already been forwarded.
 
 use std::future::Future;
+use std::marker::PhantomData;
 
-use router_core::{Catalog, Decision, RoutingMetadata};
+use router_core::{Catalog, Decision, ModelId, ProviderId, RoutingMetadata};
 use thiserror::Error;
+
+/// Marker: no client-visible byte has been committed — failover is allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct PreCommit;
+
+/// Marker: at least one client-visible byte was committed — failover forbidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Committed;
+
+/// Typestate gate for the pre-first-byte failover boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FailoverGate<P> {
+    _phase: PhantomData<P>,
+}
+
+impl FailoverGate<PreCommit> {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            _phase: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub const fn may_failover(&self) -> bool {
+        true
+    }
+
+    /// Transition to the committed phase (illegal to switch candidates after).
+    #[must_use]
+    pub const fn commit(self) -> FailoverGate<Committed> {
+        FailoverGate {
+            _phase: PhantomData,
+        }
+    }
+}
+
+impl Default for FailoverGate<PreCommit> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FailoverGate<Committed> {
+    #[must_use]
+    pub const fn may_failover(&self) -> bool {
+        false
+    }
+}
 
 /// Default maximum dispatch attempts (primary + fallbacks + rescue).
 pub const DEFAULT_MAX_FAILOVER_ATTEMPTS: usize = 3;
@@ -175,8 +225,8 @@ impl From<AttemptError> for AttemptFailure {
 /// One recorded dispatch attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailoverAttempt {
-    pub model: String,
-    pub provider: String,
+    pub model: ModelId,
+    pub provider: ProviderId,
     pub ok: bool,
     pub status: Option<u16>,
     pub error: Option<String>,
@@ -187,7 +237,7 @@ pub struct FailoverAttempt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailoverTrace {
     pub attempts: Vec<FailoverAttempt>,
-    pub failed_models: Vec<String>,
+    pub failed_models: Vec<ModelId>,
     /// True when the winning decision was the dedicated rescue candidate.
     pub rescued: bool,
     pub decision: Decision,
@@ -232,7 +282,7 @@ impl FailoverPlan {
         let mut out = Vec::new();
         let mut seen = Vec::new();
         let push = |out: &mut Vec<(Decision, bool)>,
-                    seen: &mut Vec<(String, String)>,
+                    seen: &mut Vec<(router_core::ProviderId, router_core::ModelId)>,
                     decision: Decision,
                     rescued: bool| {
             let key = (decision.provider.clone(), decision.model.clone());
@@ -270,7 +320,7 @@ pub fn build_failover_plan(
     let mut same_provider = Vec::new();
 
     for model_id in candidate_models {
-        if model_id == &primary.model {
+        if model_id == primary.model.as_str() {
             continue;
         }
         let Some(model) = catalog.by_id(model_id) else {
@@ -281,7 +331,7 @@ pub fn build_failover_plan(
         };
         let decision = Decision {
             provider: binding.provider.clone(),
-            model: model.id.clone(),
+            model: model.id.clone().into(),
             effort: primary.effort.clone(),
             reason: format!("failover:{}", primary.reason),
             metadata: Some(RoutingMetadata {
@@ -307,7 +357,7 @@ pub fn build_failover_plan(
         let binding = model.binding_preferring(preferred_provider)?;
         Some(Decision {
             provider: binding.provider.clone(),
-            model: model.id.clone(),
+            model: model.id.clone().into(),
             effort: primary.effort.clone(),
             reason: format!("rescue:{}", primary.reason),
             metadata: Some(RoutingMetadata {
@@ -333,27 +383,27 @@ pub enum FailoverError {
     #[error("failover exhausted after {attempts} attempt(s); last error: {last_error}")]
     Exhausted {
         attempts: usize,
-        failed_models: Vec<String>,
+        failed_models: Vec<ModelId>,
         last_error: AttemptError,
     },
 
     #[error("non-retryable upstream error on {model}: {error}")]
     NonRetryable {
-        model: String,
-        provider: String,
+        model: ModelId,
+        provider: ProviderId,
         error: AttemptError,
         attempts: usize,
-        failed_models: Vec<String>,
+        failed_models: Vec<ModelId>,
     },
 
     /// First byte was committed; candidate switching is forbidden.
     #[error("failover forbidden after first byte committed on {model}: {error}")]
     Committed {
-        model: String,
-        provider: String,
+        model: ModelId,
+        provider: ProviderId,
         error: AttemptError,
         attempts: usize,
-        failed_models: Vec<String>,
+        failed_models: Vec<ModelId>,
     },
 
     #[error("failover plan has no candidates")]
@@ -370,7 +420,7 @@ impl FailoverError {
         }
     }
 
-    pub fn failed_models(&self) -> &[String] {
+    pub fn failed_models(&self) -> &[ModelId] {
         match self {
             Self::Exhausted { failed_models, .. }
             | Self::NonRetryable { failed_models, .. }
@@ -429,6 +479,8 @@ impl FailoverExecutor {
         let mut last_error: Option<AttemptError> = None;
 
         let mut attempt_idx: usize = 0;
+        // Typestate starts PreCommit; `gate.commit()` records the first-byte boundary.
+        let gate = FailoverGate::<PreCommit>::new();
         let mut first_byte_committed = false;
         let mut switched_after_commit = false;
 
@@ -450,7 +502,9 @@ impl FailoverExecutor {
                         error: None,
                         rescued: is_rescue,
                     });
+                    let _committed_gate = gate.commit();
                     first_byte_committed = true;
+                    debug_assert!(!_committed_gate.may_failover());
                     tla_failover_dispatch(
                         "success",
                         attempt_idx,
@@ -652,6 +706,14 @@ mod tests {
 
     fn decision(provider: &str, model: &str) -> Decision {
         Decision::new(provider, model, "test")
+    }
+
+    #[test]
+    fn failover_gate_typestate_blocks_after_commit() {
+        let pre = FailoverGate::<PreCommit>::new();
+        assert!(pre.may_failover());
+        let committed = pre.commit();
+        assert!(!committed.may_failover());
     }
 
     #[test]
