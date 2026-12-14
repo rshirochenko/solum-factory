@@ -1,8 +1,8 @@
 diff --git a/backend/crates/router-core/src/catalog.rs b/backend/crates/router-core/src/catalog.rs
-index a446b81..fbc3645 100644
+index e92ab8e..d399410 100644
 --- a/backend/crates/router-core/src/catalog.rs
 +++ b/backend/crates/router-core/src/catalog.rs
-@@ -84,7 +84,8 @@ pub fn usd_to_micros(usd: f64) -> i64 {
+@@ -101,7 +101,8 @@ pub fn usd_to_micros(usd: f64) -> i64 {
  #[cfg_attr(kani, kani::requires(a >= 0 && b >= 0))]
  #[cfg_attr(kani, kani::ensures(|result| *result >= 0))]
  pub fn add_cost_micros(a: i64, b: i64) -> i64 {
@@ -13,13 +13,13 @@ index a446b81..fbc3645 100644
  
  /// One upstream binding for a catalog model.
 diff --git a/backend/crates/router-serving/src/cost_gate.rs b/backend/crates/router-serving/src/cost_gate.rs
-index 9df8257..a53a32a 100644
+index 1e59687..76b6651 100644
 --- a/backend/crates/router-serving/src/cost_gate.rs
 +++ b/backend/crates/router-serving/src/cost_gate.rs
-@@ -67,11 +67,8 @@ pub fn apply_cost_gate(
+@@ -69,11 +69,8 @@ pub fn apply_cost_gate(
              }
          }
-         let estimate = estimate_turn_cost_micros(&binding.price, policy);
+         let estimate = estimate_turn_cost(&binding.price, policy);
 -        if let Some(budget) = policy.budget_micros {
 -            if estimate > budget {
 -                continue;
