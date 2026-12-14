@@ -557,6 +557,126 @@ def main() -> int:
                             )
 
     # Static analysis: Clippy/ast-grep/DAG/machete gates (no Node; no cargo-deny dupe).
+
+    # Design-by-contract + SMT routing-config + statecharts (Z3 binary; no Node).
+    dbc = x_pstack.get("designByContract")
+    if dbc is None:
+        errors.append("x-pstack.designByContract: required")
+    elif not isinstance(dbc, dict):
+        errors.append("x-pstack.designByContract: must be a mapping")
+    else:
+        skill = dbc.get("skill")
+        if not skill or not (ROOT / skill / "SKILL.md").is_file():
+            errors.append(
+                f"x-pstack.designByContract.skill: missing {skill}/SKILL.md"
+                if skill
+                else "x-pstack.designByContract.skill: required"
+            )
+        checker = dbc.get("checker")
+        if not checker or not (ROOT / checker).is_file():
+            errors.append(
+                f"x-pstack.designByContract.checker: missing {checker}"
+                if checker
+                else "x-pstack.designByContract.checker: required"
+            )
+        docs = dbc.get("docs")
+        if not docs or not (ROOT / docs).is_file():
+            errors.append(
+                f"x-pstack.designByContract.docs: missing {docs}"
+                if docs
+                else "x-pstack.designByContract.docs: required"
+            )
+        charts = dbc.get("statechartsRoot")
+        if not charts or not (ROOT / charts).is_dir():
+            errors.append(
+                f"x-pstack.designByContract.statechartsRoot: missing {charts}"
+                if charts
+                else "x-pstack.designByContract.statechartsRoot: required"
+            )
+        else:
+            for name in ("failover.mmd", "session_pin.mmd", "sse_lifecycle.mmd"):
+                if not (ROOT / charts / name).is_file():
+                    errors.append(
+                        f"x-pstack.designByContract.statechartsRoot: missing {name}"
+                    )
+        for key in ("contractModule", "smtModule"):
+            rel = dbc.get(key)
+            if not rel or not (REPO_ROOT / rel).is_file():
+                errors.append(
+                    f"x-pstack.designByContract.{key}: missing {rel}"
+                    if rel
+                    else f"x-pstack.designByContract.{key}: required"
+                )
+        tool = dbc.get("tool") or {}
+        if not isinstance(tool, dict):
+            errors.append("x-pstack.designByContract.tool: must be a mapping")
+        else:
+            if tool.get("name") and tool["name"] != "z3":
+                errors.append("x-pstack.designByContract.tool.name: must be z3")
+            if not tool.get("version"):
+                errors.append("x-pstack.designByContract.tool.version: required")
+            sha = tool.get("sha256")
+            if not sha or len(str(sha)) != 64:
+                errors.append(
+                    "x-pstack.designByContract.tool.sha256: required 64-char hex"
+                )
+        workflow = dbc.get("workflow")
+        if not workflow:
+            errors.append("x-pstack.designByContract.workflow: required")
+        else:
+            wf_path = (
+                REPO_ROOT / workflow
+                if str(workflow).startswith(".github/")
+                else ROOT / workflow
+            )
+            if not wf_path.is_file():
+                errors.append(
+                    f"x-pstack.designByContract.workflow: missing {workflow}"
+                )
+            else:
+                wf_text = wf_path.read_text(encoding="utf-8")
+                if "smt_routing_check.sh" not in wf_text:
+                    errors.append(
+                        "x-pstack.designByContract.workflow: must invoke smt_routing_check.sh"
+                    )
+                if re.search(
+                    r"setup-node|actions/setup-node|(^|\s)(npm|pnpm|yarn|npx)\s",
+                    wf_text,
+                    re.MULTILINE,
+                ):
+                    errors.append(
+                        "x-pstack.designByContract.workflow: must not use Node/npm/pnpm/yarn/npx"
+                    )
+        machines = dbc.get("machines")
+        expected_machines = {"failover", "session_pin", "sse_lifecycle"}
+        if not isinstance(machines, list) or expected_machines - set(machines):
+            errors.append(
+                "x-pstack.designByContract.machines: must include failover, session_pin, sse_lifecycle"
+            )
+        packages = dbc.get("packages")
+        if packages is not None:
+            if not isinstance(packages, list) or not packages:
+                errors.append(
+                    "x-pstack.designByContract.packages: non-empty list required"
+                )
+            else:
+                for pkg in packages:
+                    if not (BACKEND_CRATES / str(pkg)).is_dir():
+                        errors.append(
+                            f"x-pstack.designByContract.packages: missing crate {pkg}"
+                        )
+        gates = x_pstack.get("verificationGates") or []
+        gate_ids = {
+            g.get("id")
+            for g in gates
+            if isinstance(g, dict) and isinstance(g.get("id"), str)
+        }
+        if "smt-routing-config" not in gate_ids:
+            errors.append(
+                "x-pstack.verificationGates: missing required gate id smt-routing-config"
+            )
+
+    # Static analysis: Clippy/ast-grep/DAG/machete gates (no Node; no cargo-deny dupe).
     static_analysis = x_pstack.get("staticAnalysis")
     if static_analysis is None:
         errors.append("x-pstack.staticAnalysis: required")

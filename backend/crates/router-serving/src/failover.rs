@@ -13,8 +13,10 @@
 use std::future::Future;
 use std::marker::PhantomData;
 
-use router_core::{Catalog, Decision, ModelId, ProviderId, RoutingMetadata};
+use router_core::{contract, Catalog, Decision, ModelId, ProviderId, RoutingMetadata};
 use thiserror::Error;
+
+use crate::failover_machine::{FailoverMachine, FailoverOutcome, FailoverTerminal};
 
 /// Marker: no client-visible byte has been committed — failover is allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -72,7 +74,12 @@ pub const DEFAULT_MAX_FAILOVER_ATTEMPTS: usize = 3;
 #[cfg_attr(kani, kani::requires(true))]
 #[cfg_attr(kani, kani::ensures(|result| *result >= 1))]
 pub fn normalize_max_attempts(max_attempts: usize) -> usize {
-    max_attempts.max(1)
+    let result = max_attempts.max(1);
+    contract::ensures(
+        contract::failover::normalize_max_attempts_post(result),
+        "normalize_max_attempts >= 1",
+    );
+    result
 }
 
 /// How many candidates the executor may try: `min(policy, plan length)`.
@@ -84,7 +91,12 @@ pub fn normalize_max_attempts(max_attempts: usize) -> usize {
     })
 )]
 pub fn attempt_budget(max_attempts: usize, candidate_count: usize) -> usize {
-    normalize_max_attempts(max_attempts).min(candidate_count)
+    let result = normalize_max_attempts(max_attempts).min(candidate_count);
+    contract::ensures(
+        contract::failover::attempt_budget_post(result, max_attempts, candidate_count),
+        "attempt_budget within plan and policy",
+    );
+    result
 }
 
 /// Classify an HTTP status for failover eligibility (pure; total on `u16`).
@@ -478,18 +490,17 @@ impl FailoverExecutor {
         let mut failed_models = Vec::new();
         let mut last_error: Option<AttemptError> = None;
 
-        let mut attempt_idx: usize = 0;
-        // Typestate starts PreCommit; `gate.commit()` records the first-byte boundary.
+        // Typestate gate (#88) + explicit TLA FailoverMachine (#66).
         let gate = FailoverGate::<PreCommit>::new();
-        let mut first_byte_committed = false;
-        let mut switched_after_commit = false;
+        let mut machine = FailoverMachine::new(max.max(1));
+        machine.buggy_ignore_commit = tla_buggy_ignore_commit();
 
         for (decision, is_rescue) in candidates.into_iter().take(max) {
             let model = decision.model.clone();
             let provider = decision.provider.clone();
 
-            if first_byte_committed {
-                switched_after_commit = true;
+            if machine.first_byte_committed {
+                machine.switched_after_commit = true;
             }
 
             match dispatch(decision.clone(), is_rescue).await {
@@ -503,15 +514,22 @@ impl FailoverExecutor {
                         rescued: is_rescue,
                     });
                     let _committed_gate = gate.commit();
-                    first_byte_committed = true;
                     debug_assert!(!_committed_gate.may_failover());
+                    machine.attempts_done = attempts.len();
+                    machine.first_byte_committed = true;
+                    machine.terminal = FailoverTerminal::Ok;
+                    machine.last_outcome = Some(FailoverOutcome::Success);
+                    contract::invariant(
+                        machine.invariant_attempts_within_budget(),
+                        "AttemptsWithinBudget",
+                    );
                     tla_failover_dispatch(
-                        "success",
-                        attempt_idx,
+                        FailoverOutcome::Success.as_tla(),
+                        machine.attempt_idx,
                         attempts.len(),
-                        first_byte_committed,
-                        switched_after_commit,
-                        "ok",
+                        machine.first_byte_committed,
+                        machine.switched_after_commit,
+                        machine.terminal.as_tla(),
                     );
                     let trace = FailoverTrace {
                         attempts,
@@ -533,21 +551,24 @@ impl FailoverExecutor {
                     });
                     failed_models.push(model.clone());
                     last_error = Some(failure.error.clone());
+                    machine.attempts_done = attempts.len();
 
                     let committed = failure.first_byte_committed
                         || matches!(failure.error, AttemptError::Committed);
                     // Test-only: SOLUM_TLA_TRACE_BUGGY=1 skips the commit stop so
                     // trace validation can demonstrate rejection (see tla-verify).
-                    let ignore_commit = tla_buggy_ignore_commit();
+                    let ignore_commit = machine.buggy_ignore_commit;
                     if committed && !ignore_commit {
-                        first_byte_committed = true;
+                        machine.first_byte_committed = true;
+                        machine.terminal = FailoverTerminal::Committed;
+                        machine.last_outcome = Some(FailoverOutcome::CommittedFail);
                         tla_failover_dispatch(
-                            "committed_fail",
-                            attempt_idx,
+                            FailoverOutcome::CommittedFail.as_tla(),
+                            machine.attempt_idx,
                             attempts.len(),
-                            first_byte_committed,
-                            switched_after_commit,
-                            "committed",
+                            machine.first_byte_committed,
+                            machine.switched_after_commit,
+                            machine.terminal.as_tla(),
                         );
                         return Err(FailoverError::Committed {
                             model,
@@ -561,24 +582,28 @@ impl FailoverExecutor {
                     tla_mark_committed_when_buggy(
                         committed,
                         ignore_commit,
-                        &mut first_byte_committed,
+                        &mut machine.first_byte_committed,
                     );
 
                     if !self.policy.is_retryable_error(&failure.error) {
-                        let terminal =
-                            tla_non_retryable_terminal(first_byte_committed, ignore_commit);
+                        machine.terminal = FailoverTerminal::from_tla(tla_non_retryable_terminal(
+                            machine.first_byte_committed,
+                            ignore_commit,
+                        ))
+                        .unwrap_or(FailoverTerminal::NonRetryable);
                         let outcome = if committed {
-                            "committed_fail"
+                            FailoverOutcome::CommittedFail
                         } else {
-                            "non_retryable"
+                            FailoverOutcome::NonRetryable
                         };
+                        machine.last_outcome = Some(outcome);
                         tla_failover_dispatch(
-                            outcome,
-                            attempt_idx,
+                            outcome.as_tla(),
+                            machine.attempt_idx,
                             attempts.len(),
-                            first_byte_committed,
-                            switched_after_commit,
-                            terminal,
+                            machine.first_byte_committed,
+                            machine.switched_after_commit,
+                            machine.terminal.as_tla(),
                         );
                         return Err(FailoverError::NonRetryable {
                             model,
@@ -590,20 +615,27 @@ impl FailoverExecutor {
                     }
 
                     // continue to next candidate (or exhausted after loop)
-                    attempt_idx = attempt_idx.saturating_add(1);
-                    let terminal = tla_retry_terminal(attempt_idx, max);
+                    machine.attempt_idx = machine.attempt_idx.saturating_add(1);
+                    machine.terminal =
+                        FailoverTerminal::from_tla(tla_retry_terminal(machine.attempt_idx, max))
+                            .unwrap_or(FailoverTerminal::Exhausted);
                     let outcome = if committed {
-                        "committed_fail"
+                        FailoverOutcome::CommittedFail
                     } else {
-                        "retryable"
+                        FailoverOutcome::Retryable
                     };
+                    machine.last_outcome = Some(outcome);
+                    contract::invariant(
+                        machine.invariant_attempts_within_budget(),
+                        "AttemptsWithinBudget",
+                    );
                     tla_failover_dispatch(
-                        outcome,
-                        attempt_idx,
+                        outcome.as_tla(),
+                        machine.attempt_idx,
                         attempts.len(),
-                        first_byte_committed,
-                        switched_after_commit,
-                        terminal,
+                        machine.first_byte_committed,
+                        machine.switched_after_commit,
+                        machine.terminal.as_tla(),
                     );
                 }
             }

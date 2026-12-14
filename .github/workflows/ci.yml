@@ -120,6 +120,60 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: ./factory/scripts/static_analysis.sh machete
 
+  smt-routing:
+    name: SMT routing-config
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request'
+    env:
+      Z3_VERSION: "4.13.4"
+      Z3_ZIP_SHA256: "93f91f9c6f4a00a041c19fc7a74adc1f441c8244ce70d486e19abcd89c6a014b"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Path filter
+        id: filter
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          files="$(git diff --name-only "$base"..."$head" || true)"
+          echo "$files"
+          if echo "$files" | grep -Eiq \
+            '^(factory/scripts/smt_routing_check\.sh|factory/skills/contract-verify/|factory/docs/DESIGN_BY_CONTRACT\.md|factory/docs/statecharts/|factory/factory\.yaml|backend/crates/router-core/src/(contract|routing_smt|session_pin_machine)\.rs|backend/crates/router-core/src/bin/smt_routing_check\.rs|backend/crates/router-serving/src/failover(_machine)?\.rs|backend/crates/router-sse/src/(forward|sse_machine)\.rs)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip note
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        run: echo "No SMT/contract-covered paths in this PR; skipping Z3 routing check."
+
+      - name: Install Rust toolchain
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smt-routing
+
+      - name: Cache Z3
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/solum-z3
+          key: z3-${{ env.Z3_VERSION }}-${{ env.Z3_ZIP_SHA256 }}-${{ runner.os }}
+
+      - name: SMT routing-config check (Rust + Z3)
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        run: ./factory/scripts/smt_routing_check.sh
+
   tla:
     name: TLA+ model check
     runs-on: ubuntu-latest

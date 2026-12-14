@@ -2,12 +2,15 @@
 
 pub mod candidates;
 pub mod catalog;
+pub mod contract;
 pub mod error;
 pub mod ids;
 pub mod invalidation;
 pub mod money;
 pub mod pin_state;
+pub mod routing_smt;
 pub mod session_pin;
+pub mod session_pin_machine;
 pub mod strategy;
 pub mod types;
 
@@ -21,9 +24,14 @@ pub use ids::{ModelId, ProviderId};
 pub use invalidation::{InvalidationBus, NoopInvalidationBus};
 pub use money::UsdMicros;
 pub use pin_state::{classify_pin, ClassifiedPin, Expired, ExpiredPin, Fresh, FreshPin, PinPhase};
+pub use routing_smt::{
+    check_catalog_satisfiable, emit_routing_smtlib, emit_unsat_fixture_smtlib, model_covers_class,
+    routable_providers, RequestClass, SatResult, UnsatClass,
+};
 pub use session_pin::{
     MemorySessionPinStore, NewSessionPin, SessionPin, SessionPinStore, DEFAULT_PIN_TTL,
     SESSION_KEY_LEN,
 };
+pub use session_pin_machine::{SessionPinMachine, SessionPinPc, SessionPinStep};
 pub use strategy::{RouteCtx, Strategy};
 pub use types::{Decision, Request, RoutingMetadata};

@@ -3,6 +3,7 @@
 pub mod error;
 pub mod forward;
 pub mod parse;
+pub mod sse_machine;
 pub mod translate;
 
 pub use error::SseError;
@@ -12,4 +13,5 @@ pub use forward::{
     DEFAULT_SSE_IDLE_TIMEOUT,
 };
 pub use parse::{encode_comment, encode_done, encode_frame, sse_field_value, SseFrame, SseParser};
+pub use sse_machine::{ClientState, SseEndReason, SseLifecycleMachine, UpstreamState};
 pub use translate::{AnthropicToOpenAiSse, OpenAiToAnthropicSse};

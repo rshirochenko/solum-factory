@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use router_core::{
-    Catalog, Decision, NewSessionPin, RouteCtx, RoutingMetadata, SessionPin, SessionPinStore,
-    Strategy,
+    Catalog, Decision, NewSessionPin, RouteCtx, RoutingMetadata, SessionPin, SessionPinMachine,
+    SessionPinStep, SessionPinStore, Strategy,
 };
 use tracing::{debug, info_span, Instrument};
 
@@ -170,7 +170,9 @@ impl<S: Strategy> TurnRouter<S> {
         // Do not fall through to strategy on contention — that would blind-upsert and
         // clobber concurrent sticky CAS winners.
         loop {
+            let mut machine = SessionPinMachine::new();
             let loaded = self.pin_store.get(session_key, &turn.pin_role).await?;
+            let _ = machine.step(SessionPinStep::Load);
             tla_pin_event(
                 "Load",
                 loaded.as_ref().map(|p| p.turn_count as i64).unwrap_or(-1),
@@ -182,6 +184,7 @@ impl<S: Strategy> TurnRouter<S> {
 
             if !pin.is_fresh(turn.now) {
                 debug!(model = %pin.model, "session pin expired; treating as missing");
+                let _ = machine.step(SessionPinStep::Decide);
                 tla_pin_event("Decide", pin.turn_count as i64, true);
                 return Ok(None);
             }
@@ -192,9 +195,11 @@ impl<S: Strategy> TurnRouter<S> {
                     provider = %pin.provider,
                     "session pin ineligible; invalidating"
                 );
+                let _ = machine.step(SessionPinStep::MarkIneligible);
                 tla_pin_event("MarkIneligible", pin.turn_count as i64, true);
                 tla_pin_event("Decide", pin.turn_count as i64, true);
                 self.pin_store.delete(session_key, &turn.pin_role).await?;
+                let _ = machine.step(SessionPinStep::DeletePin);
                 tla_pin_event("DeletePin", 0, false);
                 *pin_dropped = true;
                 return Ok(None);
@@ -202,8 +207,10 @@ impl<S: Strategy> TurnRouter<S> {
 
             let seen = pin.turn_count;
             pin.touch(turn.now, turn.pin_ttl);
+            let _ = machine.step(SessionPinStep::Decide);
             tla_pin_event("Decide", pin.turn_count as i64, true);
             if self.pin_store.compare_and_swap(pin.clone(), seen).await? {
+                let _ = machine.step(SessionPinStep::Upsert);
                 tla_pin_event("Upsert", pin.turn_count as i64, true);
                 return Ok(Some(Decision {
                     provider: pin.provider.clone(),
@@ -225,6 +232,7 @@ impl<S: Strategy> TurnRouter<S> {
             }
             // CAS lost: emit Upsert for the Spec's failed-CAS step (pc→idle,
             // store unchanged), then retry from Load.
+            machine.cas_lost_retry();
             let after = self.pin_store.get(session_key, &turn.pin_role).await?;
             tla_pin_event(
                 "Upsert",

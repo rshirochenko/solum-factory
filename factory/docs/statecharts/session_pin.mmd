@@ -1,0 +1,17 @@
+%% SessionPin.tla → Mermaid (committed artifact for issue #66)
+%% Source: factory/specs/tla/session_pin/SessionPin.tla
+%% Mirrors: backend/crates/router-core/src/session_pin_machine.rs
+stateDiagram-v2
+    [*] --> idle: Init
+    idle --> loaded: Load
+    loaded --> touched: Decide (fresh + eligible)
+    loaded --> deleting: MarkIneligible
+    touched --> done: Upsert (CAS win)
+    touched --> idle: Upsert (CAS lost → retry)
+    deleting --> done: DeletePin
+    done --> [*]
+    note right of touched
+      UseCompareAndSwap=TRUE:
+      lost CAS retries from idle;
+      no LWW blind upsert
+    end note

@@ -6,6 +6,10 @@ license.workspace = true
 publish.workspace = true
 description = "Domain types: Request, Decision, Candidates, Catalog, SessionPin, Strategy"
 
+[[bin]]
+name = "smt_routing_check"
+path = "src/bin/smt_routing_check.rs"
+
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true

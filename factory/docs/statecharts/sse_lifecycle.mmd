@@ -1,0 +1,17 @@
+%% SseLifecycle.tla → Mermaid (committed artifact for issue #66)
+%% Source: factory/specs/tla/sse_lifecycle/SseLifecycle.tla
+%% Mirrors: backend/crates/router-sse/src/sse_machine.rs
+stateDiagram-v2
+    [*] --> OpenConnected: Init\nupstream=open, client=connected
+    OpenConnected --> OpenConnected: ObserveFrame
+    OpenConnected --> EofEnded: CleanEof\npersist record
+    OpenConnected --> CancelledDisconnected: ClientDisconnect\ncancel upstream + persist if framed
+    OpenConnected --> CancelledIdle: IdleTimeout\ncancel upstream + persist if framed
+    EofEnded --> [*]
+    CancelledDisconnected --> [*]
+    CancelledIdle --> [*]
+    note right of CancelledDisconnected
+      DisconnectImpliesCancelled
+      AtMostOneRecord
+      MustPersistFramed
+    end note
