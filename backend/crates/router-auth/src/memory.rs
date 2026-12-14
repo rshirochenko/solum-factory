@@ -23,10 +23,7 @@ impl MemoryAuthStore {
 
     /// Insert a pre-hashed routing key row.
     pub fn insert(&self, resolved: ResolvedApiKey) {
-        let mut guard = self
-            .keys
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.keys.write().unwrap_or_else(|e| e.into_inner());
         guard.insert(resolved.key_hash.clone(), resolved);
     }
 
