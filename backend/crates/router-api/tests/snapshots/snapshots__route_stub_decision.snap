@@ -1,0 +1,32 @@
+---
+source: backend/crates/router-api/tests/snapshots.rs
+expression: body
+---
+{
+  "effort": "low",
+  "metadata": {
+    "candidate_models": [
+      "claude-haiku-4-5",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-6",
+      "claude-opus-4-5",
+      "claude-opus-4-6",
+      "gpt-4.1-nano",
+      "gpt-4.1-mini",
+      "gpt-4.1",
+      "gpt-4o-mini",
+      "gpt-4o",
+      "gpt-5-nano",
+      "gpt-5-mini",
+      "gpt-5"
+    ],
+    "paired_model": null,
+    "paired_provider": null,
+    "policy_group": "baseline",
+    "strategy": "stub"
+  },
+  "model": "claude-haiku-4-5",
+  "provider": "anthropic",
+  "reason": "stub:baseline",
+  "route_latency_ms": 0
+}

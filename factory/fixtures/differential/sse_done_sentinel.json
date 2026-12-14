@@ -1,0 +1,6 @@
+{
+  "source": "OpenAI-compatible SSE done sentinel",
+  "upstream_paths": ["internal/proxy"],
+  "done_data": "[DONE]",
+  "encoded_contains": "data: [DONE]"
+}

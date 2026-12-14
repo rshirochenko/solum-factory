@@ -1,0 +1,7 @@
+---
+source: backend/crates/router-api/tests/snapshots.rs
+expression: body
+---
+{
+  "status": "ok"
+}

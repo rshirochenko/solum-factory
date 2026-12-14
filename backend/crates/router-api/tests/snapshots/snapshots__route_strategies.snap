@@ -1,0 +1,11 @@
+---
+source: backend/crates/router-api/tests/snapshots.rs
+expression: body
+---
+{
+  "default": "stub",
+  "strategies": [
+    "stub",
+    "hmm"
+  ]
+}

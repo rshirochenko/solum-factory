@@ -1,0 +1,19 @@
+{
+  "source": "Solum GET /validate success body (rk_ auth)",
+  "required_fields": {
+    "valid": "boolean",
+    "shared": "boolean",
+    "installation": {
+      "id": "string",
+      "name": "string"
+    }
+  },
+  "example": {
+    "valid": true,
+    "shared": true,
+    "installation": {
+      "id": "00000000-0000-0000-0000-00000000002a",
+      "name": "Smoke"
+    }
+  }
+}
