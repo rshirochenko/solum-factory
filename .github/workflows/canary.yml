@@ -1,0 +1,345 @@
+# Daily planted-defect canary + weekly e2e draft PR.
+# Passes only when every expected gate fails (defect caught).
+# Escape → verification-escape issue; stale patch → canary-stale issue.
+# Gate: zero Node.js — actions/checkout + Rust/Kani + Python stdlib + gh CLI only.
+name: canary
+
+on:
+  schedule:
+    # Daily plant at 05:30 UTC.
+    - cron: "30 5 * * *"
+    # Weekly e2e draft PR Mondays 09:00 UTC.
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "daily (plant gates) or e2e (draft PR)"
+        required: true
+        type: choice
+        options:
+          - daily
+          - e2e
+        default: daily
+      canary_name:
+        description: "Optional explicit canary directory name"
+        required: false
+        type: string
+  push:
+    paths:
+      - "factory/canaries/**"
+      - "factory/scripts/canary.py"
+      - "factory/scripts/test_canary.py"
+      - "factory/scripts/fixtures/canary_*.json"
+      - "factory/docs/CANARY.md"
+      - ".github/workflows/canary.yml"
+
+concurrency:
+  group: canary-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  checks: read
+
+env:
+  CARGO_TERM_COLOR: always
+  KANI_VERSION: "0.68.0"
+
+jobs:
+  test-offline:
+    name: Offline canary unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run unittest (stdlib only)
+        run: python3 -m unittest factory/scripts/test_canary.py -v
+
+  daily-plant:
+    name: Daily plant and evaluate gates
+    runs-on: ubuntu-latest
+    needs: test-offline
+    # Live plant only on schedule/dispatch (not push). Daily cron or dispatch mode=daily.
+    if: >
+      (github.event_name == 'schedule' && github.event.schedule == '30 5 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'daily')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select canary
+        id: select
+        run: |
+          set -euo pipefail
+          EXTRA=()
+          if [ -n "${{ inputs.canary_name }}" ]; then
+            EXTRA=(--name "${{ inputs.canary_name }}")
+          fi
+          NAME="$(python3 factory/scripts/canary.py --dry-run-select "${EXTRA[@]}")"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "Selected canary: ${NAME}"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: canary
+
+      - name: Cache Kani installer + toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+          key: kani-verifier-${{ env.KANI_VERSION }}-${{ runner.os }}
+
+      - name: Install pinned Kani if needed
+        run: |
+          set -euo pipefail
+          if ! cargo kani --version 2>/dev/null | grep -q "${KANI_VERSION}"; then
+            cargo install --locked kani-verifier --version "${KANI_VERSION}"
+          fi
+          cargo kani setup
+
+      - name: Run planted-defect canary
+        id: run
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/canary-out
+          set +e
+          python3 factory/scripts/canary.py \
+            --name "${{ steps.select.outputs.name }}" \
+            --json-out /tmp/canary-out/report.json \
+            --markdown-out /tmp/canary-out/report.md \
+            --issue-body-dir /tmp/canary-out/issues \
+            --run-url "${RUN_URL}" \
+            --sha "${SHA}"
+          CODE=$?
+          set -e
+          echo "checker_exit=${CODE}" >> "$GITHUB_OUTPUT"
+          STATUS="$(python3 -c 'import json; print(json.load(open("/tmp/canary-out/report.json"))["status"])')"
+          echo "status=${STATUS}" >> "$GITHUB_OUTPUT"
+          cp /tmp/canary-out/report.json canary-report.json
+          cp /tmp/canary-out/report.md canary-report.md
+          if [ -d /tmp/canary-out/issues ]; then
+            cp -r /tmp/canary-out/issues canary-issues
+          fi
+          cat canary-report.md
+          # Exit 0/2/3 are expected outcomes; only hard-fail on unexpected errors.
+          if [ "$CODE" -eq 1 ]; then
+            exit 1
+          fi
+          exit 0
+
+      - name: Upload canary report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-report-${{ steps.select.outputs.name }}
+          path: |
+            canary-report.json
+            canary-report.md
+            canary-issues/**
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Ensure labels exist
+        if: steps.run.outputs.status == 'escape' || steps.run.outputs.status == 'stale'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh label create "verification-escape" -c "B60205" -d "Expected canary gate stayed green" 2>/dev/null || true
+          gh label create "canary-stale" -c "D93F0B" -d "Canary defect.patch no longer applies" 2>/dev/null || true
+          gh label create "factory:solum" -c "5319E7" -d "Solum factory pickup trigger" 2>/dev/null || true
+          gh label create "factory:router" -c "1D76DB" -d "Weave Router Rust port work" 2>/dev/null || true
+          gh label create "factory-practice" -c "5319E7" -d "Factory engineering-practice work" 2>/dev/null || true
+
+      - name: Open or update verification-escape issue
+        if: steps.run.outputs.status == 'escape'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANARY: ${{ steps.select.outputs.name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TITLE="$(cat canary-issues/verification-escape.title)"
+          BODY_FILE=canary-issues/verification-escape.md
+          # Deduplicate by canary name in open verification-escape issues.
+          EXISTING="$(gh issue list --label verification-escape --state open --json number,title --limit 50)"
+          NUM="$(python3 -c '
+          import json, os, sys
+          canary = os.environ["CANARY"]
+          issues = json.load(sys.stdin)
+          needle = f"`{canary}`"
+          for issue in issues:
+              if needle in issue.get("title", ""):
+                  print(issue["number"])
+                  break
+          ' <<<"$EXISTING")"
+          if [ -n "$NUM" ]; then
+            echo "Updating verification-escape issue #${NUM}"
+            gh issue edit "$NUM" --title "$TITLE" --body-file "$BODY_FILE"
+            gh issue edit "$NUM" --add-label "verification-escape,factory:solum,factory:router,factory-practice" || true
+            gh issue comment "$NUM" --body "Canary escape reconfirmed for \`${CANARY}\` from ${RUN_URL} (\`${SHA}\`)."
+          else
+            echo "Creating verification-escape issue"
+            gh issue create \
+              --title "$TITLE" \
+              --label "verification-escape,factory:solum,factory:router,factory-practice" \
+              --body-file "$BODY_FILE"
+          fi
+
+      - name: Open or update canary-stale issue
+        if: steps.run.outputs.status == 'stale'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANARY: ${{ steps.select.outputs.name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TITLE="$(cat canary-issues/canary-stale.title)"
+          BODY_FILE=canary-issues/canary-stale.md
+          EXISTING="$(gh issue list --label canary-stale --state open --json number,title --limit 50)"
+          NUM="$(python3 -c '
+          import json, os, sys
+          canary = os.environ["CANARY"]
+          issues = json.load(sys.stdin)
+          needle = f"`{canary}`"
+          for issue in issues:
+              if needle in issue.get("title", ""):
+                  print(issue["number"])
+                  break
+          ' <<<"$EXISTING")"
+          if [ -n "$NUM" ]; then
+            echo "Updating canary-stale issue #${NUM}"
+            gh issue edit "$NUM" --title "$TITLE" --body-file "$BODY_FILE"
+            gh issue edit "$NUM" --add-label "canary-stale,factory:solum,factory:router,factory-practice" || true
+            gh issue comment "$NUM" --body "Canary stale reconfirmed for \`${CANARY}\` from ${RUN_URL} (\`${SHA}\`)."
+          else
+            echo "Creating canary-stale issue"
+            gh issue create \
+              --title "$TITLE" \
+              --label "canary-stale,factory:solum,factory:router,factory-practice" \
+              --body-file "$BODY_FILE"
+          fi
+
+  weekly-e2e:
+    name: Weekly e2e draft canary PR
+    runs-on: ubuntu-latest
+    needs: test-offline
+    # Live plant only on schedule/dispatch (not push).
+    if: >
+      (github.event_name == 'schedule' && github.event.schedule == '0 9 * * 1') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'e2e')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select canary
+        id: select
+        run: |
+          set -euo pipefail
+          EXTRA=()
+          if [ -n "${{ inputs.canary_name }}" ]; then
+            EXTRA=(--name "${{ inputs.canary_name }}")
+          fi
+          NAME="$(python3 factory/scripts/canary.py --dry-run-select "${EXTRA[@]}")"
+          DAY="$(date -u +%Y%m%d)"
+          BRANCH="canary/${NAME}-${DAY}"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "day=${DAY}" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure canary label exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create "canary" -c "FBCA04" -d "Planted-defect canary draft PR — never merge" 2>/dev/null || true
+
+      - name: Create draft canary PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NAME: ${{ steps.select.outputs.name }}
+          BRANCH: ${{ steps.select.outputs.branch }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          # Apply defect as a commit on the draft branch (ephemeral; never merge).
+          git apply "factory/canaries/${NAME}/defect.patch"
+          git add -A
+          git commit -m "canary: plant ${NAME} (e2e; do not merge)"
+          git push -u origin "$BRANCH"
+          URL="$(gh pr create \
+            --draft \
+            --base main \
+            --head "$BRANCH" \
+            --title "[canary] ${NAME} planted-defect e2e" \
+            --label canary \
+            --body "## Canary e2e (do not merge)
+
+          Planted defect \`${NAME}\` to prove PR checks block the regression.
+          This draft PR is closed automatically after checks fail; the branch is deleted.
+          Never squash-merge canary PRs (\`x-pstack.canary.neverMergeCanaryPrs\`).
+          ")"
+          NUM="$(gh pr view --json number -q .number)"
+          echo "number=${NUM}" >> "$GITHUB_OUTPUT"
+          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "Opened draft PR #${NUM}: ${URL}"
+
+      - name: Wait for checks to fail (or conclude)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          # Poll until required checks leave pending; success of the *canary* means
+          # at least one check failed (defect caught). Timeout ~45 minutes.
+          DEADLINE=$((SECONDS + 2700))
+          while (( SECONDS < DEADLINE )); do
+            set +e
+            OUT="$(gh pr checks "$PR" 2>&1)"
+            GHCODE=$?
+            set -e
+            echo "$OUT"
+            # gh pr checks exits 1 when any check failed, 0 when all pass,
+            # 8 when pending (recent gh). Treat non-pending failure as caught.
+            if echo "$OUT" | grep -Eiq 'fail|failure|cancelled|timed_out|error'; then
+              if ! echo "$OUT" | grep -Eiq 'pending|queued|in_progress|waiting'; then
+                echo "PR checks failed as expected (defect caught)."
+                exit 0
+              fi
+            fi
+            if [ "$GHCODE" -eq 0 ]; then
+              # All green — possible escape if checks actually finished.
+              if ! echo "$OUT" | grep -Eiq 'pending|queued|in_progress|waiting|no checks'; then
+                echo "E2E escape: checks stayed green" >&2
+                exit 1
+              fi
+            fi
+            echo "Checks still pending; sleeping 30s..."
+            sleep 30
+          done
+          echo "Timed out waiting for PR checks" >&2
+          exit 1
+
+      - name: Close draft PR and delete branch
+        if: always() && steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.pr.outputs.number }}
+          BRANCH: ${{ steps.select.outputs.branch }}
+        run: |
+          set -euo pipefail
+          gh pr close "$PR" --comment "Weekly canary e2e complete. Closing draft; deleting branch \`${BRANCH}\`. Never merge canary PRs." || true
+          git push origin --delete "$BRANCH" || true

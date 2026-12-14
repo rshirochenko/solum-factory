@@ -1,0 +1,32 @@
+diff --git a/backend/crates/router-core/src/catalog.rs b/backend/crates/router-core/src/catalog.rs
+index a446b81..fbc3645 100644
+--- a/backend/crates/router-core/src/catalog.rs
++++ b/backend/crates/router-core/src/catalog.rs
+@@ -84,7 +84,8 @@ pub fn usd_to_micros(usd: f64) -> i64 {
+ #[cfg_attr(kani, kani::requires(a >= 0 && b >= 0))]
+ #[cfg_attr(kani, kani::ensures(|result| *result >= 0))]
+ pub fn add_cost_micros(a: i64, b: i64) -> i64 {
+-    a.saturating_add(b)
++    // CANARY: wrapping add can overflow to negative micros.
++    a.wrapping_add(b)
+ }
+ 
+ /// One upstream binding for a catalog model.
+diff --git a/backend/crates/router-serving/src/cost_gate.rs b/backend/crates/router-serving/src/cost_gate.rs
+index 9df8257..a53a32a 100644
+--- a/backend/crates/router-serving/src/cost_gate.rs
++++ b/backend/crates/router-serving/src/cost_gate.rs
+@@ -67,11 +67,8 @@ pub fn apply_cost_gate(
+             }
+         }
+         let estimate = estimate_turn_cost_micros(&binding.price, policy);
+-        if let Some(budget) = policy.budget_micros {
+-            if estimate > budget {
+-                continue;
+-            }
+-        }
++        // CANARY: budget gate skipped — overspend arms still admitted.
++        let _ = policy.budget_micros;
+         priced.push(PricedArm {
+             model,
+             provider: binding.provider.as_str(),

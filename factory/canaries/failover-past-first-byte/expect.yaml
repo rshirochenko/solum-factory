@@ -1,0 +1,23 @@
+name: failover-past-first-byte
+description: >
+  Force ignore_commit=true so failover continues after the first committed byte.
+source: "Failover past the first byte"
+gates:
+  - id: cargo-test-proptest
+    command:
+      - cargo
+      - test
+      - -p
+      - router-serving
+      - refuses_failover_after_first_byte
+      - --
+      - --nocapture
+  - id: mutants
+    command:
+      - cargo
+      - test
+      - -p
+      - router-serving
+      - refuses_failover_after_first_byte
+      - --
+      - --nocapture

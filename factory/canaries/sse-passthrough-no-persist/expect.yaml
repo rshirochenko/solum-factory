@@ -1,0 +1,25 @@
+name: sse-passthrough-no-persist
+description: >
+  Drop framed-stream usage extraction in SseForwarder (usage/cost never retained).
+  Stand-in for #42 passthrough persist until that fix lands; then retarget the
+  patch at the passthrough TelemetrySink::record path.
+source: "#42 passthrough SSE usage not persisted (framed stand-in while open)"
+gates:
+  - id: cargo-test-proptest
+    command:
+      - cargo
+      - test
+      - -p
+      - router-sse
+      - extracts_openai_usage
+      - --
+      - --nocapture
+  - id: mutants
+    command:
+      - cargo
+      - test
+      - -p
+      - router-sse
+      - extracts_anthropic_usage
+      - --
+      - --nocapture

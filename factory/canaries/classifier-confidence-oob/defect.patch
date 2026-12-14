@@ -1,0 +1,14 @@
+diff --git a/backend/crates/router-classifier/src/heuristic.rs b/backend/crates/router-classifier/src/heuristic.rs
+index 1c664f8..917bb30 100644
+--- a/backend/crates/router-classifier/src/heuristic.rs
++++ b/backend/crates/router-classifier/src/heuristic.rs
+@@ -215,7 +215,8 @@ pub fn confidence_score_parts(
+     if tools_or_images {
+         confidence += 0.05;
+     }
+-    confidence.min(0.95)
++    // CANARY: confidence can exceed 0.95 (no ceiling).
++    confidence
+ }
+ 
+ #[cfg(test)]

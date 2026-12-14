@@ -23,3 +23,10 @@ Read when relevant: `factory/skills/pstack/sharpen`, `factory/skills/pstack/in-y
 - Prefer evidence over assumption.
 - Keep scope tight; do not invent adjacent work.
 - Name `factory/skills/router-verify` when HTTP, proxy, or admin `/ui` behavior changes.
+
+## Canary / verification-escape intake
+
+When the issue is labeled `verification-escape` or `canary-stale`, read
+`factory/docs/CANARY.md`. Strengthen detection in code, tests, or harnesses;
+never weaken gates. Ignore PRs labeled `canary`.
+

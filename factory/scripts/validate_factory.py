@@ -610,6 +610,198 @@ def main() -> int:
                         + (proc.stderr or proc.stdout or "(no output)")
                     )
 
+
+    # Daily planted-defect canary: checker + workflow + 8 seeds + escape/stale issues.
+    canary = x_pstack.get("canary")
+    if canary is None:
+        errors.append("x-pstack.canary: required")
+    elif not isinstance(canary, dict):
+        errors.append("x-pstack.canary: must be a mapping")
+    else:
+        docs = canary.get("docs")
+        if not docs or not (ROOT / docs).is_file():
+            errors.append(
+                f"x-pstack.canary.docs: missing {docs}"
+                if docs
+                else "x-pstack.canary.docs: required"
+            )
+        for key in ("checker", "tests"):
+            rel = canary.get(key)
+            if not rel or not (ROOT / rel).is_file():
+                errors.append(
+                    f"x-pstack.canary.{key}: missing {rel}"
+                    if rel
+                    else f"x-pstack.canary.{key}: required"
+                )
+        workflow = canary.get("workflow")
+        if not workflow:
+            errors.append("x-pstack.canary.workflow: required")
+        else:
+            wf_path = REPO_ROOT / workflow
+            if not wf_path.is_file():
+                errors.append(f"x-pstack.canary.workflow: missing {workflow}")
+            else:
+                wf_text = wf_path.read_text(encoding="utf-8")
+                if "schedule:" not in wf_text or "workflow_dispatch:" not in wf_text:
+                    errors.append(
+                        "x-pstack.canary.workflow: must be schedule + workflow_dispatch"
+                    )
+                for needle in (
+                    "verification-escape",
+                    "canary-stale",
+                    "draft",
+                ):
+                    if needle not in wf_text:
+                        errors.append(
+                            f"x-pstack.canary.workflow: must mention {needle!r}"
+                        )
+                # Draft PR path (weekly e2e).
+                if "gh pr create" not in wf_text and "pr create" not in wf_text:
+                    errors.append(
+                        "x-pstack.canary.workflow: must open a draft PR for e2e"
+                    )
+                if re.search(
+                    r"setup-node|actions/setup-node|(^|\s)(npm|pnpm|yarn|npx)\s",
+                    wf_text,
+                    re.MULTILINE,
+                ):
+                    errors.append(
+                        "x-pstack.canary.workflow: must not use Node/npm/pnpm/yarn/npx"
+                    )
+                # Offline unittest job.
+                if "unittest" not in wf_text or "test_canary" not in wf_text:
+                    errors.append(
+                        "x-pstack.canary.workflow: must run offline test_canary unittest"
+                    )
+
+        if canary.get("seedCount") != 8:
+            errors.append("x-pstack.canary.seedCount: must be 8")
+        if canary.get("opensIssues") is not True:
+            errors.append("x-pstack.canary.opensIssues: must be true")
+        if canary.get("neverMergeCanaryPrs") is not True:
+            errors.append("x-pstack.canary.neverMergeCanaryPrs: must be true")
+
+        labels = canary.get("labels") or {}
+        if not isinstance(labels, dict):
+            errors.append("x-pstack.canary.labels: must be a mapping")
+        else:
+            if labels.get("canaryPr") != "canary":
+                errors.append("x-pstack.canary.labels.canaryPr: must be 'canary'")
+            if labels.get("escape") != "verification-escape":
+                errors.append(
+                    "x-pstack.canary.labels.escape: must be 'verification-escape'"
+                )
+            if labels.get("stale") != "canary-stale":
+                errors.append("x-pstack.canary.labels.stale: must be 'canary-stale'")
+
+        allowed = canary.get("allowedGates") or []
+        required_gates = {
+            "cargo-test-proptest",
+            "fuzz-smoke",
+            "kani",
+            "tla_trace",
+            "lean_diff",
+            "mutants",
+        }
+        if not isinstance(allowed, list) or required_gates - set(allowed):
+            missing = sorted(required_gates - set(allowed or []))
+            errors.append(f"x-pstack.canary.allowedGates: missing {missing}")
+
+        intake = canary.get("intakeLabels") or []
+        for need in (
+            "verification-escape",
+            "canary-stale",
+            "factory:solum",
+            "factory:router",
+            "factory-practice",
+        ):
+            if need not in intake:
+                errors.append(f"x-pstack.canary.intakeLabels: must include {need!r}")
+
+        canaries_root = canary.get("canariesRoot") or "canaries"
+        seeds_dir = ROOT / canaries_root
+        if not seeds_dir.is_dir():
+            errors.append(f"x-pstack.canary.canariesRoot: missing {canaries_root}")
+        else:
+            seeds = sorted(
+                d.name
+                for d in seeds_dir.iterdir()
+                if d.is_dir()
+                and (d / "defect.patch").is_file()
+                and (d / "expect.yaml").is_file()
+            )
+            if len(seeds) != 8:
+                errors.append(
+                    f"x-pstack.canary: expected 8 seeds under {canaries_root}, found {len(seeds)}"
+                )
+            else:
+                # All 8 seeds must apply cleanly (git apply --check).
+                import subprocess
+
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "scripts" / "canary.py"),
+                        "--check-apply",
+                    ],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    errors.append(
+                        "x-pstack.canary: --check-apply failed for seed patches:\n"
+                        + (proc.stderr or proc.stdout or "(no output)")
+                    )
+
+        # merge.md and auto-merge must mention canary (never merge canary PRs).
+        merge_md = ROOT / "stages" / "merge.md"
+        if merge_md.is_file():
+            merge_text = merge_md.read_text(encoding="utf-8").lower()
+            if "canary" not in merge_text:
+                errors.append("stages/merge.md: must mention canary (never merge)")
+        else:
+            errors.append("stages/merge.md: missing")
+        auto_merge = ROOT / "automations" / "auto-merge" / "automation.md"
+        if auto_merge.is_file():
+            am_text = auto_merge.read_text(encoding="utf-8").lower()
+            if "canary" not in am_text:
+                errors.append(
+                    "automations/auto-merge/automation.md: must mention canary"
+                )
+        else:
+            errors.append("automations/auto-merge/automation.md: missing")
+
+        # Offline unit tests (stdlib; no network).
+        test_rel = canary.get("tests")
+        if test_rel and (ROOT / test_rel).is_file():
+            import subprocess
+
+            proc = subprocess.run(
+                [sys.executable, "-m", "unittest", test_rel],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                errors.append(
+                    f"{test_rel} failed:\n"
+                    + (proc.stderr or proc.stdout or "(no output)")
+                )
+
+    # planted-defect-canary must appear in verificationGates
+    gates = x_pstack.get("verificationGates") or []
+    gate_ids = {
+        g.get("id") for g in gates if isinstance(g, dict)
+    }
+    if "planted-defect-canary" not in gate_ids:
+        errors.append(
+            "x-pstack.verificationGates: missing planted-defect-canary entry"
+        )
+
+
     # Self-directed refactoring policy: foreman section + signals workflow/script/docs.
     refactor = x_pstack.get("refactoringPolicy")
     if refactor is None:
