@@ -155,6 +155,28 @@ x-pstack:
       - security-finding
       - factory:solum
       - factory:router
+  # Weekly dependency freshness: crates, toolchain, Actions, Wrangler, upstream watermark.
+  # Opens/updates exactly one open deps-refresh issue for the issue → PR loop.
+  depsRefresh:
+    docs: docs/DEPS_REFRESH.md
+    workflow: .github/workflows/deps-refresh.yml
+    checker: scripts/deps_refresh.py
+    tests: scripts/test_deps_refresh.py
+    scheduleCron: "0 8 * * 1"
+    issueLabel: deps-refresh
+    maxOpenIssues: 1
+    opensIssues: true
+    cargoOutdatedVersion: "0.20.0"
+    checks:
+      - crates
+      - toolchain
+      - github-actions
+      - wrangler
+      - upstream-watermark
+    intakeLabels:
+      - deps-refresh
+      - factory:solum
+      - factory:router
   verificationGates:
     - id: cargo-test-proptest
       description: >
@@ -200,6 +222,12 @@ x-pstack:
       description: cargo-audit RustSec scan of Cargo.lock (PRs + daily cron).
       command: cargo audit
       workflow: .github/workflows/security.yml
+    - id: deps-refresh
+      description: >
+        Weekly freshness scan (crates, toolchain, Actions, Wrangler, upstream
+        watermark). Opens/updates one deps-refresh issue when upgrades exist.
+      command: python3 factory/scripts/deps_refresh.py --check-only --markdown
+      workflow: .github/workflows/deps-refresh.yml
   # Self-directed refactoring: foreman reads cheap signals and may file one `refactor` issue.
   refactoringPolicy:
     docs: docs/refactoring.md
