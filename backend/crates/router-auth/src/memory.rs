@@ -33,8 +33,8 @@ impl MemoryAuthStore {
         installation_id: Uuid,
         installation_external_id: impl Into<String>,
         installation_name: impl Into<String>,
-    ) -> String {
-        let raw = generate_routing_key();
+    ) -> Result<String, AuthError> {
+        let raw = generate_routing_key()?;
         let (key_hash, _, _) = api_token_fingerprint(&raw);
         self.insert(ResolvedApiKey {
             installation_id,
@@ -44,7 +44,7 @@ impl MemoryAuthStore {
             api_key_scope: "routing".into(),
             key_hash,
         });
-        raw
+        Ok(raw)
     }
 }
 
@@ -67,7 +67,9 @@ mod tests {
     #[tokio::test]
     async fn issued_key_authenticates() {
         let store = MemoryAuthStore::new();
-        let raw = store.issue_routing_key(Uuid::nil(), "__test__", "Test");
+        let raw = store
+            .issue_routing_key(Uuid::nil(), "__test__", "Test")
+            .unwrap();
         let ctx = authenticate_routing_token(&store, &raw).await.unwrap();
         assert_eq!(ctx.installation_name, "Test");
         assert_eq!(ctx.api_key_scope, "routing");

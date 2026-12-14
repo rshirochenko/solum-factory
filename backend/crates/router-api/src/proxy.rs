@@ -856,7 +856,9 @@ mod tests {
 
         let store = Arc::new(MemoryAuthStore::new());
         let installation_id = Uuid::nil();
-        let key = store.issue_routing_key(installation_id, "__test__", "Test");
+        let key = store
+            .issue_routing_key(installation_id, "__test__", "Test")
+            .unwrap();
         let api_key_id = router_auth::authenticate_routing_token(store.as_ref(), &key)
             .await
             .expect("resolve test key")

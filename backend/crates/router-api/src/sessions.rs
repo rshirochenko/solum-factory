@@ -210,7 +210,7 @@ mod tests {
         api_key_id: Uuid,
         name: &str,
     ) -> String {
-        let raw = generate_routing_key();
+        let raw = generate_routing_key().unwrap();
         let (hash, _, _) = api_token_fingerprint(&raw);
         store.insert(ResolvedApiKey {
             installation_id,
