@@ -112,15 +112,20 @@ impl PassthroughForwarder {
     }
 
     /// Flush a complete trailing frame at clean EOF and persist usage once.
+    ///
+    /// Always finalizes (`mark_end`) even when the trailing flush fails, so a
+    /// framed stream cannot exit with `records == 0` (`MustPersistFramed`).
     pub fn finish(&mut self) -> Result<Option<Bytes>, SseError> {
-        let trailing = if let Some(frame) = self.parser.finish()? {
-            self.note_frame(&frame);
-            Some(encode_observed_frame(&frame))
-        } else {
-            None
+        let result = match self.parser.finish() {
+            Ok(Some(frame)) => {
+                self.note_frame(&frame);
+                Ok(Some(encode_observed_frame(&frame)))
+            }
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
         };
         self.mark_end(StreamEndReason::Eof);
-        Ok(trailing)
+        result
     }
 
     /// Finalize on client disconnect (cancel upstream elsewhere via Drop).
@@ -778,6 +783,29 @@ mod tests {
         // Second finalize is a no-op (AtMostOneRecord).
         f.note_disconnect();
         assert_eq!(f.records(), 1);
+    }
+
+    #[test]
+    fn finish_marks_end_even_when_trailing_flush_fails() {
+        let mut f = PassthroughForwarder::new();
+        let _ = f
+            .observe(Bytes::from_static(
+                b"data: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n",
+            ))
+            .unwrap();
+        // Incomplete UTF-8 trailing buffer makes parser.finish() error.
+        let _ = f.observe(Bytes::from(vec![0x80])).unwrap();
+        let err = f.finish().expect_err("trailing flush must fail");
+        assert!(
+            matches!(err, SseError::Parse(_)),
+            "expected utf-8 parse error, got {err:?}"
+        );
+        assert!(f.ended());
+        assert_eq!(
+            f.records(),
+            1,
+            "framed stream must still persist on finish Err"
+        );
     }
 
     #[test]

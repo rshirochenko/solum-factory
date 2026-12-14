@@ -464,6 +464,10 @@ fn spawn_stream_telemetry(persist: StreamPersistCtx, telemetry: StreamTelemetry,
     if records == 0 {
         return;
     }
+    let Some(handle) = tokio::runtime::Handle::try_current().ok() else {
+        tracing::warn!("no tokio runtime; dropping SSE stream telemetry persist");
+        return;
+    };
     let usage = telemetry.usage.unwrap_or_default();
     let input_tokens = i32::try_from(usage.input_tokens).unwrap_or(i32::MAX);
     let output_tokens = i32::try_from(usage.output_tokens).unwrap_or(i32::MAX);
@@ -472,7 +476,7 @@ fn spawn_stream_telemetry(persist: StreamPersistCtx, telemetry: StreamTelemetry,
         .ttft
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
 
-    tokio::spawn(async move {
+    handle.spawn(async move {
         let mut row = TelemetryRecord::request(
             persist.installation_id,
             Some(persist.api_key_id),
