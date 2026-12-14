@@ -6,6 +6,8 @@
  *
  * Secrets (ROUTER_API_KEY, provider keys, …) MUST use `wrangler secret put`.
  * Never put them under `vars` — validate_factory.py rejects secret-looking vars.
+ * Access vars CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD: set in dashboard or via
+ * secret put; never commit (see backend/docs/CLOUDFLARE_ACCESS.md).
  *
  * Rate limits: keep `vars.RATE_LIMIT_*` aligned with `ratelimits[].simple`.
  * `preview_urls` stays false while `workers_dev` remains true (no custom domain yet).

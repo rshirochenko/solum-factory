@@ -46,7 +46,8 @@ Endpoints exposed by the Worker:
 | `POST` | `/v1/chat/completions` | Proxies to OpenAI via Workers `Fetch` (SSE passthrough); API key + rate limit |
 | `POST` | `/v1/messages` | Proxies to Anthropic via Workers `Fetch` (SSE passthrough); API key + rate limit |
 | `POST` | `/v1/responses` | Proxies to OpenAI Responses; API key + rate limit |
-| `GET` | `/ui` | Embedded pure-Rust HTML status page |
+| `GET` | `/ui` | Embedded pure-Rust HTML status page (**Cloudflare Access JWT** — fail closed; see [`CLOUDFLARE_ACCESS.md`](CLOUDFLARE_ACCESS.md)) |
+| `*` | `/admin*` | No admin API on the Worker yet; **Access-gated** (403 without JWT, else 404) |
 
 **Inbound rate limits (Workers Free Rate Limiting binding):** `/v1/route` and provider proxies enforce per-API-key **and** per-IP limits. Defaults are 60 req/min per key and 120 req/min per IP (`backend/wrangler.jsonc` `ratelimits` + mirrored `vars.RATE_LIMIT_*`). Exceeded calls return **429** with `Retry-After`. Rejected auth (**401**) and rate-limit (**429**) requests emit structured JSON warn/error lines (`event`, `request_id`, `route`, `status`) via `console_warn!` / `console_error!` for Workers Observability. `preview_urls` is **false** (version/preview URLs off); `workers_dev` stays **true** until a custom domain exists.
 
@@ -73,6 +74,12 @@ npx wrangler@4 secret put ROUTER_API_KEY
 npx wrangler@4 secret put ADMIN_PASSWORD
 # Optional: Cloudflare Web Analytics beacon on /ui (see CLOUDFLARE_WEB_ANALYTICS.md)
 # npx wrangler@4 secret put CF_WEB_ANALYTICS_TOKEN
+
+# 3b. Cloudflare Access (required for /ui + /admin* — fail closed until set)
+#    See backend/docs/CLOUDFLARE_ACCESS.md (Zero Trust free checklist).
+#    Never commit team domain or AUD — set only as Worker secrets/vars:
+# npx wrangler@4 secret put CF_ACCESS_TEAM_DOMAIN
+# npx wrangler@4 secret put CF_ACCESS_AUD
 
 # 4. Deploy
 rustup target add wasm32-unknown-unknown

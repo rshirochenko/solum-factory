@@ -5,6 +5,7 @@
 //! The Worker HTTP surface lives behind `cfg(target_arch = "wasm32")` so
 //! native `cargo test --workspace` / `cargo clippy --workspace` stay green.
 
+pub mod access;
 pub mod analytics_event;
 pub mod d1_store;
 pub mod obs_log;
@@ -14,6 +15,10 @@ pub mod sse_util;
 pub mod translate_util;
 pub mod ui;
 
+pub use access::{
+    requires_access, AccessConfig, AccessError, AccessIdentity, Jwks, ACCESS_JWT_HEADER, VAR_AUD,
+    VAR_TEAM_DOMAIN,
+};
 pub use analytics_event::{
     AnalyticsEngineFields, RouterUsageEvent, UsageMeta, ANALYTICS_BINDING, ANALYTICS_DATASET,
 };
