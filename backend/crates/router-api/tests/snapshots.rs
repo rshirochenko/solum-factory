@@ -40,7 +40,9 @@ async fn snap_env() -> SnapEnv {
 
     let store = Arc::new(MemoryAuthStore::new());
     let installation_id = Uuid::from_u128(65);
-    let key = store.issue_routing_key(installation_id, "__snap__", "Snapshot");
+    let key = store
+        .issue_routing_key(installation_id, "__snap__", "Snapshot")
+        .unwrap();
     let _ = authenticate_routing_token(store.as_ref(), &key)
         .await
         .expect("resolve snap key");
