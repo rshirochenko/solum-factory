@@ -110,6 +110,7 @@ Orchestrator: `factory/scripts/cf_gradual_deploy.sh` (see `factory/docs/RUNTIME_
 | Workers requests | 100k / day | Used |
 | `workers.dev` hostname | Included | Used |
 | CPU time | 10 ms / req (Free) | In-process classify + proxy |
+| Analytics Engine | 100k data points / day, 10k SQL reads / day | `ROUTER_EVENTS` binding (see [`factory/docs/ANALYTICS_ENGINE.md`](../../factory/docs/ANALYTICS_ENGINE.md)) |
 | D1 | 5 GB storage / 5M rows read/day | Optional |
 | Containers / R2 / Queues Paid | N/A | **Not used** |
 

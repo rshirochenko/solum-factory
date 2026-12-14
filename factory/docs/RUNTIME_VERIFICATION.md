@@ -11,6 +11,7 @@ Engine) plus PostHog — **no** OpenTelemetry export and **no** Prometheus
 | Simulation tests | `backend/crates/router-serving/tests/simulation.rs` (turmoil + paused clock) |
 | Record / replay | `factory/fixtures/replay/*.ndjson` + `tests/replay.rs` |
 | Feature flags | `backend/crates/router-config` → `FeatureFlags` (`ROUTER_FEATURE_*`) |
+| Analytics Engine usage | `factory/docs/ANALYTICS_ENGINE.md` (`ROUTER_EVENTS`) |
 | Gradual deploy | `factory/scripts/cf_gradual_deploy.sh` + health gate |
 | Health gate | `factory/scripts/cf_health_gate.sh` |
 | Orchestrator | `factory/scripts/runtime_verify.sh` |

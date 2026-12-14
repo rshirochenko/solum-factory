@@ -2419,6 +2419,7 @@ name = "router-worker"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "hex",
  "proptest",
  "router-classifier",
  "router-core",
@@ -2427,6 +2428,7 @@ dependencies = [
  "router-translate",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "worker",
 ]
