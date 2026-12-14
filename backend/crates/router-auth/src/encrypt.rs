@@ -37,7 +37,7 @@ impl Aes256GcmEncryptor {
     /// Build from a raw 32-byte key.
     pub fn new(key: &[u8; 32]) -> Self {
         Self {
-            cipher: Aes256Gcm::new_from_slice(key).expect("AES-256 key length"),
+            cipher: Aes256Gcm::new(key.into()),
         }
     }
 

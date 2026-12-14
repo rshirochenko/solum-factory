@@ -10,17 +10,17 @@ use crate::session::{clear_session_cookie, require_admin, set_cookie_header, set
 use crate::state::AdminUiState;
 
 #[derive(Debug, Deserialize)]
-pub struct LoginRequest {
+pub(crate) struct LoginRequest {
     pub password: String,
 }
 
 #[derive(Debug, Serialize)]
-pub struct MeResponse {
+pub(crate) struct MeResponse {
     pub subject: String,
     pub expires_at_unix: i64,
 }
 
-pub async fn login(
+pub(crate) async fn login(
     State(state): State<AdminUiState>,
     Json(body): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, UiError> {
@@ -43,7 +43,7 @@ pub async fn login(
     ))
 }
 
-pub async fn logout(State(state): State<AdminUiState>) -> impl IntoResponse {
+pub(crate) async fn logout(State(state): State<AdminUiState>) -> impl IntoResponse {
     let cookie = clear_session_cookie(state.cookie_secure);
     (
         StatusCode::OK,
@@ -52,7 +52,7 @@ pub async fn logout(State(state): State<AdminUiState>) -> impl IntoResponse {
     )
 }
 
-pub async fn me(
+pub(crate) async fn me(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
 ) -> Result<Json<MeResponse>, UiError> {

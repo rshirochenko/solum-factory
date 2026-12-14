@@ -1,0 +1,18 @@
+id: no-std-process-command
+language: Rust
+severity: error
+message: >
+  Do not spawn OS processes from the router runtime (std::process::Command).
+  Keep the binary pure Axum/Tokio — no shell-outs.
+rule:
+  any:
+    - pattern: std::process::Command::$METHOD($$$ARGS)
+    - pattern: std::process::Command::new($$$ARGS)
+    - pattern: ::std::process::Command::$METHOD($$$ARGS)
+    - pattern: tokio::process::Command::$METHOD($$$ARGS)
+    - pattern: tokio::process::Command::new($$$ARGS)
+files:
+  - "backend/crates/**/*.rs"
+note: >
+  Process spawning is forbidden in product Rust. Use in-process libraries
+  instead. See factory/docs/STATIC_ANALYSIS.md.

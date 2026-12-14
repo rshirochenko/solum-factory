@@ -473,6 +473,129 @@ def main() -> int:
                                 f"x-pstack.mutationVerify.criticalPackages: unknown crate {pkg!r}"
                             )
 
+    # Static analysis: Clippy/ast-grep/DAG/machete gates (no Node; no cargo-deny dupe).
+    static_analysis = x_pstack.get("staticAnalysis")
+    if static_analysis is None:
+        errors.append("x-pstack.staticAnalysis: required")
+    elif not isinstance(static_analysis, dict):
+        errors.append("x-pstack.staticAnalysis: must be a mapping")
+    else:
+        docs = static_analysis.get("docs")
+        if not docs or not (ROOT / docs).is_file():
+            errors.append(
+                f"x-pstack.staticAnalysis.docs: missing {docs}"
+                if docs
+                else "x-pstack.staticAnalysis.docs: required"
+            )
+        for key, base in (
+            ("script", ROOT),
+            ("dagScript", ROOT),
+        ):
+            rel = static_analysis.get(key)
+            if not rel or not (base / rel).is_file():
+                errors.append(
+                    f"x-pstack.staticAnalysis.{key}: missing {rel}"
+                    if rel
+                    else f"x-pstack.staticAnalysis.{key}: required"
+                )
+        for key, root in (
+            ("clippyToml", REPO_ROOT),
+            ("sgconfig", REPO_ROOT),
+        ):
+            rel = static_analysis.get(key)
+            if not rel or not (root / rel).is_file():
+                errors.append(
+                    f"x-pstack.staticAnalysis.{key}: missing {rel}"
+                    if rel
+                    else f"x-pstack.staticAnalysis.{key}: required"
+                )
+        rule_dir = static_analysis.get("ruleDir")
+        if not rule_dir or not (ROOT / rule_dir).is_dir():
+            errors.append(
+                f"x-pstack.staticAnalysis.ruleDir: missing {rule_dir}"
+                if rule_dir
+                else "x-pstack.staticAnalysis.ruleDir: required"
+            )
+        else:
+            rules = list((ROOT / rule_dir).glob("*.yml")) + list(
+                (ROOT / rule_dir).glob("*.yaml")
+            )
+            if not rules:
+                errors.append(
+                    "x-pstack.staticAnalysis.ruleDir: expected at least one rule YAML"
+                )
+        workflow = static_analysis.get("workflow")
+        if not workflow:
+            errors.append("x-pstack.staticAnalysis.workflow: required")
+        else:
+            wf_path = (
+                REPO_ROOT / workflow
+                if str(workflow).startswith(".github/")
+                else ROOT / workflow
+            )
+            if not wf_path.is_file():
+                errors.append(f"x-pstack.staticAnalysis.workflow: missing {workflow}")
+            else:
+                wf_text = wf_path.read_text(encoding="utf-8")
+                if "static_analysis.sh" not in wf_text:
+                    errors.append(
+                        "x-pstack.staticAnalysis.workflow: must invoke static_analysis.sh"
+                    )
+                if re.search(
+                    r"setup-node|actions/setup-node|(^|\s)(npm|pnpm|yarn|npx)\s",
+                    wf_text,
+                    re.MULTILINE,
+                ):
+                    errors.append(
+                        "x-pstack.staticAnalysis.workflow: must not use Node/npm/pnpm/yarn/npx"
+                    )
+                if "@ast-grep/cli" in wf_text or "npm i" in wf_text:
+                    errors.append(
+                        "x-pstack.staticAnalysis.workflow: must use Rust ast-grep binary, not npm"
+                    )
+        tools = static_analysis.get("tools")
+        if not isinstance(tools, dict):
+            errors.append("x-pstack.staticAnalysis.tools: must be a mapping")
+        else:
+            for tool in ("ast-grep", "cargo-machete"):
+                entry = tools.get(tool)
+                if not isinstance(entry, dict) or not entry.get("version"):
+                    errors.append(
+                        f"x-pstack.staticAnalysis.tools.{tool}.version: required"
+                    )
+        core = static_analysis.get("coreCrates")
+        if not isinstance(core, list) or not core:
+            errors.append("x-pstack.staticAnalysis.coreCrates: required non-empty list")
+        else:
+            for pkg in core:
+                if not (BACKEND_CRATES / str(pkg)).is_dir():
+                    errors.append(
+                        f"x-pstack.staticAnalysis.coreCrates: unknown crate {pkg!r}"
+                    )
+        checks = static_analysis.get("checks")
+        expected = {"clippy", "ast-grep", "dag", "machete"}
+        if not isinstance(checks, list) or expected - set(checks):
+            errors.append(
+                "x-pstack.staticAnalysis.checks: must include clippy, ast-grep, dag, machete"
+            )
+        # verificationGates must reference the four static-analysis ids.
+        gates = x_pstack.get("verificationGates") or []
+        gate_ids = {
+            g.get("id")
+            for g in gates
+            if isinstance(g, dict) and isinstance(g.get("id"), str)
+        }
+        for gid in (
+            "static-analysis-clippy",
+            "static-analysis-ast-grep",
+            "static-analysis-dag",
+            "static-analysis-machete",
+        ):
+            if gid not in gate_ids:
+                errors.append(
+                    f"x-pstack.verificationGates: missing required gate id {gid}"
+                )
+
     # Security scanning: cargo-deny policy + GitHub workflow/dependabot must exist.
     security = x_pstack.get("securityScan")
     if security is not None:

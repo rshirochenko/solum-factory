@@ -1,0 +1,4 @@
+# ast-grep project config (Rust binary only — never npm @ast-grep/cli).
+# Rules live under factory/ast-grep/rules; see factory/docs/STATIC_ANALYSIS.md.
+ruleDirs:
+  - factory/ast-grep/rules

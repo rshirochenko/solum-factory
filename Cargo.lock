@@ -1896,7 +1896,6 @@ dependencies = [
  "proptest",
  "router-tla-trace",
  "router-translate",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -1943,7 +1942,6 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
- "http",
  "http-body-util",
  "router-auth",
  "router-core",
@@ -1958,7 +1956,6 @@ dependencies = [
 name = "router-worker"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "console_error_panic_hook",
  "proptest",
  "router-classifier",
@@ -1968,7 +1965,6 @@ dependencies = [
  "router-translate",
  "serde",
  "serde_json",
- "thiserror",
  "tokio",
  "worker",
 ]

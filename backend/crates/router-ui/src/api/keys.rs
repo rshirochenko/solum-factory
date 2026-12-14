@@ -10,11 +10,11 @@ use crate::state::AdminUiState;
 use crate::store::{ApiKeyView, CreatedApiKey};
 
 #[derive(Debug, Deserialize, Default)]
-pub struct CreateKeyRequest {
+pub(crate) struct CreateKeyRequest {
     pub name: Option<String>,
 }
 
-pub async fn list_keys(
+pub(crate) async fn list_keys(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<ApiKeyView>>, UiError> {
@@ -22,7 +22,7 @@ pub async fn list_keys(
     Ok(Json(state.store.list_keys().await?))
 }
 
-pub async fn create_key(
+pub(crate) async fn create_key(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
     Json(body): Json<CreateKeyRequest>,
@@ -32,7 +32,7 @@ pub async fn create_key(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
-pub async fn revoke_key(
+pub(crate) async fn revoke_key(
     State(state): State<AdminUiState>,
     headers: HeaderMap,
     Path(id): Path<String>,

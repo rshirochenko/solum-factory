@@ -1,0 +1,19 @@
+id: no-python-node-shell
+language: Rust
+severity: error
+message: >
+  Do not invoke python/node/npm/npx/pnpm/yarn from the router runtime.
+rule:
+  any:
+    - pattern: Command::new("python")
+    - pattern: Command::new("python3")
+    - pattern: Command::new("node")
+    - pattern: Command::new("npm")
+    - pattern: Command::new("npx")
+    - pattern: Command::new("pnpm")
+    - pattern: Command::new("yarn")
+    - pattern: Command::new("pip")
+    - pattern: Command::new("pip3")
+files:
+  - "backend/crates/**/*.rs"
+note: Zero Node / zero Python in the product runtime. See factory/docs/STATIC_ANALYSIS.md.

@@ -1,0 +1,7 @@
+# Workspace Clippy policy (see factory/docs/STATIC_ANALYSIS.md).
+# Allow panic/unwrap/expect/dbg/print inside tests and doctests only.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
