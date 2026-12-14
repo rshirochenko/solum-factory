@@ -1,0 +1,16 @@
+diff --git a/backend/crates/router-auth/src/key.rs b/backend/crates/router-auth/src/key.rs
+index 8749c3a..979b988 100644
+--- a/backend/crates/router-auth/src/key.rs
++++ b/backend/crates/router-auth/src/key.rs
+@@ -85,8 +85,9 @@ pub fn api_token_display_affixes(token: &str) -> (String, String) {
+     if token.len() <= API_TOKEN_PREFIX_LEN + API_TOKEN_SUFFIX_LEN {
+         return (token.to_string(), String::new());
+     }
+-    let prefix_end = token.floor_char_boundary(API_TOKEN_PREFIX_LEN);
+-    let suffix_start = token.ceil_char_boundary(token.len() - API_TOKEN_SUFFIX_LEN);
++    // CANARY: mid-codepoint slice (UTF-8 panic on multibyte tokens).
++    let prefix_end = API_TOKEN_PREFIX_LEN.min(token.len());
++    let suffix_start = token.len().saturating_sub(API_TOKEN_SUFFIX_LEN);
+     (
+         token[..prefix_end].to_string(),
+         token[suffix_start..].to_string(),
