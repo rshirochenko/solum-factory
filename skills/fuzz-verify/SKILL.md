@@ -11,7 +11,7 @@ description: >
 
 Pure Rust only. **No Node.** Python is allowed only for `validate_factory.py`.
 
-Sync commit (coverage table last refreshed): see `git log -1 --format=%H -- skills/fuzz-verify docs/FUZZ_AND_PROPERTY_TESTING.md fuzz crates/*/tests/properties.rs`.
+Sync commit (coverage table last refreshed): `8c1cf8694101e563452e708291b0ae663de2f8df` (update after substantive coverage edits).
 
 ## When to use
 
