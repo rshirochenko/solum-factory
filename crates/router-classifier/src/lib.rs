@@ -7,5 +7,5 @@ pub mod stub;
 
 pub use client::{ClassificationFacts, ClassifierClient, ClassifyRequest, ComplexityTier};
 pub use error::ClassifierError;
-pub use heuristic::{classify_features, HeuristicFeatureClassifier};
+pub use heuristic::{classify_features, confidence_score_parts, HeuristicFeatureClassifier};
 pub use stub::StubClassifier;

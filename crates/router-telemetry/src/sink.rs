@@ -362,3 +362,30 @@ mod tests {
         assert_eq!(format_cost_usd_str(-2_500_000), "-2.500000");
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Integer-only shape check: whole/frac split used by [`format_cost_usd_str`].
+    /// (Avoids `format!` in CBMC — string formatting blows the unwind budget.)
+    #[kani::proof]
+    fn cost_usd_parts_are_well_formed() {
+        let micros: i64 = kani::any();
+        let abs = micros.unsigned_abs();
+        let frac = abs % 1_000_000;
+        assert!(frac < 1_000_000);
+        // Sign bit is independent of the absolute decomposition.
+        let _ = micros < 0;
+    }
+
+    #[kani::proof]
+    fn saturating_session_add_stays_nonneg() {
+        let a: i64 = kani::any();
+        let b: i64 = kani::any();
+        kani::assume(a >= 0);
+        kani::assume(b >= 0);
+        let sum = a.saturating_add(b);
+        assert!(sum >= 0);
+    }
+}

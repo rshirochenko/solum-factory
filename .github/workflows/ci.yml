@@ -154,3 +154,68 @@ jobs:
       - name: lake build + sorry/axiom gates
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
         run: ./scripts/lean_check.sh
+
+  kani:
+    name: Kani proofs
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect covered paths (PRs)
+        id: filter
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          files="$(git diff --name-only "$base"..."$head" || true)"
+          echo "$files"
+          if echo "$files" | grep -Eiq \
+            '^(scripts/kani\.sh|skills/kani-verify/|docs/KANI_VERIFICATION\.md|factory\.yaml|crates/router-core/src/catalog\.rs|crates/router-auth/src/key\.rs|crates/router-sse/src/parse\.rs|crates/router-serving/src/failover\.rs|crates/router-serving/src/cost_gate\.rs|crates/router-hmm/src/selection\.rs|crates/router-classifier/src/heuristic\.rs|crates/router-telemetry/src/sink\.rs)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip note
+        if: github.event_name == 'pull_request' && steps.filter.outputs.run != 'true'
+        run: echo "No Kani-covered paths in this PR; skipping cargo kani."
+
+      - name: Install Rust toolchain
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: kani
+
+      - name: Cache Kani installer + toolchain
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+          key: kani-verifier-0.68.0-${{ runner.os }}
+
+      - name: Install pinned Kani
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          if ! cargo kani --version 2>/dev/null | grep -q '0.68.0'; then
+            cargo install --locked kani-verifier --version 0.68.0
+          fi
+          cargo kani setup
+
+      - name: Kani harnesses
+        if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
+        run: ./scripts/kani.sh

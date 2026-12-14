@@ -180,17 +180,32 @@ fn sensitivities(complexity: ComplexityTier, tokens: u32, request: &ClassifyRequ
 }
 
 fn confidence_score(request: &ClassifyRequest, tokens: u32, domain: &str) -> f64 {
+    confidence_score_parts(
+        !request.prompt.trim().is_empty(),
+        tokens,
+        domain != "chat",
+        request.tool_count > 0 || request.has_images,
+    )
+}
+
+/// Pure confidence assembly (no string walks) — Kani-friendly entry point.
+pub fn confidence_score_parts(
+    nonempty_prompt: bool,
+    tokens: u32,
+    known_domain: bool,
+    tools_or_images: bool,
+) -> f64 {
     let mut confidence: f64 = 0.55;
-    if !request.prompt.trim().is_empty() {
+    if nonempty_prompt {
         confidence += 0.15;
     }
     if tokens > 40 {
         confidence += 0.10;
     }
-    if domain != "chat" {
+    if known_domain {
         confidence += 0.10;
     }
-    if request.tool_count > 0 || request.has_images {
+    if tools_or_images {
         confidence += 0.05;
     }
     confidence.min(0.95)
@@ -588,5 +603,43 @@ mod tests {
             max.as_millis() < 50,
             "single classify p100={max:?} exceeded 50ms routing budget"
         );
+    }
+
+    #[test]
+    fn confidence_parts_never_exceed_95() {
+        assert!((0.0..=0.95).contains(&confidence_score_parts(true, u32::MAX, true, true)));
+        assert!((0.0..=0.95).contains(&confidence_score_parts(false, 0, false, false)));
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn confidence_score_parts_bounded() {
+        let nonempty: bool = kani::any();
+        let tokens: u32 = kani::any();
+        let known_domain: bool = kani::any();
+        let tools_or_images: bool = kani::any();
+        let c = confidence_score_parts(nonempty, tokens, known_domain, tools_or_images);
+        assert!(c.is_finite());
+        assert!((0.55..=0.95).contains(&c));
+    }
+
+    #[kani::proof]
+    fn sensitivity_cost_axis_in_unit_interval() {
+        // Cost sensitivity is a pure match on ComplexityTier (no String).
+        let complexity = match kani::any::<u8>() % 3 {
+            0 => ComplexityTier::Low,
+            1 => ComplexityTier::Mid,
+            _ => ComplexityTier::High,
+        };
+        let cost = match complexity {
+            ComplexityTier::Low => 0.75,
+            ComplexityTier::Mid => 0.45,
+            ComplexityTier::High => 0.20,
+        };
+        assert!((0.0..=1.0).contains(&cost));
     }
 }

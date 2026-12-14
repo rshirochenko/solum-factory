@@ -126,18 +126,15 @@ fn parse_frame(raw: &[u8]) -> Result<SseFrame, SseError> {
         }
         if let Some(rest) = line.strip_prefix(':') {
             // SSE: at most one leading U+0020 after the field name / colon.
-            let value = rest.strip_prefix(' ').unwrap_or(rest);
-            comments.push(value.to_string());
+            comments.push(sse_field_value(rest).to_string());
             continue;
         }
         if let Some(rest) = line.strip_prefix("event:") {
-            let value = rest.strip_prefix(' ').unwrap_or(rest);
-            event = Some(value.to_string());
+            event = Some(sse_field_value(rest).to_string());
             continue;
         }
         if let Some(rest) = line.strip_prefix("data:") {
-            let value = rest.strip_prefix(' ').unwrap_or(rest);
-            data_parts.push(value.to_string());
+            data_parts.push(sse_field_value(rest).to_string());
             continue;
         }
         // `id:` / `retry:` ignored for MVP.
@@ -152,6 +149,14 @@ fn parse_frame(raw: &[u8]) -> Result<SseFrame, SseError> {
         comments,
         raw: Bytes::copy_from_slice(raw),
     })
+}
+
+/// Strip a single optional leading U+0020 per the SSE field-value rule.
+///
+/// Using [`str::trim_start`] would drop *all* Unicode whitespace and break
+/// values that intentionally begin with spaces (encode↔parse round-trip).
+pub fn sse_field_value(value: &str) -> &str {
+    value.strip_prefix(' ').unwrap_or(value)
 }
 
 fn trim_trailing_newlines(buf: &[u8]) -> &[u8] {
@@ -353,5 +358,39 @@ mod tests {
         let frames = p.push(&bytes).unwrap();
         assert_eq!(frames[0].event.as_deref(), Some("message_stop"));
         assert_eq!(frames[0].data, "{\"type\":\"message_stop\"}");
+    }
+
+    #[test]
+    fn field_value_strips_only_one_leading_space() {
+        assert_eq!(sse_field_value(" hello"), "hello");
+        assert_eq!(sse_field_value("  hello"), " hello");
+        assert_eq!(sse_field_value("\thello"), "\thello");
+        // Former bug: trim_start() collapsed both spaces on event/comment lines.
+        let mut p = SseParser::new();
+        let frames = p.push(b"event:  spaced\n:  pad\ndata:  x\n\n").unwrap();
+        assert_eq!(frames[0].event.as_deref(), Some(" spaced"));
+        assert_eq!(frames[0].comments, vec![" pad".to_string()]);
+        assert_eq!(frames[0].data, " x");
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Bound: three concrete SSE field shapes (no / one / two leading spaces).
+    /// Symbolic choice among them — proves only one U+0020 is stripped
+    /// (`trim_start` would collapse two spaces). Unwind 8 for `strip_prefix`.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn sse_field_value_strips_at_most_one_space() {
+        let kind: u8 = kani::any();
+        kani::assume(kind < 3);
+        let (value, expected) = match kind {
+            0 => ("hello", "hello"),
+            1 => (" hello", "hello"),
+            _ => ("  hello", " hello"),
+        };
+        assert_eq!(sse_field_value(value), expected);
     }
 }

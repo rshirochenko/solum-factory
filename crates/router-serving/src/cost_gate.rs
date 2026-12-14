@@ -169,8 +169,10 @@ fn tier_rank(tier: Tier) -> i32 {
 }
 
 fn estimate_turn_cost_micros(price: &Pricing, policy: &CostGatePolicy) -> i64 {
-    price.input_cost_micros(policy.estimated_input_tokens)
-        + price.output_cost_micros(policy.estimated_output_tokens)
+    router_core::add_cost_micros(
+        price.input_cost_micros(policy.estimated_input_tokens),
+        price.output_cost_micros(policy.estimated_output_tokens),
+    )
 }
 
 fn cost_gate_reason(policy: &CostGatePolicy) -> String {

@@ -64,6 +64,8 @@ proptest = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# Kani injects `cfg(kani)` when running `cargo kani`; declare it for clippy/rustc.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
