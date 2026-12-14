@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Record job start
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -52,7 +52,7 @@ jobs:
           components: rust-src
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: "factory/fuzz -> factory/fuzz/target"
           shared-key: fuzz-smoke
@@ -75,7 +75,7 @@ jobs:
 
       - name: Upload fuzz proof fragment
         if: always() && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: proof-fragment-fuzz
           path: proof-fragments/fuzz.json
@@ -105,7 +105,7 @@ jobs:
           - worker_openai_chat
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Install nightly + rust-src (pinned)
         uses: dtolnay/rust-toolchain@master
@@ -114,7 +114,7 @@ jobs:
           components: rust-src
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: "factory/fuzz -> factory/fuzz/target"
           shared-key: fuzz-nightly-${{ matrix.target }}
@@ -135,7 +135,7 @@ jobs:
 
       - name: Upload crash artifacts
         if: steps.fuzz.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
           path: |
@@ -145,7 +145,7 @@ jobs:
 
       - name: Open fuzz-finding issue
         if: steps.fuzz.outcome == 'failure'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             const target = '${{ matrix.target }}';

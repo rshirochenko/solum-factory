@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
@@ -40,7 +40,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Install cargo-binstall
         uses: cargo-bins/cargo-binstall@main
@@ -60,7 +60,7 @@ jobs:
 
       - name: Upload mutants proof fragment
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: proof-fragment-mutants
           path: proof-fragments/mutants.json
@@ -76,13 +76,13 @@ jobs:
       issues: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Install cargo-binstall
         uses: cargo-bins/cargo-binstall@main
@@ -101,7 +101,7 @@ jobs:
 
       - name: Upload mutants.out artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: mutants-out
           path: |
@@ -111,7 +111,7 @@ jobs:
 
       - name: Open or update threshold-regression issue
         if: steps.mutants.outcome == 'failure'
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             const title = 'mutation-testing: threshold regression';
