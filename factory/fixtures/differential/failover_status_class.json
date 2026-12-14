@@ -1,0 +1,23 @@
+{
+  "source": "weave-os/router failover retryability (429/5xx/408/504 retryable; typical 4xx non-retryable)",
+  "upstream_paths": [
+    "cmd/router",
+    "internal/proxy"
+  ],
+  "cases": [
+    { "status": 429, "class": "retryable" },
+    { "status": 408, "class": "retryable" },
+    { "status": 504, "class": "retryable" },
+    { "status": 500, "class": "retryable" },
+    { "status": 502, "class": "retryable" },
+    { "status": 503, "class": "retryable" },
+    { "status": 599, "class": "retryable" },
+    { "status": 400, "class": "non_retryable" },
+    { "status": 401, "class": "non_retryable" },
+    { "status": 403, "class": "non_retryable" },
+    { "status": 404, "class": "non_retryable" },
+    { "status": 422, "class": "non_retryable" },
+    { "status": 200, "class": "non_retryable" },
+    { "status": 0, "class": "non_retryable" }
+  ]
+}

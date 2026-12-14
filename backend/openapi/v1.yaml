@@ -1,0 +1,370 @@
+openapi: 3.0.3
+info:
+  title: Solum Router /v1 API
+  version: 0.1.0
+  description: >
+    Contract for Solum self-hosted / Cloudflare Worker /v1 surfaces.
+    Differential subset of weave-os/router HTTP routing (no Node).
+servers:
+  - url: /
+paths:
+  /v1/route:
+    post:
+      operationId: routeDecision
+      summary: Decision-only routing (no upstream LLM call)
+      security:
+        - RouterKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouteRequest"
+      responses:
+        "200":
+          description: Routing decision
+          headers:
+            x-router-model:
+              schema:
+                type: string
+            x-router-strategy:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "401":
+          description: Unauthorized
+  /v1/route/strategies:
+    get:
+      operationId: listStrategies
+      security:
+        - RouterKey: []
+      responses:
+        "200":
+          description: Available strategies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StrategiesResponse"
+        "401":
+          description: Unauthorized
+  /v1/responses:
+    post:
+      operationId: createResponse
+      security:
+        - RouterKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResponsesRequest"
+      responses:
+        "200":
+          description: Responses API success
+          headers:
+            x-router-failover-attempts:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResponsesResponse"
+        "401":
+          description: Unauthorized
+        "502":
+          description: Upstream / failover exhausted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+  /v1/chat/completions:
+    post:
+      operationId: chatCompletions
+      security:
+        - RouterKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatCompletionsRequest"
+      responses:
+        "200":
+          description: OpenAI-shaped completion (JSON or SSE)
+        "401":
+          description: Unauthorized
+  /v1/messages:
+    post:
+      operationId: anthropicMessages
+      security:
+        - RouterKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessagesRequest"
+      responses:
+        "200":
+          description: Anthropic-shaped message (JSON or SSE)
+        "401":
+          description: Unauthorized
+  /v1/sessions/{session_id}/cost:
+    get:
+      operationId: sessionCost
+      security:
+        - RouterKey: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Session cost summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCostResponse"
+        "401":
+          description: Unauthorized
+components:
+  securitySchemes:
+    RouterKey:
+      type: http
+      scheme: bearer
+      description: Routing key (`rk_…`) via Authorization Bearer or x-weave-router-key
+  schemas:
+    RouteRequest:
+      type: object
+      additionalProperties: true
+      properties:
+        messages:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        prompt:
+          type: string
+        session_id:
+          type: string
+        force_model:
+          type: string
+        strategy:
+          type: string
+        tools:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        excluded_models:
+          type: array
+          items:
+            type: string
+        preferred_provider:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+        model:
+          type: string
+    RouteResponse:
+      type: object
+      required: [provider, model, effort, reason, route_latency_ms]
+      additionalProperties: false
+      properties:
+        provider:
+          type: string
+          minLength: 1
+        model:
+          type: string
+          minLength: 1
+        effort:
+          type: string
+        reason:
+          type: string
+        route_latency_ms:
+          type: integer
+          minimum: 0
+        metadata:
+          allOf:
+            - $ref: "#/components/schemas/RoutingMetadata"
+          nullable: true
+    RoutingMetadata:
+      type: object
+      additionalProperties: false
+      properties:
+        strategy:
+          type: string
+          nullable: true
+        policy_group:
+          type: string
+          nullable: true
+        paired_model:
+          type: string
+          nullable: true
+        paired_provider:
+          type: string
+          nullable: true
+        candidate_models:
+          type: array
+          items:
+            type: string
+    StrategiesResponse:
+      type: object
+      required: [default, strategies]
+      additionalProperties: false
+      properties:
+        default:
+          type: string
+          minLength: 1
+        strategies:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+    ResponsesRequest:
+      type: object
+      required: [input]
+      additionalProperties: true
+      properties:
+        model:
+          type: string
+        input:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+                additionalProperties: true
+        instructions:
+          type: string
+        max_output_tokens:
+          type: integer
+          minimum: 1
+        tools:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+        strategy:
+          type: string
+        rescue_model:
+          type: string
+    ResponsesResponse:
+      type: object
+      required: [id, object, status, model, output]
+      additionalProperties: true
+      properties:
+        id:
+          type: string
+          minLength: 1
+        object:
+          type: string
+          enum: [response]
+        status:
+          type: string
+          minLength: 1
+        model:
+          type: string
+          minLength: 1
+        output:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        usage:
+          type: object
+          additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+    ChatCompletionsRequest:
+      type: object
+      required: [messages]
+      additionalProperties: true
+      properties:
+        model:
+          type: string
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: true
+        stream:
+          type: boolean
+    MessagesRequest:
+      type: object
+      required: [messages]
+      additionalProperties: true
+      properties:
+        model:
+          type: string
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: true
+        max_tokens:
+          type: integer
+          minimum: 1
+        stream:
+          type: boolean
+    SessionCostResponse:
+      type: object
+      required:
+        - session_id
+        - cost_micros
+        - cost_usd
+        - cost_usd_str
+        - request_count
+        - input_tokens
+        - output_tokens
+        - models
+      additionalProperties: false
+      properties:
+        session_id:
+          type: string
+        cost_micros:
+          type: integer
+        cost_usd:
+          type: number
+        cost_usd_str:
+          type: string
+        request_count:
+          type: integer
+          minimum: 0
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        models:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    ErrorBody:
+      type: object
+      additionalProperties: true
+      properties:
+        error:
+          type: object
+          additionalProperties: true

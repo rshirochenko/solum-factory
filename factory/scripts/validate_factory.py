@@ -435,6 +435,89 @@ def main() -> int:
     if fuzz_skill and not (ROOT / fuzz_skill / "SKILL.md").is_file():
         errors.append(f"x-pstack.fuzzVerifySkill: missing {fuzz_skill}/SKILL.md")
 
+    # Expanded tests: integration/e2e, insta, model-based, differential, OpenAPI.
+    expanded = x_pstack.get("expandedTesting")
+    if expanded is not None:
+        if not isinstance(expanded, dict):
+            errors.append("x-pstack.expandedTesting: must be a mapping")
+        else:
+            e_skill = expanded.get("skill")
+            if not e_skill or not (ROOT / e_skill / "SKILL.md").is_file():
+                errors.append(
+                    f"x-pstack.expandedTesting.skill: missing {e_skill}/SKILL.md"
+                    if e_skill
+                    else "x-pstack.expandedTesting.skill: required"
+                )
+            for key in ("script", "liveWorkerScript", "docs", "fixtures"):
+                rel = expanded.get(key)
+                if not rel:
+                    errors.append(f"x-pstack.expandedTesting.{key}: required")
+                    continue
+                if not (ROOT / rel).exists():
+                    errors.append(f"x-pstack.expandedTesting.{key}: missing {rel}")
+            openapi = expanded.get("openapi")
+            if not openapi:
+                errors.append("x-pstack.expandedTesting.openapi: required")
+            else:
+                # May be factory-relative (`docs/…`) or repo-relative via ../backend/…
+                openapi_path = (ROOT / openapi).resolve()
+                if not openapi_path.is_file():
+                    errors.append(
+                        f"x-pstack.expandedTesting.openapi: missing {openapi}"
+                    )
+            workflow = expanded.get("workflow")
+            if not workflow:
+                errors.append("x-pstack.expandedTesting.workflow: required")
+            elif not (REPO_ROOT / workflow).is_file():
+                errors.append(
+                    f"x-pstack.expandedTesting.workflow: missing {workflow}"
+                )
+            else:
+                wf_text = (REPO_ROOT / workflow).read_text(encoding="utf-8")
+                for needle in (
+                    "live_worker_smoke",
+                    "solum-router.rshirochenko.workers.dev",
+                    "schedule",
+                ):
+                    if needle not in wf_text:
+                        errors.append(
+                            f"x-pstack.expandedTesting.workflow: must mention {needle!r}"
+                        )
+                if any(
+                    tok in wf_text
+                    for tok in ("setup-node", "npm ", "pnpm ", "yarn ", "npx ")
+                ):
+                    errors.append(
+                        "x-pstack.expandedTesting.workflow: must not use Node/npm/pnpm/yarn/npx"
+                    )
+            suites = expanded.get("suites")
+            if not isinstance(suites, list) or not suites:
+                errors.append(
+                    "x-pstack.expandedTesting.suites: non-empty list required"
+                )
+            else:
+                required = {
+                    "integration",
+                    "snapshots",
+                    "model-based-failover",
+                    "model-based-pin",
+                    "model-based-sse",
+                    "differential",
+                    "openapi-contract",
+                    "live-worker-smoke",
+                }
+                missing = sorted(required.difference(str(s) for s in suites))
+                if missing:
+                    errors.append(
+                        f"x-pstack.expandedTesting.suites: missing {missing}"
+                    )
+            base_url = expanded.get("liveWorkerBaseUrl")
+            if base_url != "https://solum-router.rshirochenko.workers.dev":
+                errors.append(
+                    "x-pstack.expandedTesting.liveWorkerBaseUrl: "
+                    "must be https://solum-router.rshirochenko.workers.dev"
+                )
+
     # Mutation testing gate (cargo-mutants): skill, script, config, thresholds.
     mutation = x_pstack.get("mutationVerify")
     if mutation is not None:

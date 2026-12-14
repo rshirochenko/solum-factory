@@ -1,0 +1,12 @@
+---
+source: backend/crates/router-api/tests/snapshots.rs
+expression: body
+---
+{
+  "installation": {
+    "id": "[uuid]",
+    "name": "Snapshot"
+  },
+  "shared": true,
+  "valid": true
+}
