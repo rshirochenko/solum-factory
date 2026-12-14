@@ -68,7 +68,7 @@ Trigger manually: **Actions → upstream-sync → Run workflow**.
 2. **Spec** — `factory/docs/specs/upstream-<version>.md` (crate mapping + exclusions)
 3. **Gate** — human approve against locked Gate
 4. **Breakdown** — issues titled `[Upstream <version> NN] …`
-5. **Implement** — up to 3 parallel arms (`gpt-6.2-sol`), `router-verify`,
+5. **Implement** — up to 11 parallel arms (`gpt-6.2-sol`), `router-verify`,
    review (`gpt-6.3-astra`), auto-merge when green
 6. **Advance watermark** — final ticket updates `factory/.factory/upstream-sync.json`
 

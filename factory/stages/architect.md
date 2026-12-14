@@ -19,7 +19,7 @@ Design before code. Follow `factory/skills/pstack/architect` and principles
    - Smallest safe decomposition
 5. Choose the implementation path:
    - `implement-arena` when multiple valid shapes should compete
-   - `implement-swarm` when independent arms can fan out (cap at `x-pstack.implementParallelism` = 3)
+   - `implement-swarm` when independent arms can fan out (cap at `x-pstack.implementParallelism` = 11)
    - `implement-tdd` when failing-test-first was requested or is cheap
    - `implement` otherwise
 

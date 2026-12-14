@@ -15,7 +15,7 @@ Python runtime sidecars, or hosted-only SaaS paths.
 **State file:** `factory/.factory/upstream-sync.json`  
 **Checker:** `python3 factory/scripts/check_upstream_releases.py`  
 **Models:** planning/judgment/review/breakdown → `gpt-6.3-astra`; implement/verify/merge → `gpt-6.2-sol`  
-**Parallelism:** max **3** independent tickets (`factory/factory.yaml` → `x-pstack.implementParallelism`)
+**Parallelism:** max **11** independent tickets (`factory/factory.yaml` → `x-pstack.implementParallelism`)
 
 ## Locked Gate (must preserve)
 
@@ -67,11 +67,11 @@ Create ordered, small, independent GitHub issues:
 - Final issue: advance watermark in `factory/.factory/upstream-sync.json` and close the
   parent tracking issue
 
-### 5. Mirror implement (parallelism ≤ 3)
+### 5. Mirror implement (parallelism ≤ 11)
 
 For independent tickets (no unmet depends-on):
 
-1. Dispatch up to **3** arms with `gpt-6.2-sol` (`implement` / `implement-swarm`)
+1. Dispatch up to **11** arms with `gpt-6.2-sol` (`implement` / `implement-swarm`)
 2. Verify each with `factory/skills/router-verify`:
    - `cargo fmt --check`
    - `cargo clippy --workspace -- -D warnings`

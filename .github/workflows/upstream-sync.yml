@@ -103,7 +103,7 @@ jobs:
             echo "1. **Spec** — draft \`docs/specs/upstream-<version>.md\`"
             echo "2. **Gate** — confirm pure Rust / zero Node / zero Python runtime / clean sqlx"
             echo "3. **Breakdown** — file \`[Upstream <version> NN] …\` issues (labels: \`factory:solum\`, \`factory:router\`, \`upstream-sync\`)"
-            echo "4. **Mirror implement** — parallelism ≤ 3, verify with \`router-verify\`, review, auto-merge"
+            echo "4. **Mirror implement** — parallelism ≤ 11, verify with \`router-verify\`, review, auto-merge"
             echo "5. **Advance watermark** — final ticket updates \`factory/.factory/upstream-sync.json\`"
             echo
             echo "Docs: \`docs/UPSTREAM_SYNC.md\` · Skill: \`skills/upstream-sync/SKILL.md\`"
