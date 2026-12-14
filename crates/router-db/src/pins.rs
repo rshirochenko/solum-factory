@@ -140,6 +140,7 @@ impl SessionPinStore for PostgresSessionPinStore {
         expected_turn_count: i32,
     ) -> Result<bool, CoreError> {
         // UPDATE-only: never INSERT, so a racing refresh cannot resurrect a deleted pin.
+        // first_pinned_at is the incarnation guard against delete→recreate ABA on turn_count.
         let result = sqlx::query(
             r#"
             UPDATE router.session_pins SET
@@ -160,6 +161,7 @@ impl SessionPinStore for PostgresSessionPinStore {
             WHERE session_key = $1
               AND role = $2
               AND turn_count = $17
+              AND first_pinned_at = $18
             "#,
         )
         .bind(pin.session_key.as_slice())
@@ -179,6 +181,80 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(&pin.paired_provider)
         .bind(&pin.paired_model)
         .bind(expected_turn_count)
+        .bind(utc_to_naive(pin.first_pinned_at))
+        .execute(&self.pool)
+        .await
+        .map_err(map_db)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn upsert_absent_or_expired(
+        &self,
+        pin: SessionPin,
+        now: DateTime<Utc>,
+    ) -> Result<bool, CoreError> {
+        let installation_id = SqlxUuid::from_bytes(*pin.installation_id.as_bytes());
+        let result = sqlx::query(
+            r#"
+            INSERT INTO router.session_pins (
+              session_key,
+              role,
+              installation_id,
+              pinned_provider,
+              pinned_model,
+              pinned_effort,
+              decision_reason,
+              routing_strategy,
+              policy_group,
+              turn_count,
+              pinned_until,
+              first_pinned_at,
+              last_seen_at,
+              last_served_model,
+              has_ever_switched,
+              paired_provider,
+              paired_model
+            ) VALUES (
+              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+              $11, $12, $13, $14, $15, $16, $17
+            )
+            ON CONFLICT (session_key, role) DO UPDATE SET
+              installation_id = EXCLUDED.installation_id,
+              pinned_provider = EXCLUDED.pinned_provider,
+              pinned_model = EXCLUDED.pinned_model,
+              pinned_effort = EXCLUDED.pinned_effort,
+              decision_reason = EXCLUDED.decision_reason,
+              routing_strategy = EXCLUDED.routing_strategy,
+              policy_group = EXCLUDED.policy_group,
+              turn_count = EXCLUDED.turn_count,
+              pinned_until = EXCLUDED.pinned_until,
+              first_pinned_at = EXCLUDED.first_pinned_at,
+              last_seen_at = EXCLUDED.last_seen_at,
+              last_served_model = EXCLUDED.last_served_model,
+              has_ever_switched = EXCLUDED.has_ever_switched,
+              paired_provider = EXCLUDED.paired_provider,
+              paired_model = EXCLUDED.paired_model
+            WHERE router.session_pins.pinned_until <= $18
+            "#,
+        )
+        .bind(pin.session_key.as_slice())
+        .bind(&pin.role)
+        .bind(installation_id)
+        .bind(&pin.provider)
+        .bind(&pin.model)
+        .bind(&pin.effort)
+        .bind(&pin.reason)
+        .bind(&pin.strategy)
+        .bind(&pin.policy_group)
+        .bind(pin.turn_count)
+        .bind(utc_to_naive(pin.pinned_until))
+        .bind(utc_to_naive(pin.first_pinned_at))
+        .bind(utc_to_naive(pin.last_seen_at))
+        .bind(&pin.last_served_model)
+        .bind(pin.has_ever_switched)
+        .bind(&pin.paired_provider)
+        .bind(&pin.paired_model)
+        .bind(utc_to_naive(now))
         .execute(&self.pool)
         .await
         .map_err(map_db)?;
@@ -284,6 +360,24 @@ where
             self.cache.insert(key, Some(pin)).await;
         } else {
             // Drop stale positive cache so the next get reloads after a lost race / delete.
+            self.cache.invalidate(&key).await;
+        }
+        Ok(applied)
+    }
+
+    async fn upsert_absent_or_expired(
+        &self,
+        pin: SessionPin,
+        now: DateTime<Utc>,
+    ) -> Result<bool, CoreError> {
+        let key = Self::cache_key(&pin.session_key, &pin.role);
+        let applied = self
+            .inner
+            .upsert_absent_or_expired(pin.clone(), now)
+            .await?;
+        if applied {
+            self.cache.insert(key, Some(pin)).await;
+        } else {
             self.cache.invalidate(&key).await;
         }
         Ok(applied)
