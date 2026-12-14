@@ -3,9 +3,15 @@
 //! Auth (`ROUTER_API_KEY` fail-closed) and inbound rate limiting live in this
 //! layer. Cloudflare Access (#98) should stay on `/ui` / admin routes only —
 //! do not fold Access JWT checks into the `/v1/*` guards below.
+//!
+//! Per-request usage analytics (`ROUTER_EVENTS`) is fire-and-forget and must
+//! never fail or slow the HTTP response.
 
 use worker::*;
 
+use crate::analytics_event::{
+    model_and_stream_from_json_bytes, RouterUsageEvent, UsageMeta, ANALYTICS_BINDING,
+};
 use crate::rate_limit::{
     authenticated_credential, decide, rate_limit_key, RateLimitConfig, RateLimitDecision,
     RateLimitDimension, BINDING_IP, BINDING_KEY, VAR_PERIOD_SECONDS, VAR_PER_IP, VAR_PER_KEY,
@@ -19,9 +25,12 @@ const SERVICE_NAME: &str = "solum-router";
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     console_error_panic_hook::set_once();
 
+    let started_ms = Date::now().as_millis();
+    // Prefer Bearer for the Analytics Engine index; auth still OR-checks x-api-key.
+    let tenant_raw = preferred_tenant_key(&req).unwrap_or_default();
+
     let method = req.method();
     let path = req.path();
-    let url = req.url()?;
 
     // Normalize trailing slash (except root).
     let path = if path.len() > 1 && path.ends_with('/') {
@@ -30,20 +39,85 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         path
     };
 
-    match (method.clone(), path.as_str()) {
+    let mut meta = UsageMeta {
+        route: path.clone(),
+        ..UsageMeta::default()
+    };
+
+    let outcome = dispatch(method, &path, req, &env, &mut meta).await;
+    let latency_ms = Date::now().as_millis().saturating_sub(started_ms) as f64;
+
+    match outcome {
+        Ok(response) => {
+            emit_usage_event(&env, &meta, response.status_code(), latency_ms, &tenant_raw);
+            Ok(response)
+        }
+        Err(err) => {
+            // Still record a 5xx-class point; never let analytics fail the request path.
+            emit_usage_event(&env, &meta, 500, latency_ms, &tenant_raw);
+            Err(err)
+        }
+    }
+}
+
+async fn dispatch(
+    method: Method,
+    path: &str,
+    req: Request,
+    env: &Env,
+    meta: &mut UsageMeta,
+) -> Result<Response> {
+    match (method.clone(), path) {
         (Method::Get, "/healthz") | (Method::Get, "/livez") => healthz(),
         (Method::Get, "/ui") | (Method::Get, "/") => ui_page(),
-        (Method::Post, "/validate") | (Method::Get, "/validate") => validate(&req, &env),
-        (Method::Post, "/v1/route") => route_decision(req, &env).await,
+        (Method::Post, "/validate") | (Method::Get, "/validate") => validate(&req, env),
+        (Method::Post, "/v1/route") => route_decision(req, env, meta).await,
         (Method::Post, "/v1/chat/completions") => {
-            proxy_openai(req, &env, "/v1/chat/completions").await
+            proxy_openai(req, env, "/v1/chat/completions", meta).await
         }
-        (Method::Post, "/v1/responses") => proxy_openai(req, &env, "/v1/responses").await,
-        (Method::Post, "/v1/messages") => proxy_anthropic(req, &env).await,
-        _ => {
-            let _ = url;
-            Response::error(format!("not found: {method:?} {path}"), 404)
+        (Method::Post, "/v1/responses") => proxy_openai(req, env, "/v1/responses", meta).await,
+        (Method::Post, "/v1/messages") => proxy_anthropic(req, env, meta).await,
+        _ => Response::error(format!("not found: {method:?} {path}"), 404),
+    }
+}
+
+/// Fire-and-forget Analytics Engine write. Errors are logged only.
+fn emit_usage_event(env: &Env, meta: &UsageMeta, status: u16, latency_ms: f64, tenant_raw: &str) {
+    let event = meta.to_event(status, latency_ms, tenant_raw);
+    write_usage_event(env, &event);
+}
+
+fn write_usage_event(env: &Env, event: &RouterUsageEvent) {
+    let dataset = match env.analytics_engine(ANALYTICS_BINDING) {
+        Ok(ds) => ds,
+        Err(err) => {
+            // Unbound in local/miniflare without AE — do not fail the request.
+            console_log!(
+                "analytics_engine: binding {} unavailable: {:?}",
+                ANALYTICS_BINDING,
+                err
+            );
+            return;
         }
+    };
+
+    let fields = event.to_engine_fields();
+    let index = fields.index.as_str();
+    let result = AnalyticsEngineDataPointBuilder::new()
+        .indexes([index])
+        .blobs([
+            fields.blobs[0].as_str(),
+            fields.blobs[1].as_str(),
+            fields.blobs[2].as_str(),
+            fields.blobs[3].as_str(),
+            fields.blobs[4].as_str(),
+            fields.blobs[5].as_str(),
+        ])
+        .doubles(fields.doubles)
+        .write_to(&dataset);
+
+    if let Err(err) = result {
+        console_log!("analytics_engine: writeDataPoint failed: {:?}", err);
     }
 }
 
@@ -111,6 +185,20 @@ fn verify_presented_router_api_key(req: &Request, expected: &str) -> Result<()> 
     Err(Error::RustError(
         "unauthorized: invalid ROUTER_API_KEY".into(),
     ))
+}
+
+/// Tenant sampling key for Analytics Engine (Bearer preferred, else x-api-key).
+fn preferred_tenant_key(req: &Request) -> Result<String> {
+    let auth = req.headers().get("Authorization")?.unwrap_or_default();
+    let bearer = auth
+        .strip_prefix("Bearer ")
+        .or_else(|| auth.strip_prefix("bearer "))
+        .unwrap_or("")
+        .trim();
+    if !bearer.is_empty() {
+        return Ok(bearer.to_string());
+    }
+    Ok(req.headers().get("x-api-key")?.unwrap_or_default())
 }
 
 fn log_reject(event: &str, status: u16, route: &str, dimension: Option<RateLimitDimension>) {
@@ -233,7 +321,7 @@ fn validate(req: &Request, env: &Env) -> Result<Response> {
     }
 }
 
-async fn route_decision(mut req: Request, env: &Env) -> Result<Response> {
+async fn route_decision(mut req: Request, env: &Env, meta: &mut UsageMeta) -> Result<Response> {
     if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/route").await? {
         return Ok(rejected);
     }
@@ -245,6 +333,8 @@ async fn route_decision(mut req: Request, env: &Env) -> Result<Response> {
     let routing = WorkerRouting::default();
     match routing.route(&body, strategy_hdr.as_deref()).await {
         Ok(resp) => {
+            meta.model = resp.model.clone();
+            meta.provider = resp.provider.clone();
             let mut response = Response::from_json(&resp)?;
             let _ = response.headers_mut().set("x-router-model", &resp.model);
             Ok(response)
@@ -254,7 +344,12 @@ async fn route_decision(mut req: Request, env: &Env) -> Result<Response> {
     }
 }
 
-async fn proxy_openai(mut req: Request, env: &Env, path: &str) -> Result<Response> {
+async fn proxy_openai(
+    mut req: Request,
+    env: &Env,
+    path: &str,
+    meta: &mut UsageMeta,
+) -> Result<Response> {
     if let Some(rejected) = enforce_v1_guards(&req, env, path).await? {
         return Ok(rejected);
     }
@@ -263,6 +358,10 @@ async fn proxy_openai(mut req: Request, env: &Env, path: &str) -> Result<Respons
         return Response::error("OPENAI_API_KEY secret is not configured", 503);
     }
     let body = req.bytes().await?;
+    meta.provider = "openai".to_string();
+    let (model, stream) = model_and_stream_from_json_bytes(&body);
+    meta.model = model;
+    meta.stream = stream;
     let upstream = format!("https://api.openai.com{path}");
     let mut init = RequestInit::new();
     init.with_method(Method::Post);
@@ -279,10 +378,10 @@ async fn proxy_openai(mut req: Request, env: &Env, path: &str) -> Result<Respons
         let _ = upstream_req.headers_mut()?.set("accept", &accept);
     }
     let upstream_resp = Fetch::Request(upstream_req).send().await?;
-    passthrough_response(upstream_resp)
+    passthrough_response(upstream_resp, meta)
 }
 
-async fn proxy_anthropic(mut req: Request, env: &Env) -> Result<Response> {
+async fn proxy_anthropic(mut req: Request, env: &Env, meta: &mut UsageMeta) -> Result<Response> {
     if let Some(rejected) = enforce_v1_guards(&req, env, "/v1/messages").await? {
         return Ok(rejected);
     }
@@ -291,6 +390,10 @@ async fn proxy_anthropic(mut req: Request, env: &Env) -> Result<Response> {
         return Response::error("ANTHROPIC_API_KEY secret is not configured", 503);
     }
     let body = req.bytes().await?;
+    meta.provider = "anthropic".to_string();
+    let (model, stream) = model_and_stream_from_json_bytes(&body);
+    meta.model = model;
+    meta.stream = stream;
     let upstream = "https://api.anthropic.com/v1/messages";
     let mut init = RequestInit::new();
     init.with_method(Method::Post);
@@ -307,16 +410,20 @@ async fn proxy_anthropic(mut req: Request, env: &Env) -> Result<Response> {
         let _ = upstream_req.headers_mut()?.set("accept", &accept);
     }
     let upstream_resp = Fetch::Request(upstream_req).send().await?;
-    passthrough_response(upstream_resp)
+    passthrough_response(upstream_resp, meta)
 }
 
 /// Forward status, content-type, and body (including SSE streams) to the client.
-fn passthrough_response(mut upstream: Response) -> Result<Response> {
+fn passthrough_response(mut upstream: Response, meta: &mut UsageMeta) -> Result<Response> {
     let status = upstream.status_code();
     let content_type = upstream
         .headers()
         .get("content-type")?
         .unwrap_or_else(|| "application/json".to_string());
+
+    if crate::sse_util::looks_like_sse(&content_type) {
+        meta.stream = true;
+    }
 
     // Stream body when possible so SSE keepalive frames pass through.
     let stream = upstream.stream()?;

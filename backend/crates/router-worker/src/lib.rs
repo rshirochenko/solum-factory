@@ -5,6 +5,7 @@
 //! The Worker HTTP surface lives behind `cfg(target_arch = "wasm32")` so
 //! native `cargo test --workspace` / `cargo clippy --workspace` stay green.
 
+pub mod analytics_event;
 pub mod d1_store;
 pub mod rate_limit;
 pub mod route;
@@ -12,6 +13,9 @@ pub mod sse_util;
 pub mod translate_util;
 pub mod ui;
 
+pub use analytics_event::{
+    AnalyticsEngineFields, RouterUsageEvent, UsageMeta, ANALYTICS_BINDING, ANALYTICS_DATASET,
+};
 pub use sse_util::{done_frame, keepalive_comment, looks_like_sse};
 pub use translate_util::{parse_anthropic_messages, parse_openai_chat};
 

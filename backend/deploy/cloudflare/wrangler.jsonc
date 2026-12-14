@@ -53,5 +53,13 @@
   "build": {
     "command": "cargo install -q worker-build && worker-build --release",
     "cwd": "../../crates/router-worker"
-  }
+  },
+  // Per-request usage analytics (Workers Free: 100k data points/day).
+  // Dataset is created on first writeDataPoint; see factory/docs/ANALYTICS_ENGINE.md.
+  "analytics_engine_datasets": [
+    {
+      "binding": "ROUTER_EVENTS",
+      "dataset": "router_events"
+    }
+  ]
 }
