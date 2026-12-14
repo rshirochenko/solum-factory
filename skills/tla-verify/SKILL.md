@@ -28,7 +28,7 @@ buggy/finding configs to produce counterexamples. Java required; no Node.
 Specs were last confirmed to match the cited Rust at:
 
 ```
-SYNC_COMMIT: 94dc6f10f10ca78bb0e014f44150cc0c52b9335a
+SYNC_COMMIT: cfb4c3757fafdcd5ddb978b5edcc6d02bb1ca374
 ```
 
 Move `SYNC_COMMIT` forward **only after** you re-read the covered functions,
