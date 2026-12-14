@@ -52,7 +52,9 @@ async fn smoke_env() -> SmokeEnv {
 
     let store = Arc::new(MemoryAuthStore::new());
     let installation_id = Uuid::from_u128(42);
-    let key = store.issue_routing_key(installation_id, "__smoke__", "Smoke");
+    let key = store
+        .issue_routing_key(installation_id, "__smoke__", "Smoke")
+        .unwrap();
     let auth_ctx = authenticate_routing_token(store.as_ref(), &key)
         .await
         .expect("resolve smoke key");

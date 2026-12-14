@@ -146,9 +146,9 @@ impl AdminStore for MemoryAdminStore {
     }
 
     async fn create_key(&self, name: Option<String>) -> Result<CreatedApiKey, UiError> {
-        let raw = generate_routing_key();
+        let raw = generate_routing_key().map_err(|e| UiError::Store(e.to_string()))?;
         let (key_hash, key_prefix, key_suffix) = api_token_fingerprint(&raw);
-        let id = generate_id("key");
+        let id = generate_id("key").map_err(|e| UiError::Store(e.to_string()))?;
         let created_at = Utc::now();
         let stored = StoredKey {
             id: id.clone(),

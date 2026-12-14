@@ -91,11 +91,13 @@ async fn run(config: Config) -> Result<()> {
                     info!("staging memory auth registered ROUTER_API_KEY");
                 }
                 None => {
-                    let issued = store.issue_routing_key(
-                        Uuid::nil(),
-                        ADMIN_INSTALLATION_EXTERNAL_ID,
-                        ADMIN_INSTALLATION_NAME,
-                    );
+                    let issued = store
+                        .issue_routing_key(
+                            Uuid::nil(),
+                            ADMIN_INSTALLATION_EXTERNAL_ID,
+                            ADMIN_INSTALLATION_NAME,
+                        )
+                        .context("issue staging routing key")?;
                     info!(%issued, "staging issued ephemeral rk_ key (set ROUTER_API_KEY to pin)");
                 }
             }
@@ -209,7 +211,7 @@ async fn seed(config: &Config) -> Result<()> {
     .await
     .context("ensure installation")?;
 
-    let raw_token = generate_routing_key();
+    let raw_token = generate_routing_key().context("generate routing key")?;
     let (key_hash, key_prefix, key_suffix) = api_token_fingerprint(&raw_token);
 
     let mut tx = pool.begin().await.context("begin seed transaction")?;
