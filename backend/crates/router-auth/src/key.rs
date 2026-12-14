@@ -131,6 +131,14 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn generate_id_accepts_max_prefix_len_and_rejects_longer() {
+        let ok = "a".repeat(10);
+        assert!(generate_id(&ok).is_ok());
+        let too_long = "a".repeat(11);
+        assert!(generate_id(&too_long).is_err());
+    }
+
+    #[test]
     fn generate_routing_key_format() {
         let key = generate_routing_key().unwrap();
         assert!(key.starts_with("rk_"));
