@@ -90,7 +90,16 @@ If `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` are **unset** in the `produc
 
 **Owner setup (scoped token + environment secrets):** see [`CLOUDFLARE_PRODUCTION.md`](CLOUDFLARE_PRODUCTION.md).
 
-The deploy job pins `wranglerVersion: "4"` on `cloudflare/wrangler-action@v4` and runs `deploy -c backend/wrangler.jsonc`. Older Wrangler defaults fail to load this repo’s `backend/wrangler.jsonc` `main` field (`Missing entry-point`). D1 is **not** bound by default — leave `d1_databases` commented unless the token has D1 Edit. Worker secrets (`ROUTER_API_KEY`, provider keys, …) must be Cloudflare encrypted secrets — never `vars` in `wrangler.jsonc`.
+The deploy job pins `wranglerVersion: "4"` on `cloudflare/wrangler-action@v4` and runs a **gradual** rollout (Workers Free):
+
+1. `wrangler versions upload` — create a version without cutting over 100% traffic
+2. `wrangler versions deploy NEW@GRADUAL_PERCENT% OLD@…%` — default **10%** (`GRADUAL_PERCENT`)
+3. `factory/scripts/cf_health_gate.sh` — curl `/healthz` until `status=ok`
+4. On success → promote `NEW@100%`; on failure → **auto-rollback** `OLD@100%`
+
+Orchestrator: `factory/scripts/cf_gradual_deploy.sh` (see `factory/docs/RUNTIME_VERIFICATION.md`). Older Wrangler defaults fail to load this repo’s `backend/wrangler.jsonc` `main` field (`Missing entry-point`). D1 is **not** bound by default — leave `d1_databases` commented unless the token has D1 Edit. Worker secrets (`ROUTER_API_KEY`, provider keys, …) must be Cloudflare encrypted secrets — never `vars` in `wrangler.jsonc`.
+
+`workflow_dispatch` inputs: `gradual_percent` (default `10`), `skip_promote` (`true` leaves the percentage split after a healthy soak).
 
 ### Cost breakdown (Free tier)
 

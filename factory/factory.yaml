@@ -173,6 +173,36 @@ x-pstack:
       - router-core
       - router-serving
       - router-sse
+  # Runtime verification + safe rollout: invariants, turmoil/sim, NDJSON replay,
+  # feature flags, Cloudflare Workers Free gradual deploys (no OTEL / Prometheus).
+  runtimeVerification:
+    skill: skills/runtime-verify
+    script: scripts/runtime_verify.sh
+    healthGate: scripts/cf_health_gate.sh
+    gradualDeploy: scripts/cf_gradual_deploy.sh
+    docs: docs/RUNTIME_VERIFICATION.md
+    fixtures: fixtures/replay
+    workflow: .github/workflows/deploy-cloudflare.yml
+    simulation: turmoil
+    telemetry:
+      allowed:
+        - cloudflare-workers-observability
+        - cloudflare-analytics-engine
+        - posthog
+      forbidden:
+        - opentelemetry
+        - prometheus
+    gradual:
+      platform: cloudflare-workers-free
+      defaultPercent: 10
+      healthGate: true
+      autoRollback: true
+    checks:
+      - invariants
+      - simulation
+      - replay
+      - feature-flags
+      - gradual-deploy
   # Static analysis: stricter Clippy, ast-grep (Rust binary), crate DAG, cargo-machete.
   # Does not duplicate cargo-deny (see securityScan).
   staticAnalysis:
@@ -317,6 +347,13 @@ x-pstack:
         Scheduled/post-deploy smoke against solum-router.workers.dev.
       command: ./factory/scripts/live_worker_smoke.sh
       workflow: .github/workflows/live-worker-smoke.yml
+    - id: runtime-verification
+      description: >
+        Runtime invariants, turmoil/deterministic simulation, TLA NDJSON
+        record/replay, feature-flag wiring, gradual-deploy dry-run. No OTEL
+        or Prometheus.
+      command: ./factory/scripts/runtime_verify.sh
+      workflow: .github/workflows/ci.yml
     - id: fuzz-smoke
       description: >
         Short libFuzzer smoke (~60s/target) on PRs touching covered crates.

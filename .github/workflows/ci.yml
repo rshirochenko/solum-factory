@@ -56,6 +56,9 @@ jobs:
           EXPAND_TESTS_REQUIRE_DB: "1"
         run: ./factory/scripts/expanded_tests.sh
 
+      - name: runtime verification (invariants/simulation/replay/gradual dry-run)
+        run: ./factory/scripts/runtime_verify.sh
+
       - name: Install Python deps for factory validate
         run: pip3 install --user pyyaml 'jsonschema>=4.18' referencing
 

@@ -26,6 +26,8 @@ pub fn apply_cost_gate(
     candidates: &Candidates,
 ) -> CostGateOutcome {
     let policy = &turn.cost;
+    // Prod-path invariant: budget never negative (structured log; never panic).
+    let _ = crate::invariants::check_budget_non_negative(policy.budget_micros);
     if !policy.applies() {
         return CostGateOutcome {
             candidates: candidates.clone(),

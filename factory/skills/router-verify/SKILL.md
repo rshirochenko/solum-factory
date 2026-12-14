@@ -27,6 +27,10 @@ cargo test --workspace
 # Expanded layers (integration needs DATABASE_URL; see expanded-tests-verify):
 ./factory/scripts/expanded_tests.sh
 
+# Runtime verification + safe rollout (invariants, turmoil/sim, NDJSON replay):
+./factory/scripts/runtime_verify.sh
+# See factory/docs/RUNTIME_VERIFICATION.md and x-pstack.runtimeVerification
+
 python3 factory/scripts/validate_factory.py
 
 # Static analysis gates (stricter Clippy + ast-grep + crate DAG + machete):

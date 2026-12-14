@@ -27,8 +27,10 @@ async-trait.workspace = true
 proptest.workspace = true
 proptest-state-machine.workspace = true
 router-tla-trace = { path = "../router-tla-trace", features = ["enabled"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "io-util", "net"] }
 tempfile = "3"
+turmoil = "0.7"
 
 [lints]
 workspace = true

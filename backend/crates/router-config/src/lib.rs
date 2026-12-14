@@ -45,12 +45,34 @@ pub struct ProviderKeys {
     pub xai_api_key: Option<String>,
 }
 
-/// Feature flags for optional product surfaces (MVP subset).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// Feature flags for optional product surfaces and safe-rollout knobs.
+///
+/// Env vars use the `ROUTER_FEATURE_*` prefix. Defaults keep optional APIs off
+/// and runtime invariant checks on.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureFlags {
     pub responses_api: bool,
     pub gemini_api: bool,
     pub task_domain: bool,
+    /// Honour `x-weave-policy-pin` fail-closed when enabled (rollout knob;
+    /// wire into request parsing when that header surface lands).
+    pub policy_pin: bool,
+    /// Emit structured invariant violation logs on prod paths (never panic).
+    /// Mirrored by `ROUTER_FEATURE_RUNTIME_INVARIANTS` in `router-serving`
+    /// (serving reads the env directly so wasm Workers need no Config graph).
+    pub runtime_invariants: bool,
+}
+
+impl Default for FeatureFlags {
+    fn default() -> Self {
+        Self {
+            responses_api: false,
+            gemini_api: false,
+            task_domain: false,
+            policy_pin: false,
+            runtime_invariants: true,
+        }
+    }
 }
 
 /// Runtime configuration for the router binary.
@@ -179,6 +201,8 @@ impl Config {
             responses_api: env_flag(&mut lookup, "ROUTER_FEATURE_RESPONSES_API", false)?,
             gemini_api: env_flag(&mut lookup, "ROUTER_FEATURE_GEMINI_API", false)?,
             task_domain: env_flag(&mut lookup, "ROUTER_FEATURE_TASK_DOMAIN", false)?,
+            policy_pin: env_flag(&mut lookup, "ROUTER_FEATURE_POLICY_PIN", false)?,
+            runtime_invariants: env_flag(&mut lookup, "ROUTER_FEATURE_RUNTIME_INVARIANTS", true)?,
         };
 
         Ok(config)
@@ -329,10 +353,21 @@ mod tests {
             Some("https://anthropic.test")
         );
         assert!(cfg.features.responses_api);
+        assert!(cfg.features.runtime_invariants);
+        assert!(!cfg.features.policy_pin);
         assert_eq!(
             cfg.database_url.as_deref(),
             Some("postgresql://router:router@localhost:5432/router")
         );
+    }
+
+    #[test]
+    fn runtime_invariants_flag_defaults_on_and_can_disable() {
+        assert!(Config::default().features.runtime_invariants);
+        let off = load(&[("ROUTER_FEATURE_RUNTIME_INVARIANTS", "false")]).expect("config");
+        assert!(!off.features.runtime_invariants);
+        let pin = load(&[("ROUTER_FEATURE_POLICY_PIN", "1")]).expect("config");
+        assert!(pin.features.policy_pin);
     }
 
     #[test]
