@@ -77,14 +77,19 @@ pub fn hash_api_key_sha256(key: &str) -> String {
     hex::encode(digest)
 }
 
-/// Hash + 8-char prefix + 4-char suffix for `model_router_api_keys`.
+/// Hash + 8-byte prefix + 4-byte suffix for `model_router_api_keys`.
+///
+/// Slices are UTF-8 safe (floor/ceil at char boundaries) so non-ASCII tokens
+/// never panic. Routing keys are ASCII; BYOK material may be wider.
 pub fn api_token_fingerprint(token: &str) -> (String, String, String) {
     let hash = hash_api_key_sha256(token);
     if token.len() <= API_TOKEN_PREFIX_LEN + API_TOKEN_SUFFIX_LEN {
         return (hash, token.to_string(), String::new());
     }
-    let prefix = token[..API_TOKEN_PREFIX_LEN].to_string();
-    let suffix = token[token.len() - API_TOKEN_SUFFIX_LEN..].to_string();
+    let prefix_end = token.floor_char_boundary(API_TOKEN_PREFIX_LEN);
+    let suffix_start = token.ceil_char_boundary(token.len() - API_TOKEN_SUFFIX_LEN);
+    let prefix = token[..prefix_end].to_string();
+    let suffix = token[suffix_start..].to_string();
     (hash, prefix, suffix)
 }
 
@@ -160,5 +165,16 @@ mod tests {
     fn hashes_equal_rejects_length_mismatch() {
         assert!(!hashes_equal("aa", "a"));
         assert!(hashes_equal("abcd", "abcd"));
+    }
+
+    #[test]
+    fn fingerprint_utf8_safe_regression() {
+        // proptest minimized: slicing at byte 8 previously panicked mid-codepoint.
+        let token = " 🌀A𑒀𞹝🌀￼ a  a®AaA";
+        let (hash, prefix, suffix) = api_token_fingerprint(token);
+        assert_eq!(hash.len(), 64);
+        assert!(token.starts_with(&prefix));
+        assert!(token.ends_with(&suffix));
+        assert!(verify_api_key_hash(token, &hash));
     }
 }

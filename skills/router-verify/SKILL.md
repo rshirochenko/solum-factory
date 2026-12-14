@@ -20,6 +20,7 @@ cargo fmt --check
 cargo clippy --workspace -- -D warnings
 
 cargo test --workspace
+# includes proptest property tests; raise cases with PROPTEST_CASES
 
 ./scripts/smoke.sh
 
@@ -30,6 +31,10 @@ python3 scripts/validate_factory.py
 
 # When proofs/lean or covered pure helpers changed (see skills/lean-verify):
 ./scripts/lean_check.sh
+
+# When parsers / scoring / auth / cost math change, also:
+#   ./scripts/fuzz.sh smoke
+# See skills/fuzz-verify and docs/FUZZ_AND_PROPERTY_TESTING.md
 ```
 
 `./scripts/smoke.sh` runs the wiremock end-to-end suite
@@ -51,9 +56,11 @@ No live OpenAI / Anthropic keys are required — upstreams are `wiremock`.
 ## CI
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same set on Linux with
-Rust stable + Python3 for `validate_factory.py` only, plus a `tla` job
-(`./scripts/tla_check.sh`, Java) and a `lean` job (`./scripts/lean_check.sh`,
-elan/lake) on main and on PRs that touch covered paths.
+Rust stable + Python3 for `validate_factory.py` only. Property tests ride
+along in `cargo test`. A `tla` job (`./scripts/tla_check.sh`, Java) and a
+`lean` job (`./scripts/lean_check.sh`, elan/lake) run on main and on PRs that
+touch covered paths. Fuzz smoke/nightly lives in `.github/workflows/fuzz.yml`
+(nightly toolchain + `cargo-fuzz` only there).
 Workflows must not invoke `npm` / `node` / `pnpm` / `yarn`.
 
 ## Factory / schema only

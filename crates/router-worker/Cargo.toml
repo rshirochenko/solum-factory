@@ -26,6 +26,7 @@ worker = { version = "0.9.0", features = ["http", "d1"] }
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]
+proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [package.metadata.wasm-pack.profile.release]

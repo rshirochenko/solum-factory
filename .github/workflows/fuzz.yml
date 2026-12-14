@@ -1,0 +1,154 @@
+name: Fuzz
+
+on:
+  pull_request:
+    paths:
+      - "crates/router-sse/**"
+      - "crates/router-auth/**"
+      - "crates/router-translate/**"
+      - "crates/router-classifier/**"
+      - "crates/router-worker/**"
+      - "crates/router-core/**"
+      - "fuzz/**"
+      - "scripts/fuzz.sh"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    # Nightly longer runs (UTC).
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      secs:
+        description: "Seconds per fuzz target"
+        required: false
+        default: "600"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  fuzz-smoke:
+    name: Fuzz smoke
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install nightly + rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "fuzz -> fuzz/target"
+
+      - name: Install C++ toolchain (libFuzzer)
+        run: sudo apt-get update && sudo apt-get install -y g++ build-essential
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Fuzz smoke
+        env:
+          FUZZ_SMOKE_SECS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.secs || '60' }}
+          FUZZ_NIGHTLY_TOOLCHAIN: nightly
+          CXX: g++
+        run: ./scripts/fuzz.sh smoke
+
+  fuzz-nightly:
+    name: Fuzz nightly
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - sse_parser
+          - aes_gcm_decrypt
+          - strictify_schema
+          - bearer_token
+          - classify_prompt
+          - worker_openai_chat
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install nightly + rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "fuzz -> fuzz/target"
+
+      - name: Install C++ toolchain (libFuzzer)
+        run: sudo apt-get update && sudo apt-get install -y g++ build-essential
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Fuzz ${{ matrix.target }} (10m)
+        id: fuzz
+        continue-on-error: true
+        env:
+          FUZZ_NIGHTLY_TOOLCHAIN: nightly
+          CXX: g++
+        run: ./scripts/fuzz.sh "${{ matrix.target }}" 600
+
+      - name: Upload crash artifacts
+        if: steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
+          path: |
+            fuzz/artifacts/
+            fuzz/corpus/${{ matrix.target }}/crash-*
+          if-no-files-found: warn
+
+      - name: Open fuzz-finding issue
+        if: steps.fuzz.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const target = '${{ matrix.target }}';
+            const title = `[fuzz-finding] ${target} crash on nightly`;
+            const body = [
+              'Automated nightly fuzz run found a crash.',
+              '',
+              `- **Target:** \`${target}\``,
+              `- **Workflow run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`,
+              `- **Commit:** ${{ github.sha }}`,
+              '',
+              'Reproduce locally:',
+              '```bash',
+              `./scripts/fuzz.sh ${target} 60`,
+              'cargo +nightly fuzz run ' + target + ' fuzz/artifacts/' + target + '/crash-*',
+              'cargo +nightly fuzz tmin ' + target + ' <crash-file>',
+              '```',
+              '',
+              'Label: `fuzz-finding`. Do not weaken the harness — minimize and fix or triage.',
+            ].join('\n');
+            const labels = ['fuzz-finding'];
+            // Ensure label exists (ignore errors if missing permissions / already exists).
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'fuzz-finding',
+                color: 'B60205',
+                description: 'Crash or invariant failure from fuzz / property testing',
+              });
+            } catch (_) {}
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+              labels,
+            });
+            core.setFailed(`fuzz target ${target} crashed; issue opened`);
