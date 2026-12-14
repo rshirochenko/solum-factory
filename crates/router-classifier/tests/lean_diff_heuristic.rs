@@ -7,7 +7,11 @@ fn lean_diff_short_chat_confidence() {
     // Lean: confidenceScore true 2 true false = 70 (Unit100) → 0.70
     let facts = classify_features(&ClassifyRequest::from_prompt("hi"));
     assert_eq!(facts.task_domain, "chat");
-    assert!((facts.confidence - 0.70).abs() < 1e-9, "{}", facts.confidence);
+    assert!(
+        (facts.confidence - 0.70).abs() < 1e-9,
+        "{}",
+        facts.confidence
+    );
 }
 
 #[test]
