@@ -16,6 +16,7 @@ members = [
     "crates/router-config",
     "crates/router-telemetry",
     "crates/router-worker",
+    "crates/router-tla-trace",
 ]
 
 [workspace.package]

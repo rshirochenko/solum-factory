@@ -64,8 +64,22 @@ impl PassthroughForwarder {
             self.telemetry.ttft = Some(self.started.elapsed());
         }
         let frames = self.parser.push(&chunk)?;
+        let saw = !frames.is_empty();
         for frame in frames {
             self.note_frame(&frame);
+        }
+        if saw {
+            tla_sse_event(
+                "ObserveFrame",
+                "open",
+                "connected",
+                self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
+                self.telemetry.terminal_seen,
+                self.telemetry.framed,
+                0,
+                false,
+                "",
+            );
         }
         Ok(chunk)
     }
@@ -74,9 +88,41 @@ impl PassthroughForwarder {
     pub fn finish(&mut self) -> Result<Option<Bytes>, SseError> {
         if let Some(frame) = self.parser.finish()? {
             self.note_frame(&frame);
+            tla_sse_end(
+                "eof",
+                self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
+                self.telemetry.terminal_seen,
+                self.telemetry.framed,
+            );
             return Ok(Some(encode_observed_frame(&frame)));
         }
+        tla_sse_end(
+            "eof",
+            self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
+            self.telemetry.terminal_seen,
+            self.telemetry.framed,
+        );
         Ok(None)
+    }
+
+    /// Record a client disconnect for TLA+ trace validation (feature `tla-trace`).
+    pub fn tla_note_disconnect(&self) {
+        tla_sse_end(
+            "disconnect",
+            self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
+            self.telemetry.terminal_seen,
+            self.telemetry.framed,
+        );
+    }
+
+    /// Record an idle timeout end for TLA+ trace validation (feature `tla-trace`).
+    pub fn tla_note_idle(&self) {
+        tla_sse_end(
+            "idle",
+            self.telemetry.usage.map(|u| u.output_tokens).unwrap_or(0),
+            self.telemetry.terminal_seen,
+            self.telemetry.framed,
+        );
     }
 
     /// Borrow collected telemetry.
@@ -104,6 +150,74 @@ impl PassthroughForwarder {
             self.telemetry.usage = Some(usage);
         }
     }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn tla_sse_event(
+    event: &str,
+    upstream: &str,
+    client: &str,
+    usage: u64,
+    terminal_seen: bool,
+    framed: bool,
+    records: u64,
+    ended: bool,
+    end_reason: &str,
+) {
+    #[cfg(feature = "tla-trace")]
+    {
+        use serde_json::json;
+        router_tla_trace::emit(
+            event,
+            "sse",
+            router_tla_trace::fields_from(&[
+                ("upstream", json!(upstream)),
+                ("client", json!(client)),
+                ("usage", json!(usage)),
+                ("terminalSeen", json!(terminal_seen)),
+                ("framed", json!(framed)),
+                ("records", json!(records)),
+                ("ended", json!(ended)),
+                ("endReason", json!(end_reason)),
+            ]),
+        );
+    }
+    #[cfg(not(feature = "tla-trace"))]
+    {
+        let _ = (
+            event,
+            upstream,
+            client,
+            usage,
+            terminal_seen,
+            framed,
+            records,
+            ended,
+            end_reason,
+        );
+    }
+}
+
+#[inline(always)]
+fn tla_sse_end(reason: &str, usage: u64, terminal_seen: bool, framed: bool) {
+    let (event, upstream, client) = match reason {
+        "disconnect" => ("ClientDisconnect", "cancelled", "disconnected"),
+        "idle" => ("IdleTimeout", "cancelled", "connected"),
+        _ => ("CleanEof", "eof", "connected"),
+    };
+    // PersistTelemetry=FALSE in production passthrough → records stay 0.
+    tla_sse_event(
+        event,
+        upstream,
+        client,
+        usage,
+        terminal_seen,
+        framed,
+        0,
+        true,
+        reason,
+    );
 }
 
 fn encode_observed_frame(frame: &SseFrame) -> Bytes {

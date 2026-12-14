@@ -23,7 +23,7 @@ in `factory.yaml` encodes poteto-mode flow; workers declare `x-pstack.skills` an
 | architect | architect + foundational/domain/boundary principles |
 | implement* | poteto-mode playbooks, tdd/swarm/arena as selected |
 | review | interrogate, blast-radius, no-comments |
-| verify | principle-prove-it-works (+ verify-solum) |
+| verify | principle-prove-it-works (+ router-verify, tla-verify) |
 | learn | reflect, correct, encode-lessons-in-structure |
 | merge | auto-merge + mergePolicy (squash; escalate only if blocked) |
 | handoff | unslop, technical-writing |

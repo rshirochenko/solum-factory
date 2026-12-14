@@ -24,6 +24,9 @@ cargo test --workspace
 ./scripts/smoke.sh
 
 python3 scripts/validate_factory.py
+
+# When specs/tla or covered Rust changed (see skills/tla-verify):
+./scripts/tla_check.sh
 ```
 
 `./scripts/smoke.sh` runs the wiremock end-to-end suite
@@ -45,8 +48,9 @@ No live OpenAI / Anthropic keys are required — upstreams are `wiremock`.
 ## CI
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same set on Linux with
-Rust stable + Python3 for `validate_factory.py` only. Workflows must not
-invoke `npm` / `node` / `pnpm` / `yarn`.
+Rust stable + Python3 for `validate_factory.py` only, plus a `tla` job
+(`./scripts/tla_check.sh`, Java) on main and on PRs that touch covered paths.
+Workflows must not invoke `npm` / `node` / `pnpm` / `yarn`.
 
 ## Factory / schema only
 
