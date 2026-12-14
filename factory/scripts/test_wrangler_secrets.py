@@ -23,6 +23,8 @@ _gate = _load_gate()
 WRANGLER_SECRET_VAR_RE = _gate.WRANGLER_SECRET_VAR_RE
 strip_jsonc = _gate.strip_jsonc
 wrangler_secret_looking_vars = _gate.wrangler_secret_looking_vars
+wrangler_preview_urls_disabled = _gate.wrangler_preview_urls_disabled
+wrangler_rate_limit_bindings_aligned = _gate.wrangler_rate_limit_bindings_aligned
 
 
 class StripJsoncTests(unittest.TestCase):
@@ -48,7 +50,15 @@ class SecretVarRegexTests(unittest.TestCase):
             self.assertIsNotNone(WRANGLER_SECRET_VAR_RE.search(key), key)
 
     def test_allows_non_secret_keys(self) -> None:
-        for key in ("ENVIRONMENT", "LOG_LEVEL", "WORKERS_DEV", "COMPAT_DATE"):
+        for key in (
+            "ENVIRONMENT",
+            "LOG_LEVEL",
+            "WORKERS_DEV",
+            "COMPAT_DATE",
+            "RATE_LIMIT_PERIOD_SECONDS",
+            "RATE_LIMIT_PER_KEY",
+            "RATE_LIMIT_PER_IP",
+        ):
             self.assertIsNone(WRANGLER_SECRET_VAR_RE.search(key), key)
 
 
@@ -78,6 +88,65 @@ class WranglerVarsGateTests(unittest.TestCase):
             path = Path(tmp) / "wrangler.jsonc"
             path.write_text('{"name": "x"}\n', encoding="utf-8")
             self.assertEqual(wrangler_secret_looking_vars(path), [])
+
+
+class PreviewUrlsGateTests(unittest.TestCase):
+    def test_preview_urls_false_ok(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text(
+                '{"name": "x", "preview_urls": false, "workers_dev": true}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(wrangler_preview_urls_disabled(path), [])
+
+    def test_preview_urls_missing_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text('{"name": "x", "workers_dev": true}\n', encoding="utf-8")
+            errs = wrangler_preview_urls_disabled(path)
+            self.assertEqual(len(errs), 1)
+            self.assertIn("preview_urls", errs[0])
+
+    def test_preview_urls_true_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text('{"name": "x", "preview_urls": true}\n', encoding="utf-8")
+            errs = wrangler_preview_urls_disabled(path)
+            self.assertEqual(len(errs), 1)
+
+
+_ALIGNED_WRANGLER = """{
+  "preview_urls": false,
+  "vars": {
+    "RATE_LIMIT_PERIOD_SECONDS": "60",
+    "RATE_LIMIT_PER_KEY": "60",
+    "RATE_LIMIT_PER_IP": "120"
+  },
+  "ratelimits": [
+    {"name": "RATE_LIMITER_KEY", "namespace_id": "1001", "simple": {"limit": 60, "period": 60}},
+    {"name": "RATE_LIMITER_IP", "namespace_id": "1002", "simple": {"limit": 120, "period": 60}}
+  ]
+}
+"""
+
+
+class RateLimitAlignmentGateTests(unittest.TestCase):
+    def test_aligned_ok(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text(_ALIGNED_WRANGLER, encoding="utf-8")
+            self.assertEqual(wrangler_rate_limit_bindings_aligned(path), [])
+
+    def test_drift_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrangler.jsonc"
+            path.write_text(
+                _ALIGNED_WRANGLER.replace('"RATE_LIMIT_PER_KEY": "60"', '"RATE_LIMIT_PER_KEY": "99"'),
+                encoding="utf-8",
+            )
+            errs = wrangler_rate_limit_bindings_aligned(path)
+            self.assertTrue(any("RATE_LIMIT_PER_KEY" in e for e in errs))
 
 
 if __name__ == "__main__":

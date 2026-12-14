@@ -7,6 +7,9 @@
  * Secrets (ROUTER_API_KEY, provider keys, …) MUST use `wrangler secret put`.
  * Never put them under `vars` — validate_factory.py rejects secret-looking vars.
  *
+ * Rate limits: keep `vars.RATE_LIMIT_*` aligned with `ratelimits[].simple`.
+ * `preview_urls` stays false while `workers_dev` remains true (no custom domain yet).
+ *
  * From repo root:
  *   npx wrangler@4 deploy -c backend/deploy/cloudflare/wrangler.jsonc
  *
@@ -23,6 +26,30 @@
   "main": "../../crates/router-worker/build/worker/shim.mjs",
   "compatibility_date": "2025-11-01",
   "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "RATE_LIMIT_PERIOD_SECONDS": "60",
+    "RATE_LIMIT_PER_KEY": "60",
+    "RATE_LIMIT_PER_IP": "120"
+  },
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER_KEY",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    {
+      "name": "RATE_LIMITER_IP",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
   "build": {
     "command": "cargo install -q worker-build && worker-build --release",
     "cwd": "../../crates/router-worker"

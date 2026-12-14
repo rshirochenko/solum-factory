@@ -90,3 +90,96 @@ def wrangler_secret_looking_vars(
                 "(use `wrangler secret put`, never vars)"
             )
     return bad
+
+
+def wrangler_preview_urls_disabled(
+    path: Path, *, repo_root: Path | None = None
+) -> list[str]:
+    """Return errors unless `preview_urls` is explicitly false."""
+    label = display_path(path, repo_root)
+    if not path.is_file():
+        return [f"{label}: missing"]
+    try:
+        data = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+    except json.JSONDecodeError as exc:
+        return [f"{label}: invalid JSONC (cannot check preview_urls): {exc}"]
+    if not isinstance(data, dict):
+        return [f"{label}: root must be a mapping"]
+    if data.get("preview_urls") is not False:
+        return [
+            f"{label}: preview_urls must be false "
+            "(disable version/preview URLs; keep workers_dev until custom domain)"
+        ]
+    return []
+
+
+_RATE_LIMIT_VAR_KEYS = (
+    "RATE_LIMIT_PERIOD_SECONDS",
+    "RATE_LIMIT_PER_KEY",
+    "RATE_LIMIT_PER_IP",
+)
+
+
+def wrangler_rate_limit_bindings_aligned(
+    path: Path, *, repo_root: Path | None = None
+) -> list[str]:
+    """Ensure Rate Limiting bindings exist and vars mirror binding simple limits."""
+    label = display_path(path, repo_root)
+    if not path.is_file():
+        return [f"{label}: missing"]
+    try:
+        data = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+    except json.JSONDecodeError as exc:
+        return [f"{label}: invalid JSONC (cannot check ratelimits): {exc}"]
+    if not isinstance(data, dict):
+        return [f"{label}: root must be a mapping"]
+
+    errors: list[str] = []
+    vars_obj = data.get("vars")
+    if not isinstance(vars_obj, dict):
+        return [f"{label}: vars must be a mapping with RATE_LIMIT_* keys"]
+    for key in _RATE_LIMIT_VAR_KEYS:
+        if key not in vars_obj:
+            errors.append(f"{label}: missing vars.{key}")
+
+    ratelimits = data.get("ratelimits")
+    if not isinstance(ratelimits, list) or not ratelimits:
+        errors.append(f"{label}: ratelimits must be a non-empty list")
+        return errors
+
+    by_name: dict[str, dict] = {}
+    for entry in ratelimits:
+        if not isinstance(entry, dict):
+            errors.append(f"{label}: ratelimits entries must be mappings")
+            continue
+        name = entry.get("name")
+        if isinstance(name, str):
+            by_name[name] = entry
+
+    for binding, var_key in (
+        ("RATE_LIMITER_KEY", "RATE_LIMIT_PER_KEY"),
+        ("RATE_LIMITER_IP", "RATE_LIMIT_PER_IP"),
+    ):
+        entry = by_name.get(binding)
+        if entry is None:
+            errors.append(f"{label}: missing ratelimits binding {binding!r}")
+            continue
+        simple = entry.get("simple")
+        if not isinstance(simple, dict):
+            errors.append(f"{label}: {binding} simple config missing")
+            continue
+        limit = simple.get("limit")
+        period = simple.get("period")
+        var_limit = vars_obj.get(var_key)
+        var_period = vars_obj.get("RATE_LIMIT_PERIOD_SECONDS")
+        if str(limit) != str(var_limit):
+            errors.append(
+                f"{label}: vars.{var_key}={var_limit!r} must match "
+                f"{binding}.simple.limit={limit!r}"
+            )
+        if str(period) != str(var_period):
+            errors.append(
+                f"{label}: vars.RATE_LIMIT_PERIOD_SECONDS={var_period!r} must match "
+                f"{binding}.simple.period={period!r}"
+            )
+    return errors

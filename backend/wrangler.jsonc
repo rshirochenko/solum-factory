@@ -6,6 +6,10 @@
  * `wrangler secret put` (encrypted). Never put them under `vars` here —
  * validate_factory.py fails the build if secret-looking keys appear in `vars`.
  *
+ * Rate limits: Workers Rate Limiting bindings (`ratelimits`) enforce per-key and
+ * per-IP caps on `/v1/*`. Keep `vars.RATE_LIMIT_*` in sync with
+ * `ratelimits[].simple` (vars drive Retry-After / logging only).
+ *
  * From repo root:
  *   npx wrangler@4 deploy -c backend/wrangler.jsonc
  *   npx wrangler@4 secret put OPENAI_API_KEY
@@ -23,6 +27,32 @@
   "main": "crates/router-worker/build/worker/shim.mjs",
   "compatibility_date": "2025-11-01",
   "workers_dev": true,
+  // Keep workers.dev until a custom domain exists; disable version/preview URLs.
+  "preview_urls": false,
+  "vars": {
+    "RATE_LIMIT_PERIOD_SECONDS": "60",
+    "RATE_LIMIT_PER_KEY": "60",
+    "RATE_LIMIT_PER_IP": "120"
+  },
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER_KEY",
+      // Account-unique namespace id (stringified positive integer).
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    {
+      "name": "RATE_LIMITER_IP",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
   "build": {
     "command": "cargo install -q worker-build && worker-build --release",
     "cwd": "crates/router-worker"

@@ -6,6 +6,7 @@
 //! native `cargo test --workspace` / `cargo clippy --workspace` stay green.
 
 pub mod d1_store;
+pub mod rate_limit;
 pub mod route;
 pub mod sse_util;
 pub mod translate_util;
