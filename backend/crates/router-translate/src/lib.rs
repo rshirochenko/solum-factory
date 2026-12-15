@@ -12,6 +12,7 @@ pub mod anthropic;
 pub mod anthropic_sampling;
 pub mod client_injected;
 pub mod custom_tool_input;
+pub mod empty_completion;
 pub mod error;
 mod json_span;
 pub mod message_strip;
@@ -39,6 +40,12 @@ pub use client_injected::{is_claude_code_injected_block, without_leading_client_
 pub use custom_tool_input::{
     custom_tool_input, truncation_aware_custom_tool_input, CustomToolArgumentsError,
     ToolCallTruncatedError, TruncationAwareError,
+};
+pub use empty_completion::{
+    chat_completion_has_usable_output, openai_chat_has_usable_output,
+    validate_buffered_translated_completion, BufferedTranslatedCompletion, EmptyCompletionError,
+    UPSTREAM_EMPTY_COMPLETION_CAUSE, UPSTREAM_EMPTY_COMPLETION_MESSAGE,
+    UPSTREAM_EMPTY_COMPLETION_TYPE,
 };
 pub use error::TranslateError;
 pub use message_strip::{

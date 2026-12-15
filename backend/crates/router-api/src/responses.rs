@@ -14,8 +14,8 @@ use router_auth::AuthContext;
 use router_core::Decision;
 use router_providers::ProviderError;
 use router_serving::{
-    build_failover_plan, AttemptError, AttemptFailure, FailoverError, FailoverExecutor,
-    FailoverPolicy, FailoverTrace,
+    build_failover_plan, reject_empty_openai_chat_completion, AttemptError, AttemptFailure,
+    FailoverError, FailoverExecutor, FailoverPolicy, FailoverTrace,
 };
 use router_telemetry::{emit_request_completed, RequestLog};
 use router_translate::{
@@ -244,6 +244,9 @@ async fn dispatch_responses_upstream(
             let chat: OpenAiChatResponse = upstream
                 .body_json()
                 .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;
+            // Reject empty buffered translations before Responses settlement
+            // (upstream ValidateBufferedTranslatedCompletion / 85d0be03e074).
+            reject_empty_openai_chat_completion(&chat)?;
             Ok(UpstreamCompletion {
                 text: extract_openai_text(&chat),
                 usage: chat.usage.map(usage_from_openai),
@@ -277,6 +280,7 @@ async fn dispatch_responses_upstream(
                 .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;
             let openai = anthropic_to_openai_response(&anthropic, Some(decision.model.as_str()))
                 .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;
+            reject_empty_openai_chat_completion(&openai)?;
             Ok(UpstreamCompletion {
                 text: extract_openai_text(&openai),
                 usage: openai.usage.map(usage_from_openai),
@@ -887,6 +891,138 @@ mod tests {
         assert_eq!(body["object"], "response");
         assert_eq!(body["output"][0]["content"][0]["text"], "failover-ok");
         assert_eq!(body["status"], "completed");
+    }
+
+    #[tokio::test]
+    async fn responses_rejects_empty_buffered_completion_before_settlement() {
+        let env = test_env().await;
+
+        // Primary anthropic returns an empty assistant turn (null/empty text).
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "msg_empty",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-4-5",
+                "content": [],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 3, "output_tokens": 0}
+            })))
+            .mount(&env.anthropic_mock)
+            .await;
+
+        // Failover to OpenAI with a healthy completion (mirrors upstream debit test).
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl_after_empty",
+                "object": "chat.completion",
+                "model": "gpt-4.1-nano",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "recovered"},
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+            })))
+            .mount(&env.openai_mock)
+            .await;
+
+        let response = env
+            .app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/responses")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .body(Body::from(r#"{"model":"auto","input":"Summarize"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(&X_ROUTER_FAILOVER_ATTEMPTS)
+                .and_then(|v| v.to_str().ok()),
+            Some("2")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(&X_ROUTER_PROVIDER)
+                .and_then(|v| v.to_str().ok()),
+            Some("openai")
+        );
+        let body = body_json(response).await;
+        assert_eq!(body["status"], "completed");
+        assert_eq!(body["output"][0]["content"][0]["text"], "recovered");
+    }
+
+    #[tokio::test]
+    async fn responses_empty_openai_completion_does_not_settle_as_completed() {
+        let env = test_env().await;
+
+        // Force OpenAI primary via strategy isn't available here; stub anthropic
+        // empty then OpenAI empty so failover exhausts without a completed body.
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "msg_empty",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-4-5",
+                "content": [],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 0}
+            })))
+            .mount(&env.anthropic_mock)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl_empty",
+                "object": "chat.completion",
+                "model": "gpt-4.1-nano",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": null},
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1}
+            })))
+            .mount(&env.openai_mock)
+            .await;
+
+        let response = env
+            .app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/responses")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {}", env.key))
+                    .body(Body::from(r#"{"model":"auto","input":"Summarize"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_ne!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_ne!(
+            body.get("status").and_then(|s| s.as_str()),
+            Some("completed")
+        );
+        assert!(
+            body["error"].as_str().is_some() || body.get("message").is_some(),
+            "empty completions must surface a failover/error envelope, got {body}"
+        );
     }
 
     #[test]
