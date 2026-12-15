@@ -58,8 +58,9 @@ pub async fn count_tokens(
         )
             .into_response()),
         Ok(Err(err)) => {
-            let status = provider_error_status(&err);
-            if count_tokens_should_fallback(Some(&err), status) {
+            // ProviderError already classifies retryability; buffered HTTP status
+            // is unused on this path (pass 0).
+            if count_tokens_should_fallback(Some(&err), 0) {
                 return Ok(local_estimate_response(&body));
             }
             Err(ProxyError::Provider(err))
@@ -81,14 +82,26 @@ fn local_estimate_response(body: &[u8]) -> Response {
     (StatusCode::OK, Json(json!({ "input_tokens": tokens }))).into_response()
 }
 
-fn provider_error_status(err: &router_providers::ProviderError) -> u16 {
+#[cfg(test)]
+mod tests {
+    use super::*;
     use router_providers::ProviderError;
-    match err {
-        ProviderError::RateLimited { .. } => 429,
-        ProviderError::Upstream { status, .. }
-        | ProviderError::Auth { status, .. }
-        | ProviderError::RequestFailed { status, .. } => *status,
-        ProviderError::Timeout => 408,
-        _ => 0,
+
+    #[test]
+    fn client_fault_does_not_fall_back_to_local() {
+        let err = ProviderError::RequestFailed {
+            status: 400,
+            body: "bad".into(),
+        };
+        assert!(!count_tokens_should_fallback(Some(&err), 0));
+    }
+
+    #[test]
+    fn rate_limited_falls_back_to_local() {
+        let err = ProviderError::RateLimited {
+            retry_after: None,
+            body: "slow".into(),
+        };
+        assert!(count_tokens_should_fallback(Some(&err), 0));
     }
 }

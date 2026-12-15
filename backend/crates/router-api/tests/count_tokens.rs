@@ -161,3 +161,28 @@ async fn routing_model_never_reaches_upstream() {
     assert_eq!(status, StatusCode::OK);
     assert!(value["input_tokens"].as_u64().unwrap() > 0);
 }
+
+#[tokio::test]
+async fn client_fault_is_not_local_estimate() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages/count_tokens"))
+        .respond_with(ResponseTemplate::new(400).set_body_string("bad request"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let providers = ProviderRegistry::with_clients(
+        Some(AnthropicClient::new(server.uri()).unwrap()),
+        Some(OpenAiClient::new(server.uri()).unwrap()),
+        Some("sk-ant".into()),
+        Some("sk-oai".into()),
+    );
+    let (app, key) = authed_app(base_state(providers)).await;
+    let (status, value) = post_count_tokens(app, &key, BODY).await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(
+        value.get("input_tokens").is_none(),
+        "client fault must not become local estimate: {value}"
+    );
+}

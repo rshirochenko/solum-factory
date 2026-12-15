@@ -132,5 +132,20 @@ async fn model_lookup_forwards_valid_ids() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "uri={target}");
+        let body = String::from_utf8(
+            response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            body.contains("data") || body.contains("\"id\""),
+            "uri={target} body={body}"
+        );
+        assert!(!body.is_empty(), "uri={target} empty body");
     }
 }

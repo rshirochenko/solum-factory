@@ -51,17 +51,19 @@ pub fn count_tokens_is_routing_model(model: &str) -> bool {
         return true;
     }
     let lower = trimmed.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "weave-auto-efficient"
-            | "weave-auto-beta"
-            | "weave-hmm-beta"
-            | "weave-hmm-20261019-0001v1"
-            | "weave-qwen-20261008-0001v2"
-            | "weave-decision-model-20261019-0001v1"
-    ) || lower.starts_with("weave-hmm-")
-        || lower.starts_with("weave-qwen-")
-        || lower.starts_with("weave-decision-")
+    const EXACT: &[&str] = &[
+        "weave-auto-efficient",
+        "weave-auto-beta",
+        "weave-hmm-beta",
+        "weave-hmm-20261019-0001v1",
+        "weave-qwen-20261008-0001v2",
+        "weave-decision-model-20261019-0001v1",
+    ];
+    if EXACT.contains(&lower.as_str()) {
+        return true;
+    }
+    const PREFIXES: &[&str] = &["weave-hmm-", "weave-qwen-", "weave-decision-"];
+    PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
 }
 
 /// Local Anthropic-shaped estimate: `(body_len / 4)` tokens (minimum 1 when body non-empty).
@@ -189,6 +191,16 @@ mod tests {
     }
 
     #[test]
+    fn routing_model_prefix_variants() {
+        assert!(count_tokens_is_routing_model("weave-hmm-custom"));
+        assert!(count_tokens_is_routing_model("weave-qwen-custom"));
+        assert!(count_tokens_is_routing_model("weave-decision-custom"));
+        assert!(count_tokens_is_routing_model("weave-hmm-beta"));
+        assert!(!count_tokens_is_routing_model("claude-sonnet-4-6"));
+        assert!(!count_tokens_is_routing_model("weave-other"));
+    }
+
+    #[test]
     fn plan_prefers_local_for_gateway() {
         let gateways = HashSet::from([PROVIDER_ANTHROPIC_GATEWAY.to_string()]);
         let empty = HashSet::new();
@@ -217,6 +229,21 @@ mod tests {
         assert!(count_tokens_should_fallback(
             Some(&ProviderError::Timeout),
             0
+        ));
+    }
+
+    #[test]
+    fn fallback_success_status_with_err_vs_client_fault() {
+        // status < 400 with an error → fall back (transport wrote a 2xx then failed).
+        assert!(count_tokens_should_fallback(
+            Some(&ProviderError::Network("eof".into())),
+            200
+        ));
+        assert!(!count_tokens_should_fallback(None, 200));
+        // HTTP 400 must not fall back even when an error is present.
+        assert!(!count_tokens_should_fallback(
+            Some(&ProviderError::Network("ignored".into())),
+            400
         ));
     }
 }
