@@ -4,10 +4,13 @@
 //! streaming delta helpers needed for smoke tool schemas.
 //!
 //! Also hosts Responses `input` cleanup helpers (routing-badge / feedback-footer
-//! single-pass byte splicing; upstream `78f35082a801`).
+//! single-pass byte splicing; upstream `78f35082a801`) and Anthropic user-prompt
+//! text extraction that keeps instructions trailing a leading client wrapper
+//! (upstream `dbea689221d4`).
 
 pub mod anthropic;
 pub mod anthropic_sampling;
+pub mod client_injected;
 pub mod custom_tool_input;
 pub mod error;
 mod json_span;
@@ -22,6 +25,7 @@ pub mod strictify;
 pub mod tool_choice;
 pub mod tools;
 pub mod tools_cache;
+pub mod user_prompt_text;
 
 pub use anthropic::{
     AnthropicContentBlock, AnthropicMessage, AnthropicMessageContent, AnthropicMessagesRequest,
@@ -31,6 +35,7 @@ pub use anthropic_sampling::{
     apply_anthropic_sampling, apply_anthropic_sampling_for_model, rejected_sampling_params,
     ANTHROPIC_SAMPLING_PARAMS,
 };
+pub use client_injected::{is_claude_code_injected_block, without_leading_client_injected_text};
 pub use custom_tool_input::{
     custom_tool_input, truncation_aware_custom_tool_input, CustomToolArgumentsError,
     ToolCallTruncatedError, TruncationAwareError,
@@ -77,4 +82,7 @@ pub use tools::{
 pub use tools_cache::{
     cached_tools_fragment, targets as tools_cache_targets, MAX_CACHED_TOOLS_FRAGMENT_BYTES,
     TRANSLATED_TOOLS_CACHE_SIZE,
+};
+pub use user_prompt_text::{
+    anthropic_only_user_message_text, user_prompt_text_with_policy, ClientWrapperPolicy,
 };
