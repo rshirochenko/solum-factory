@@ -30,8 +30,8 @@ pub const ADMIN_INSTALLATION_NAME: &str = "Dashboard";
 /// Max failed admin login attempts per peer IP before lockout (upstream).
 pub const ADMIN_LOGIN_MAX_FAILURES: u32 = 5;
 
-/// How long failed-login counters stick per peer IP (upstream).
-pub const ADMIN_LOGIN_FAILURE_TTL: Duration = Duration::from_secs(5 * 60);
+/// How long failed-login counters stick per peer IP (upstream: 5 minutes).
+pub const ADMIN_LOGIN_FAILURE_TTL: Duration = Duration::from_secs(300);
 
 const ADMIN_LOGIN_FAILURE_CAPACITY: usize = 1024;
 
@@ -379,6 +379,15 @@ mod tests {
     }
 
     #[test]
+    fn login_failure_ttl_is_exactly_five_minutes() {
+        assert_eq!(
+            ADMIN_LOGIN_FAILURE_TTL,
+            Duration::from_secs(300),
+            "upstream admin login failure TTL is five minutes"
+        );
+    }
+
+    #[test]
     fn verify_password_from_ip_success_clears_failures() {
         let auth = AdminAuth::new("secret").unwrap();
         let ip = "203.0.113.11";
@@ -387,11 +396,137 @@ mod tests {
             Err(AuthError::AdminSessionInvalid)
         ));
         assert!(auth.verify_password_from_ip(ip, "secret").is_ok());
-        // After a success, the counter resets and another wrong guess is allowed.
+        // After a success, the counter resets: exactly MAX failures evaluate,
+        // then lockout (kills clear→noop and inverted empty-IP clear guards).
+        let mut invalid = 0u32;
+        let mut limited = 0u32;
+        for _ in 0..(ADMIN_LOGIN_MAX_FAILURES + 1) {
+            match auth.verify_password_from_ip(ip, "wrong") {
+                Err(AuthError::AdminSessionInvalid) => invalid += 1,
+                Err(AuthError::AdminLoginRateLimited) => limited += 1,
+                other => panic!("unexpected: {other:?}"),
+            }
+        }
+        assert_eq!(invalid, ADMIN_LOGIN_MAX_FAILURES);
+        assert_eq!(limited, 1);
+    }
+
+    #[test]
+    fn empty_peer_ip_skips_lockout_and_does_not_record() {
+        let auth = AdminAuth::new("secret").unwrap();
+        for _ in 0..(ADMIN_LOGIN_MAX_FAILURES + 5) {
+            assert!(matches!(
+                auth.verify_password_from_ip("", "wrong"),
+                Err(AuthError::AdminSessionInvalid)
+            ));
+        }
+        // Empty peer must not create a tracker row (kills `&&`→`||` on record).
+        {
+            let guard = auth.login_failures.lock().expect("lock");
+            assert!(
+                !guard.entries.contains_key(""),
+                "empty peer IP must not be recorded"
+            );
+            assert!(guard.entries.is_empty());
+        }
+        // A real IP starts from a clean counter.
         assert!(matches!(
-            auth.verify_password_from_ip(ip, "wrong"),
+            auth.verify_password_from_ip("203.0.113.50", "wrong"),
             Err(AuthError::AdminSessionInvalid)
         ));
+    }
+
+    #[test]
+    fn failure_tracker_treats_expired_and_boundary_as_zero() {
+        let mut tracker = LoginFailureTracker::default();
+        let now = Instant::now();
+        tracker.entries.insert(
+            "expired".into(),
+            FailureEntry {
+                count: ADMIN_LOGIN_MAX_FAILURES,
+                expires_at: now,
+            },
+        );
+        // `expires_at > now` (not >=): exact boundary is expired.
+        assert_eq!(tracker.failure_count("expired", now), 0);
+        assert!(!tracker.entries.contains_key("expired"));
+
+        tracker.entries.insert(
+            "fresh".into(),
+            FailureEntry {
+                count: 2,
+                expires_at: now + Duration::from_secs(1),
+            },
+        );
+        assert_eq!(tracker.failure_count("fresh", now), 2);
+    }
+
+    #[test]
+    fn failure_tracker_evict_expired_uses_strict_greater_than() {
+        let mut tracker = LoginFailureTracker::default();
+        let now = Instant::now();
+        tracker.entries.insert(
+            "boundary".into(),
+            FailureEntry {
+                count: 1,
+                expires_at: now,
+            },
+        );
+        tracker.entries.insert(
+            "alive".into(),
+            FailureEntry {
+                count: 1,
+                expires_at: now + Duration::from_millis(5),
+            },
+        );
+        tracker.evict_expired(now);
+        assert!(!tracker.entries.contains_key("boundary"));
+        assert!(tracker.entries.contains_key("alive"));
+    }
+
+    #[test]
+    fn failure_tracker_clear_removes_entry() {
+        let mut tracker = LoginFailureTracker::default();
+        let now = Instant::now();
+        tracker.record_failure("ip", now);
+        assert_eq!(tracker.failure_count("ip", now), 1);
+        tracker.clear("ip");
+        assert_eq!(tracker.failure_count("ip", now), 0);
+    }
+
+    #[test]
+    fn failure_tracker_under_capacity_does_not_drop_peers() {
+        let mut tracker = LoginFailureTracker::default();
+        let now = Instant::now();
+        tracker.record_failure("a", now);
+        tracker.record_failure("b", now);
+        tracker.record_failure("c", now);
+        assert!(tracker.entries.contains_key("a"));
+        assert!(tracker.entries.contains_key("b"));
+        assert!(tracker.entries.contains_key("c"));
+        assert_eq!(tracker.entries.len(), 3);
+    }
+
+    #[test]
+    fn failure_tracker_at_capacity_new_ip_does_not_grow_past_cap() {
+        let mut tracker = LoginFailureTracker::default();
+        let now = Instant::now();
+        for i in 0..ADMIN_LOGIN_FAILURE_CAPACITY {
+            tracker.entries.insert(
+                format!("ip-{i}"),
+                FailureEntry {
+                    count: 1,
+                    expires_at: now + Duration::from_secs(60),
+                },
+            );
+        }
+        assert_eq!(tracker.entries.len(), ADMIN_LOGIN_FAILURE_CAPACITY);
+        tracker.record_failure("brand-new", now);
+        assert!(
+            tracker.entries.len() <= ADMIN_LOGIN_FAILURE_CAPACITY,
+            "capacity bound must hold after inserting a new peer"
+        );
+        assert!(tracker.entries.contains_key("brand-new"));
     }
 
     #[test]
