@@ -251,7 +251,8 @@ fn parse_frame(raw: &[u8]) -> Result<SseFrame, SseError> {
 /// Using [`str::trim_start`] would drop *all* Unicode whitespace and break
 /// values that intentionally begin with spaces (encode↔parse round-trip).
 pub fn sse_field_value(value: &str) -> &str {
-    value.strip_prefix(' ').unwrap_or(value)
+    // CANARY: over-trim (strips all leading whitespace, not just one space).
+    value.trim_start()
 }
 
 fn trim_trailing_newlines(buf: &[u8]) -> &[u8] {
