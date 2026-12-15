@@ -301,12 +301,27 @@ fn self_hosted_models() -> &'static [Model] {
     MODELS.get_or_init(build_self_hosted_models).as_slice()
 }
 
+/// Append `right` onto `left` (Go `append(left, right...)`).
+///
+/// Catalog assembly must nest these calls over **named** family slices — not
+/// `slices.Concat` / multi-`extend` — so downstream catalog AST parsers that
+/// only follow nested `append` of named model slices keep working (upstream
+/// `29fd54c` / #3283).
+fn append_models(mut left: Vec<Model>, right: Vec<Model>) -> Vec<Model> {
+    left.extend(right);
+    left
+}
+
 fn build_self_hosted_models() -> Vec<Model> {
-    // Nested append mirrors upstream `slices.Concat(qwenModels, …)` assembly so
-    // catalog parsers see stable family blocks (NN 13 / soft-dep for NN 15).
-    let mut models = anthropic_openai_models();
-    models.extend(crate::catalog_qwen::qwen_models());
-    models.extend(crate::catalog_open_roster::open_roster_models());
+    // Bind named family slices first, then nest-append them (Solum subset of
+    // upstream `qwenModels` + open-roster stand-in for the remaining named
+    // blocks). Do not flatten via concat / sequential multi-extend.
+    let qwen_models = crate::catalog_qwen::qwen_models();
+    let open_roster_models = crate::catalog_open_roster::open_roster_models();
+    let models = append_models(
+        anthropic_openai_models(),
+        append_models(qwen_models, open_roster_models),
+    );
     crate::concentrate_bindings::with_concentrate_bindings(models)
 }
 
@@ -506,6 +521,80 @@ mod tests {
         // Concentrate binding is layered onto Anthropic/OpenAI arms.
         let haiku = catalog.by_id("claude-haiku-4-5").expect("haiku");
         assert!(haiku.providers.iter().any(|b| b.provider == "concentrate"));
+    }
+
+    #[test]
+    fn nested_append_preserves_named_family_block_order() {
+        // Upstream 29fd54c: nested append keeps family blocks contiguous in
+        // core → qwen → open-roster order (Solum stand-in for the remaining
+        // named slices).
+        let ids: Vec<&str> = StaticCatalog
+            .models()
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        let core_last = ids
+            .iter()
+            .rposition(|id| *id == "gpt-5" || *id == "claude-haiku-5-5")
+            .expect("core family present");
+        let qwen_first = ids
+            .iter()
+            .position(|id| id.starts_with("qwen/"))
+            .expect("qwen family present");
+        let open_first = ids
+            .iter()
+            .position(|id| {
+                *id == "deepseek/deepseek-v4.1-flash-1017"
+                    || *id == "inclusionai/ling-3.2-flash"
+                    || *id == "moonshotai/kimi-k3.1"
+            })
+            .expect("open-roster family present");
+        assert!(
+            core_last < qwen_first,
+            "qwen block must follow anthropic/openai core (core_last={core_last}, qwen_first={qwen_first})"
+        );
+        assert!(
+            qwen_first < open_first,
+            "open-roster block must follow qwen (qwen_first={qwen_first}, open_first={open_first})"
+        );
+        // Contiguous qwen block: no open-roster id between first and last qwen.
+        let qwen_last = ids
+            .iter()
+            .rposition(|id| id.starts_with("qwen/"))
+            .expect("qwen family present");
+        assert!(
+            ids[qwen_first..=qwen_last]
+                .iter()
+                .all(|id| id.starts_with("qwen/")),
+            "qwen family must stay contiguous under nested append"
+        );
+    }
+
+    #[test]
+    fn append_models_extends_without_aliasing_right_slice_contents() {
+        let left = vec![Model {
+            id: "a".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 1,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![],
+        }];
+        let right = vec![Model {
+            id: "b".into(),
+            source: Source::OpenSource,
+            tier: Tier::Mid,
+            context_window: 2,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![],
+        }];
+        let out = append_models(left, right);
+        assert_eq!(
+            out.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
     }
 
     #[test]
