@@ -22,10 +22,10 @@ use router_sse::{
 };
 use router_telemetry::{emit_request_completed, RequestLog, TelemetryRecord, TelemetrySink};
 use router_translate::{
-    anthropic_to_openai_request, anthropic_to_openai_response, openai_to_anthropic_request,
-    openai_to_anthropic_response, AnthropicMessagesRequest, AnthropicMessagesResponse,
-    AnthropicToOpenAiOptions, OpenAiChatRequest, OpenAiChatResponse, OpenAiToAnthropicOptions,
-    TranslateError,
+    anthropic_to_openai_request, anthropic_to_openai_response, apply_anthropic_sampling_for_model,
+    openai_to_anthropic_request, openai_to_anthropic_response, AnthropicMessagesRequest,
+    AnthropicMessagesResponse, AnthropicToOpenAiOptions, OpenAiChatRequest, OpenAiChatResponse,
+    OpenAiToAnthropicOptions, TranslateError,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -114,6 +114,7 @@ pub async fn chat_completions(
                 &body,
                 &OpenAiToAnthropicOptions {
                     target_model: Some(decision.model.to_string()),
+                    ..Default::default()
                 },
             )
             .map_err(ProxyError::from)?;
@@ -231,6 +232,7 @@ pub async fn messages(
                 upstream.max_tokens = Some(4096);
             }
             upstream.stream = Some(false);
+            apply_anthropic_sampling_for_model(&mut upstream, decision.model.as_str());
             let upstream_resp = state
                 .providers
                 .complete_messages("anthropic", &upstream, byok)
@@ -362,6 +364,7 @@ async fn stream_chat_completions(
                 &body,
                 &OpenAiToAnthropicOptions {
                     target_model: Some(model.to_string()),
+                    ..Default::default()
                 },
             )
             .map_err(ProxyError::from)?;
@@ -452,6 +455,7 @@ async fn stream_messages(
                 upstream_req.max_tokens = Some(4096);
             }
             upstream_req.stream = Some(true);
+            apply_anthropic_sampling_for_model(&mut upstream_req, model);
             let upstream = state
                 .providers
                 .stream_messages("anthropic", &upstream_req, byok)

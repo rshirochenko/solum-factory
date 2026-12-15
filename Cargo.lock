@@ -2492,6 +2492,7 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "regex",
+ "router-core",
  "serde",
  "serde_json",
  "sha2",

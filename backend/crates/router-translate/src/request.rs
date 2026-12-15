@@ -2,6 +2,7 @@ use crate::anthropic::{
     AnthropicContentBlock, AnthropicImageSource, AnthropicMessage, AnthropicMessageContent,
     AnthropicMessagesRequest, AnthropicSystem, ToolResultContent,
 };
+use crate::anthropic_sampling::apply_anthropic_sampling;
 use crate::error::TranslateError;
 use crate::openai::{
     OpenAiChatMessage, OpenAiChatRequest, OpenAiContentPart, OpenAiImageUrl, OpenAiMessageContent,
@@ -9,6 +10,7 @@ use crate::openai::{
 };
 use crate::tool_choice::{anthropic_to_openai_tool_choice, openai_to_anthropic_tool_choice};
 use crate::tools::{anthropic_tools_to_openai, openai_tools_to_anthropic, OpenAiToolEmitOptions};
+use router_core::{lookup_model_spec, ModelSpec};
 use serde_json::{json, Value};
 
 const TOOL_RESULT_ERROR_MARKER: &str = "[tool error]";
@@ -24,6 +26,8 @@ pub struct AnthropicToOpenAiOptions {
 #[derive(Debug, Clone, Default)]
 pub struct OpenAiToAnthropicOptions {
     pub target_model: Option<String>,
+    /// Optional pre-resolved quirks; when `None`, looked up from `target_model`.
+    pub capabilities: Option<ModelSpec>,
 }
 
 /// Translate Anthropic Messages request → OpenAI Chat Completions request.
@@ -170,7 +174,7 @@ pub fn openai_to_anthropic_request(
         OpenAiStop::Many(v) => v.clone(),
     });
 
-    Ok(AnthropicMessagesRequest {
+    let mut out = AnthropicMessagesRequest {
         model: opts.target_model.clone().or_else(|| req.model.clone()),
         system,
         messages,
@@ -179,9 +183,20 @@ pub fn openai_to_anthropic_request(
         max_tokens,
         temperature: req.temperature,
         top_p: req.top_p,
+        top_k: None,
         stop_sequences,
         stream: req.stream,
-    })
+    };
+
+    let capabilities = opts.capabilities.clone().unwrap_or_else(|| {
+        out.model
+            .as_deref()
+            .map(lookup_model_spec)
+            .unwrap_or_default()
+    });
+    apply_anthropic_sampling(&mut out, &capabilities);
+
+    Ok(out)
 }
 
 fn translate_assistant_from_anthropic(

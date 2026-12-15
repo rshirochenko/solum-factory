@@ -7,6 +7,7 @@ pub mod error;
 pub mod ids;
 pub mod invalidation;
 pub mod model_passthrough;
+pub mod model_spec;
 pub mod money;
 pub mod pin_state;
 pub mod routing_smt;
@@ -24,6 +25,7 @@ pub use error::{CoreError, RouteError};
 pub use ids::{ModelId, ProviderId};
 pub use invalidation::{InvalidationBus, NoopInvalidationBus};
 pub use model_passthrough::{is_automatic_routing_model, resolve_force_model_id};
+pub use model_spec::{lookup as lookup_model_spec, strip_date_suffix, ModelCapability, ModelSpec};
 pub use money::UsdMicros;
 pub use pin_state::{classify_pin, ClassifiedPin, Expired, ExpiredPin, Fresh, FreshPin, PinPhase};
 pub use routing_smt::{

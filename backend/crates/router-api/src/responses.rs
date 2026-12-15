@@ -254,6 +254,7 @@ async fn dispatch_responses_upstream(
                 chat_request,
                 &OpenAiToAnthropicOptions {
                     target_model: Some(decision.model.to_string()),
+                    ..Default::default()
                 },
             )
             .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;

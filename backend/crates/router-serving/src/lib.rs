@@ -12,6 +12,7 @@ pub mod failover;
 pub mod failover_machine;
 pub mod force;
 pub mod invariants;
+pub mod model_quirks;
 pub mod ordinal_tail_shadow;
 pub mod turn;
 pub mod types;
@@ -29,6 +30,10 @@ pub use force::resolve_force_model;
 pub use invariants::{
     check_attempts_within_plan, check_budget_non_negative, check_pin_consistency, Invariant,
     InvariantStatus, INVARIANT_EVENT,
+};
+pub use model_quirks::{
+    lookup_model_spec, rejects_sampling_params, strip_date_suffix, temperature_or_top_p_only,
+    ModelCapability, ModelSpec,
 };
 pub use ordinal_tail_shadow::{
     compute_ordinal_tail_shadow, normalize_ordinal_group, shadow_json_for_decision,

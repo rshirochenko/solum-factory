@@ -100,7 +100,7 @@ x-pstack:
     tool:
       name: tla2tools
       version: "1.8.0"
-      sha256: a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6
+      sha256: 23fd7a13617b05a86f2ed3de0d86776968fa1f4096bbff2f5db98190728d091d
     communityModules:
       tag: "202612012002"
       artifact: CommunityModules-deps

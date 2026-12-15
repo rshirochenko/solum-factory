@@ -12,7 +12,8 @@ source "$FACTORY_ROOT/scripts/lib/proof_fragment.sh"
 
 TLA_VERSION="1.8.0"
 TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
-TLA_SHA256="a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6"
+# GitHub re-published the v1.8.0 asset on 2026-12-15 (jar reports Version 2026.12.15.015602).
+TLA_SHA256="23fd7a13617b05a86f2ed3de0d86776968fa1f4096bbff2f5db98190728d091d"
 CACHE_DIR="${TLA_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/solum-tla}"
 JAR="${CACHE_DIR}/tla2tools-${TLA_VERSION}.jar"
 
