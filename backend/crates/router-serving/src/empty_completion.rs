@@ -8,7 +8,7 @@
 
 use router_translate::{
     openai_chat_has_usable_output, validate_buffered_translated_completion, EmptyCompletionError,
-    OpenAiChatResponse, UPSTREAM_EMPTY_COMPLETION_CAUSE, UPSTREAM_EMPTY_COMPLETION_MESSAGE,
+    OpenAiChatResponse,
 };
 
 use crate::failover::{AttemptError, AttemptFailure};
@@ -48,29 +48,14 @@ pub fn reject_empty_openai_chat_completion(
     ))
 }
 
-/// True when an [`AttemptError`] represents the empty-completion sentinel.
-#[must_use]
-pub fn attempt_is_upstream_empty_completion(error: &AttemptError) -> bool {
-    match error {
-        AttemptError::Status { status, message } => {
-            *status == 502
-                && (message.contains("upstream_empty_completion")
-                    || message.contains(UPSTREAM_EMPTY_COMPLETION_MESSAGE)
-                    || message.contains(UPSTREAM_EMPTY_COMPLETION_CAUSE))
-        }
-        AttemptError::Other(message) => {
-            message.contains(UPSTREAM_EMPTY_COMPLETION_MESSAGE)
-                || message.contains(UPSTREAM_EMPTY_COMPLETION_CAUSE)
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use router_translate::openai::OpenAiToolCallFunction;
-    use router_translate::{OpenAiChatMessage, OpenAiChoice, OpenAiMessageContent, OpenAiToolCall};
+    use router_translate::{
+        OpenAiChatMessage, OpenAiChoice, OpenAiMessageContent, OpenAiToolCall,
+        UPSTREAM_EMPTY_COMPLETION_TYPE,
+    };
 
     fn chat_with_content(content: Option<OpenAiMessageContent>) -> OpenAiChatResponse {
         OpenAiChatResponse {
@@ -94,32 +79,67 @@ mod tests {
         }
     }
 
+    fn assert_empty_completion_failure(err: &AttemptFailure) {
+        assert_eq!(err.error.status(), Some(502));
+        match &err.error {
+            AttemptError::Status { message, .. } => {
+                assert!(
+                    message.contains(UPSTREAM_EMPTY_COMPLETION_TYPE),
+                    "expected empty-completion type in {message}"
+                );
+            }
+            other => panic!("expected Status error, got {other:?}"),
+        }
+    }
+
     #[test]
     fn buffered_empty_rejected_before_settlement() {
         let body = br#"{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}"#;
         let err = validate_responses_settlement_buffered(body, 200, false, false)
             .expect_err("empty body");
-        assert!(attempt_is_upstream_empty_completion(&err.error));
-        assert_eq!(err.error.status(), Some(502));
+        assert_empty_completion_failure(&err);
     }
 
     #[test]
     fn buffered_empty_created_status_still_rejected() {
         let body = br#"{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}"#;
-        assert!(validate_responses_settlement_buffered(body, 201, false, false).is_err());
+        let err = validate_responses_settlement_buffered(body, 201, false, false)
+            .expect_err("created empty");
+        assert_empty_completion_failure(&err);
     }
 
     #[test]
     fn buffered_error_status_skips_empty_gate() {
         let body = br#"{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}"#;
         assert!(validate_responses_settlement_buffered(body, 429, false, false).is_ok());
+        assert!(validate_responses_settlement_buffered(body, 500, false, false).is_ok());
+    }
+
+    #[test]
+    fn buffered_streaming_or_passthrough_skips_gate() {
+        let body = br#"{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}"#;
+        assert!(validate_responses_settlement_buffered(body, 200, true, false).is_ok());
+        assert!(validate_responses_settlement_buffered(body, 200, false, true).is_ok());
+    }
+
+    #[test]
+    fn buffered_healthy_body_passes() {
+        let body = br#"{"choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]}"#;
+        assert!(validate_responses_settlement_buffered(body, 200, false, false).is_ok());
     }
 
     #[test]
     fn typed_null_content_rejected() {
         let resp = chat_with_content(None);
         let err = reject_empty_openai_chat_completion(&resp).expect_err("null content");
-        assert!(attempt_is_upstream_empty_completion(&err.error));
+        assert_empty_completion_failure(&err);
+    }
+
+    #[test]
+    fn typed_empty_string_rejected() {
+        let resp = chat_with_content(Some(OpenAiMessageContent::Text(String::new())));
+        let err = reject_empty_openai_chat_completion(&resp).expect_err("empty string");
+        assert_empty_completion_failure(&err);
     }
 
     #[test]
@@ -148,5 +168,6 @@ mod tests {
         use crate::failover::FailoverPolicy;
         let err = attempt_failure_from_empty_completion(EmptyCompletionError::openai());
         assert!(FailoverPolicy::default().is_retryable_error(&err.error));
+        assert_empty_completion_failure(&err);
     }
 }

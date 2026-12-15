@@ -26,8 +26,8 @@ pub use codex_recovery::{
 };
 pub use cost_gate::{apply_cost_gate, CostGateOutcome};
 pub use empty_completion::{
-    attempt_failure_from_empty_completion, attempt_is_upstream_empty_completion,
-    reject_empty_openai_chat_completion, validate_responses_settlement_buffered,
+    attempt_failure_from_empty_completion, reject_empty_openai_chat_completion,
+    validate_responses_settlement_buffered,
 };
 pub use error::ServingError;
 pub use failover::{
