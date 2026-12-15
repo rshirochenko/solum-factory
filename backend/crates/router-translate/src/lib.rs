@@ -2,6 +2,9 @@
 //!
 //! Pure Rust MVP covering request, response, tool-schema strictify, and
 //! streaming delta helpers needed for smoke tool schemas.
+//!
+//! Also hosts Responses `input` cleanup helpers (routing-badge / feedback-footer
+//! single-pass byte splicing; upstream `78f35082a801`).
 
 pub mod anthropic;
 pub mod error;
@@ -11,6 +14,7 @@ pub mod notice;
 pub mod openai;
 pub mod request;
 pub mod response;
+pub mod responses_badge_strip;
 pub mod stream;
 pub mod strictify;
 pub mod tool_choice;
@@ -26,6 +30,10 @@ pub use message_strip::{
     strip_feedback_footer_from_gemini_contents, strip_feedback_footer_from_messages,
     strip_routing_marker_from_gemini_contents, strip_routing_marker_from_messages,
 };
+pub use notice::{
+    FIRST_ROUTED_PROMPT_CONFIRMATION, FIRST_ROUTED_PROMPT_END_CONFIRMATION, RESCUE_DETAIL_PREFIX,
+    ROUTER_NOTICE_SENTINEL, SLOW_START_PREFIX,
+};
 pub use openai::{
     OpenAiChatChunk, OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse, OpenAiChoice,
     OpenAiChunkChoice, OpenAiDelta, OpenAiMessageContent, OpenAiToolCall, OpenAiUsage,
@@ -38,6 +46,10 @@ pub use response::{
     anthropic_to_openai_response, map_anthropic_stop_reason,
     openai_finish_to_anthropic_stop_reason, openai_to_anthropic_response,
     reconciled_chat_tool_finish,
+};
+pub use responses_badge_strip::{
+    strip_feedback_footer_from_responses_input, strip_routing_badge_from_responses_input,
+    TranslateStripError,
 };
 pub use stream::{
     anthropic_event_to_openai_chunks, openai_chunk_to_anthropic_events, AnthropicStreamDelta,
