@@ -39,8 +39,8 @@ match, and `./factory/scripts/kani.sh` is green.
 
 | Rust file / function | Harness | Bound / notes |
 |---|---|---|
-| `backend/crates/router-core/src/catalog.rs` · `usd_to_micros` | `usd_to_micros_never_negative`, `check_usd_to_micros_contract` | Full `f64` bit-patterns; **f64 mul/round partially modeled** — property is sign clamp only |
-| `backend/crates/router-core/src/catalog.rs` · `add_cost_micros` | `add_cost_micros_nonneg_when_inputs_nonneg`, contract | `kani::assume(a,b >= 0)`; saturating sum |
+| `backend/crates/router-core/src/catalog/pricing.rs` · `usd_to_micros` | `usd_to_micros_never_negative`, `check_usd_to_micros_contract` | Full `f64` bit-patterns; **f64 mul/round partially modeled** — property is sign clamp only |
+| `backend/crates/router-core/src/catalog/pricing.rs` · `add_cost_micros` | `add_cost_micros_nonneg_when_inputs_nonneg`, contract | `kani::assume(a,b >= 0)`; saturating sum |
 | `backend/crates/router-auth/src/key.rs` · affix indices / `api_token_display_affixes` | `api_token_affix_indices_are_char_boundaries` | Fixed multi-byte token + symbolic `idx`; `#[kani::unwind(16)]` |
 | `backend/crates/router-sse/src/parse.rs` · `sse_field_value` | `sse_field_value_strips_at_most_one_space` | 3 field shapes; `#[kani::unwind(8)]` |
 | `backend/crates/router-serving/src/failover/` · `normalize_max_attempts`, `attempt_budget`, `classify_status` | matching proofs + contracts | Pure `usize` / `u16`; no unwind stress |

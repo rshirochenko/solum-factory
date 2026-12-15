@@ -42,7 +42,7 @@ Rust file/function; differential tables keep them honest.
 
 | Rust | Function(s) | Lean module / theorems | Diff test |
 |---|---|---|---|
-| `backend/crates/router-core/src/catalog.rs` | `usd_to_micros`, `input_cost_micros`, `output_cost_micros` | `Router.Cost` (`usdToMicros_*`, `tokenCostMicros_*`, `Ledger`/`applyOps_preserves`) | `router-core/tests/lean_diff_cost.rs` |
+| `backend/crates/router-core/src/catalog/pricing.rs` | `usd_to_micros`, `input_cost_micros`, `output_cost_micros` | `Router.Cost` (`usdToMicros_*`, `tokenCostMicros_*`, `Ledger`/`applyOps_preserves`) | `router-core/tests/lean_diff_cost.rs` |
 | `backend/crates/router-serving/src/cost_gate.rs` | budget filter / escalation floor | `Router.Cost.withinBudget_*`, `Router.Routing.meetsEscalationFloor_*` | (cost + routing diffs) |
 | `backend/crates/router-serving/src/failover/` | `FailoverPolicy::{new,classify_status}`, executor loop shape | `Router.Failover` (`execute_attempts_bounded`, `no_switch_after_commit`, …) | `router-serving/tests/lean_diff_failover.rs` |
 | `backend/crates/router-hmm/src/selection.rs` | `effective_alpha`, `quality_score` | `Router.Hmm` (`effectiveAlpha_bounds`, …) | `router-hmm/tests/lean_diff_selection.rs` |

@@ -3,7 +3,7 @@
 
   Rust citations:
   * `usd_to_micros`, `Pricing::input_cost_micros`, `Pricing::output_cost_micros`
-    — `crates/router-core/src/catalog.rs`
+    — `crates/router-core/src/catalog/pricing.rs`
   * budget filter in `apply_cost_gate` — `crates/router-serving/src/cost_gate.rs`
   * No shared mutable debit/refund ledger in the self-hosted runtime yet;
     `Ledger` is the policy any such ledger must obey for all sequences.

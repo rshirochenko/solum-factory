@@ -150,7 +150,7 @@ class CanaryIssueDedupeHelpers(unittest.TestCase):
         self.assertEqual(
             paths,
             [
-                "backend/crates/router-core/src/catalog.rs",
+                "backend/crates/router-core/src/catalog/pricing.rs",
                 "backend/crates/router-serving/src/cost_gate.rs",
             ],
         )
