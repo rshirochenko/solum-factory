@@ -144,9 +144,6 @@ mod tests {
             json_tool_count(&json!({ "tools": [{ "name": "a" }, { "name": "b" }] })),
             2
         );
-        assert_eq!(
-            json_tool_count(&json!({ "tools": [{}, {}, {}] })),
-            3
-        );
+        assert_eq!(json_tool_count(&json!({ "tools": [{}, {}, {}] })), 3);
     }
 }
