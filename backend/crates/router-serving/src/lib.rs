@@ -15,6 +15,7 @@ pub mod invariants;
 pub mod model_quirks;
 pub mod ordinal_tail_shadow;
 pub mod turn;
+pub mod turn_route;
 pub mod types;
 
 pub use cost_gate::{apply_cost_gate, CostGateOutcome};
@@ -41,4 +42,5 @@ pub use ordinal_tail_shadow::{
 };
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
 pub use turn::TurnRouter;
+pub use turn_route::{CooldownProbeRelease, OverloadProbe, TurnRoute};
 pub use types::{CostGatePolicy, TurnDecision, TurnRequest, TurnSource};
