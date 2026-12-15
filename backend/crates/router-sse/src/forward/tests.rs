@@ -181,6 +181,41 @@ fn anthropic_top_level_usage_requires_nonzero_tokens() {
 }
 
 #[test]
+fn nested_message_usage_accepts_nonzero_input_or_output() {
+    // Nested `message.usage` branch in extract_usage_from_json: either side of
+    // `input > 0 || output > 0` must retain usage (catches ||→&& and >→<).
+    let mut only_out = PassthroughForwarder::new();
+    let _ = only_out
+        .observe(Bytes::from_static(
+            b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"x\",\"content\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":7}}}\n\n",
+        ))
+        .unwrap();
+    assert_eq!(
+        only_out.telemetry().usage,
+        Some(StreamUsage {
+            input_tokens: 0,
+            output_tokens: 7,
+            cached_tokens: 0
+        })
+    );
+
+    let mut only_in = PassthroughForwarder::new();
+    let _ = only_in
+        .observe(Bytes::from_static(
+            b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"x\",\"content\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n",
+        ))
+        .unwrap();
+    assert_eq!(
+        only_in.telemetry().usage,
+        Some(StreamUsage {
+            input_tokens: 5,
+            output_tokens: 0,
+            cached_tokens: 0
+        })
+    );
+}
+
+#[test]
 fn stream_end_reason_as_str_labels() {
     assert_eq!(StreamEndReason::Eof.as_str(), "eof");
     assert_eq!(StreamEndReason::Disconnect.as_str(), "disconnect");
