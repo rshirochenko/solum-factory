@@ -5,6 +5,9 @@
 
 pub mod anthropic;
 pub mod error;
+mod json_span;
+pub mod message_strip;
+pub mod notice;
 pub mod openai;
 pub mod request;
 pub mod response;
@@ -18,6 +21,10 @@ pub use anthropic::{
     AnthropicMessagesResponse, AnthropicSystem, AnthropicUsage, ToolResultContent,
 };
 pub use error::TranslateError;
+pub use message_strip::{
+    strip_feedback_footer_from_gemini_contents, strip_feedback_footer_from_messages,
+    strip_routing_marker_from_gemini_contents, strip_routing_marker_from_messages,
+};
 pub use openai::{
     OpenAiChatChunk, OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse, OpenAiChoice,
     OpenAiChunkChoice, OpenAiDelta, OpenAiMessageContent, OpenAiToolCall, OpenAiUsage,
