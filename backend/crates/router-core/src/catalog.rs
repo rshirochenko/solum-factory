@@ -222,11 +222,16 @@ pub struct Model {
 }
 
 impl Model {
-    /// First non-overflow, non-force-only binding (catalog order).
-    pub fn primary_binding(&self) -> Option<&ProviderBinding> {
+    /// Bindings usable for automatic routing (skips force-only / overflow-only).
+    pub fn routable_bindings(&self) -> impl Iterator<Item = &ProviderBinding> {
         self.providers
             .iter()
-            .find(|b| !b.subscription_overflow_only && !b.force_model_only)
+            .filter(|b| !b.subscription_overflow_only && !b.force_model_only)
+    }
+
+    /// First non-overflow, non-force-only binding (catalog order).
+    pub fn primary_binding(&self) -> Option<&ProviderBinding> {
+        self.routable_bindings().next()
     }
 
     /// Binding preferring `preferred_provider` when present and routable.
@@ -269,6 +274,34 @@ pub trait Catalog: Send + Sync {
 
     fn model_ids(&self) -> Vec<String> {
         self.models().iter().map(|m| m.id.clone()).collect()
+    }
+}
+
+/// Whether `id` is permitted by `boundary` (unrestricted always passes).
+pub fn permitted_by(
+    catalog: &dyn Catalog,
+    boundary: &crate::eligibility::Boundary,
+    id: &str,
+) -> bool {
+    if !boundary.restricts() {
+        return true;
+    }
+    match catalog.by_id(id) {
+        Some(model) => boundary.permits_source(model.source),
+        None => false,
+    }
+}
+
+/// Upstream `catalog.CheckEligibility` — error when the boundary refuses `id`.
+pub fn check_eligibility(
+    catalog: &dyn Catalog,
+    boundary: &crate::eligibility::Boundary,
+    id: &str,
+) -> Result<(), crate::eligibility::ModelIneligible> {
+    if permitted_by(catalog, boundary, id) {
+        Ok(())
+    } else {
+        Err(crate::eligibility::ModelIneligible)
     }
 }
 

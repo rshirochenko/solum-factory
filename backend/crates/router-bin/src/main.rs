@@ -213,6 +213,7 @@ fn build_admin_ui_state(
     });
 
     let catalog = StaticCatalog;
+    let distribution_roster = router_hmm::roster_from_catalog(&catalog);
     Ok(Some(AdminUiState {
         admin_auth,
         encryptor,
@@ -222,6 +223,8 @@ fn build_admin_ui_state(
         active_strategy: config.default_strategy.clone(),
         configured_providers: providers.configured_provider_names(),
         catalog_summary: CatalogSummary::from_catalog(&catalog),
+        catalog: Arc::new(catalog),
+        distribution_roster: Arc::new(distribution_roster),
         installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.to_string(),
         cf_web_analytics_token: config.cf_web_analytics_token.clone(),
         posthog: posthog_ui,

@@ -2,6 +2,7 @@
 
 mod auth;
 mod byok;
+mod distribution;
 mod keys;
 mod metrics;
 mod status;
@@ -18,6 +19,10 @@ pub fn admin_api_router() -> Router<AdminUiState> {
         .route("/admin/v1/auth/me", get(auth::me))
         .route("/admin/v1/status", get(status::status))
         .route("/admin/v1/metrics/usage", get(metrics::usage))
+        .route(
+            "/admin/v1/routing/distribution",
+            get(distribution::routing_distribution_handler),
+        )
         .route(
             "/admin/v1/keys",
             get(keys::list_keys).post(keys::create_key),

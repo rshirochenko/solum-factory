@@ -31,6 +31,9 @@ pub enum UiError {
     #[error("admin cross-origin rejected")]
     AdminCrossOriginRejected,
 
+    #[error("service unavailable: {0}")]
+    ServiceUnavailable(String),
+
     #[error("auth error: {0}")]
     Auth(#[from] router_auth::AuthError),
 
@@ -65,6 +68,9 @@ impl IntoResponse for UiError {
                     Self::AdminCrossOriginRejected => {
                         (StatusCode::FORBIDDEN, "admin_cross_origin_rejected")
                     }
+                    Self::ServiceUnavailable(_) => {
+                        (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
+                    }
                     Self::Store(_) | Self::Failed(_) => {
                         (StatusCode::INTERNAL_SERVER_ERROR, "ui_error")
                     }
@@ -77,6 +83,9 @@ impl IntoResponse for UiError {
                 if matches!(other, Self::AdminCrossOriginRejected) {
                     body["message"] =
                         json!("Admin changes must come from the dashboard's own origin.");
+                }
+                if let Self::ServiceUnavailable(msg) | Self::BadRequest(msg) = &other {
+                    body["message"] = json!(msg);
                 }
                 (status, Json(body)).into_response()
             }

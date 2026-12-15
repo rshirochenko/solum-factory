@@ -18,6 +18,7 @@ router-auth = { path = "../router-auth" }
 router-config = { path = "../router-config" }
 router-core = { path = "../router-core" }
 router-db = { path = "../router-db" }
+router-hmm = { path = "../router-hmm" }
 router-providers = { path = "../router-providers" }
 router-analytics = { path = "../router-analytics" }
 router-telemetry = { path = "../router-telemetry" }
