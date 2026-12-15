@@ -114,8 +114,11 @@ async fn trace_concurrent_sticky_hits() {
         catalog,
     ));
 
+    // Serialize the two sticky hits so the NDJSON interleaving is a valid
+    // SessionPinTrace path for TLC. Concurrent CAS races are covered by
+    // turn_loop / MemorySessionPinStore unit tests; this trace only needs
+    // multi-worker Load/Decide/Upsert events that TLC can accept.
     let r1 = Arc::clone(&router);
-    let r2 = Arc::clone(&router);
     let t1 = std::thread::spawn(move || {
         router_tla_trace::set_worker(1);
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -124,6 +127,9 @@ async fn trace_concurrent_sticky_hits() {
             .unwrap();
         rt.block_on(r1.route_turn(base_turn(Some(key))))
     });
+    assert!(t1.join().unwrap().unwrap().sticky_hit);
+
+    let r2 = Arc::clone(&router);
     let t2 = std::thread::spawn(move || {
         router_tla_trace::set_worker(2);
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -132,7 +138,6 @@ async fn trace_concurrent_sticky_hits() {
             .unwrap();
         rt.block_on(r2.route_turn(base_turn(Some(key))))
     });
-    assert!(t1.join().unwrap().unwrap().sticky_hit);
     assert!(t2.join().unwrap().unwrap().sticky_hit);
 
     std::env::remove_var("SOLUM_TLA_TRACE");

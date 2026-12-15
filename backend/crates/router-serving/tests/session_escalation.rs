@@ -110,3 +110,73 @@ async fn route_escalated_persists_session_pin_when_floor_routing_applied() {
     assert_eq!(refreshed.last_input_tokens, 4200);
     assert_eq!(refreshed.last_served_model.as_str(), "gpt-5.6-sol");
 }
+
+#[tokio::test]
+async fn route_escalated_skips_persist_when_session_pin_disabled() {
+    let strategy = Arc::new(FixedEscalationStrategy {
+        calls: AtomicUsize::new(0),
+        decision: escalated(),
+    });
+    let pins = Arc::new(MemorySessionPinStore::new());
+    let catalog = Arc::new(StaticCatalog);
+    let router = TurnRouter::new(
+        Arc::clone(&strategy) as Arc<FixedEscalationStrategy>,
+        pins.clone() as Arc<dyn SessionPinStore>,
+        catalog,
+    );
+
+    let key = [0x11u8; 16];
+    let installation = Uuid::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
+    let mut turn = TurnRequest::new(Request::default());
+    turn.session_key = Some(key);
+    turn.installation_id = installation;
+    turn.session_pin_enabled = false;
+    turn.pin_role = "default_high".into();
+    turn.now = Utc.with_ymd_and_hms(2026, 12, 14, 19, 0, 0).unwrap();
+    turn.pin_ttl = Duration::hours(1);
+    turn.request.candidates.models = vec!["claude-opus-4-5".into()];
+
+    let _ = router.route_escalated(turn).await.unwrap();
+    assert!(
+        pins.get(&key, "default_high").await.unwrap().is_none(),
+        "disabled session pins must not persist even when floor routing applied"
+    );
+}
+
+#[tokio::test]
+async fn route_escalated_zero_ttl_falls_back_to_pin_session_ttl() {
+    let strategy = Arc::new(FixedEscalationStrategy {
+        calls: AtomicUsize::new(0),
+        decision: escalated(),
+    });
+    let pins = Arc::new(MemorySessionPinStore::new());
+    let catalog = Arc::new(StaticCatalog);
+    let router = TurnRouter::new(
+        Arc::clone(&strategy) as Arc<FixedEscalationStrategy>,
+        pins.clone() as Arc<dyn SessionPinStore>,
+        catalog,
+    );
+
+    let key = [0x22u8; 16];
+    let installation = Uuid::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 12, 14, 19, 0, 0).unwrap();
+    let mut turn = TurnRequest::new(Request::default());
+    turn.session_key = Some(key);
+    turn.installation_id = installation;
+    turn.pin_role = "default_high".into();
+    turn.now = now;
+    turn.pin_ttl = Duration::zero();
+    turn.request.candidates.models = vec!["claude-opus-4-5".into()];
+
+    let _ = router.route_escalated(turn).await.unwrap();
+    let stored = pins
+        .get(&key, "default_high")
+        .await
+        .unwrap()
+        .expect("pin written");
+    assert_eq!(
+        stored.pinned_until,
+        now + Duration::hours(1),
+        "zero pin_ttl must fall back to PIN_SESSION_TTL (1h), not leave expiry at now"
+    );
+}

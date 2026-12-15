@@ -204,4 +204,27 @@ mod tests {
         assert!(notices.model_shown);
         assert!(notices.last_notice_text.contains("claude-opus-4-5"));
     }
+
+    #[test]
+    fn commit_marks_committed_and_prelude_sent() {
+        let mut prelude = ResponsesPreludeBuffer::new();
+        assert!(!prelude.committed());
+        assert!(!prelude.discarded());
+        assert!(!prelude.prelude_sent());
+        prelude.commit();
+        assert!(prelude.committed());
+        assert!(prelude.prelude_sent());
+        assert!(!prelude.discarded());
+    }
+
+    #[test]
+    fn discard_flips_discarded_flag_only() {
+        let mut prelude = ResponsesPreludeBuffer::new();
+        assert!(!prelude.discarded());
+        let mut notices = ResponsesNoticeState::default();
+        let mut writer = ResponsesWriterState::default();
+        prelude.discard(&mut notices, &mut writer);
+        assert!(prelude.discarded());
+        assert!(!prelude.committed());
+    }
 }

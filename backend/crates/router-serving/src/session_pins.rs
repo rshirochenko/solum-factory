@@ -301,4 +301,196 @@ mod tests {
             .unwrap()
             .is_none());
     }
+
+    #[tokio::test]
+    async fn write_new_collapses_paired_model_equal_to_served() {
+        let store = Arc::new(MemorySessionPinStore::new());
+        let key = [0xEEu8; 16];
+        let installation = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
+        let mut decision = escalated_decision("claude-opus-4-5", "anthropic");
+        if let Some(m) = decision.metadata.as_mut() {
+            m.paired_model = Some("claude-opus-4-5".into());
+            m.paired_provider = Some("anthropic".into());
+        }
+        let ctx = EscalatedPinContext {
+            installation_id: installation,
+            session_key: key,
+            role: "default_high",
+            chosen: &decision,
+            now: Utc::now(),
+            ttl: PIN_SESSION_TTL,
+        };
+        write_new_pin(store.as_ref(), ctx).await.unwrap();
+        let stored = store.get(&key, "default_high").await.unwrap().unwrap();
+        assert!(
+            stored.paired_model.as_str().is_empty(),
+            "paired_model equal to served model must collapse"
+        );
+        assert!(stored.paired_provider.as_str().is_empty());
+    }
+
+    #[tokio::test]
+    async fn refresh_preserves_effort_and_strategy_from_existing() {
+        let store = Arc::new(MemorySessionPinStore::new());
+        let key = [0xFFu8; 16];
+        let installation = Uuid::parse_str("00000000-0000-4000-8000-000000000003").unwrap();
+        let now = Utc::now();
+        let mut existing = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: installation,
+            provider: "anthropic".into(),
+            model: "claude-opus-4-5".into(),
+            reason: "seed".into(),
+            strategy: "hmm_embedding".into(),
+            now,
+            ttl: PIN_SESSION_TTL,
+        });
+        existing.role = "default_high".into();
+        existing.effort = "high".into();
+        existing.paired_model = "claude-opus-4-5".into();
+        existing.paired_provider = "anthropic".into();
+        store.upsert(existing.clone()).await.unwrap();
+
+        // Empty effort + empty strategy metadata → keep existing effort/strategy;
+        // collapse paired_model when it equals served.
+        let mut decision = escalated_decision("claude-opus-4-5", "anthropic");
+        decision.effort = String::new();
+        if let Some(m) = decision.metadata.as_mut() {
+            m.strategy = Some(String::new());
+        }
+        let ctx = EscalatedPinContext {
+            installation_id: installation,
+            session_key: key,
+            role: "default_high",
+            chosen: &decision,
+            now: now + Duration::minutes(2),
+            ttl: PIN_SESSION_TTL,
+        };
+        refresh_pin(store.as_ref(), &existing, ctx).await.unwrap();
+        let refreshed = store.get(&key, "default_high").await.unwrap().unwrap();
+        assert_eq!(refreshed.effort, "high");
+        assert_eq!(refreshed.strategy, "hmm_embedding");
+        assert!(
+            refreshed.paired_model.as_str().is_empty(),
+            "refresh must collapse paired_model == served model"
+        );
+    }
+
+    #[tokio::test]
+    async fn refresh_does_not_keep_effort_when_model_changes() {
+        let store = Arc::new(MemorySessionPinStore::new());
+        let key = [0x55u8; 16];
+        let installation = Uuid::parse_str("00000000-0000-4000-8000-000000000006").unwrap();
+        let now = Utc::now();
+        let mut existing = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: installation,
+            provider: "anthropic".into(),
+            model: "claude-sonnet-4-5".into(),
+            reason: "seed".into(),
+            strategy: "hmm".into(),
+            now,
+            ttl: PIN_SESSION_TTL,
+        });
+        existing.role = "default_high".into();
+        existing.effort = "high".into();
+        store.upsert(existing.clone()).await.unwrap();
+
+        let mut decision = escalated_decision("claude-opus-4-5", "anthropic");
+        decision.effort = String::new();
+        let ctx = EscalatedPinContext {
+            installation_id: installation,
+            session_key: key,
+            role: "default_high",
+            chosen: &decision,
+            now: now + Duration::minutes(1),
+            ttl: PIN_SESSION_TTL,
+        };
+        refresh_pin(store.as_ref(), &existing, ctx).await.unwrap();
+        let refreshed = store.get(&key, "default_high").await.unwrap().unwrap();
+        assert!(
+            refreshed.effort.is_empty(),
+            "empty effort must not be filled from existing when the model changes"
+        );
+    }
+
+    #[tokio::test]
+    async fn persist_writes_new_when_provider_differs_even_if_pin_found() {
+        let store = Arc::new(MemorySessionPinStore::new());
+        let key = [0x33u8; 16];
+        let installation = Uuid::parse_str("00000000-0000-4000-8000-000000000004").unwrap();
+        let now = Utc::now();
+        let mut existing = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: installation,
+            provider: "openai".into(),
+            model: "claude-opus-4-5".into(),
+            reason: "seed".into(),
+            strategy: "hmm".into(),
+            now,
+            ttl: PIN_SESSION_TTL,
+        });
+        existing.role = "default_high".into();
+        existing.last_input_tokens = 99;
+        store.upsert(existing.clone()).await.unwrap();
+
+        let decision = escalated_decision("claude-opus-4-5", "anthropic");
+        let ctx = EscalatedPinContext {
+            installation_id: installation,
+            session_key: key,
+            role: "default_high",
+            chosen: &decision,
+            now: now + Duration::minutes(1),
+            ttl: PIN_SESSION_TTL,
+        };
+        persist_escalated_session_pin(store.as_ref(), true, Some(&existing), ctx)
+            .await
+            .unwrap();
+        let stored = store.get(&key, "default_high").await.unwrap().unwrap();
+        assert_eq!(stored.provider.as_str(), "anthropic");
+        assert_eq!(
+            stored.last_input_tokens, 0,
+            "provider mismatch must WriteNew (not Refresh), clearing preserved token fields"
+        );
+    }
+
+    #[tokio::test]
+    async fn persist_writes_new_when_pin_found_false_even_if_existing_matches() {
+        let store = Arc::new(MemorySessionPinStore::new());
+        let key = [0x44u8; 16];
+        let installation = Uuid::parse_str("00000000-0000-4000-8000-000000000005").unwrap();
+        let now = Utc::now();
+        let mut existing = SessionPin::new(NewSessionPin {
+            session_key: key,
+            installation_id: installation,
+            provider: "anthropic".into(),
+            model: "claude-opus-4-5".into(),
+            reason: "seed".into(),
+            strategy: "hmm".into(),
+            now,
+            ttl: PIN_SESSION_TTL,
+        });
+        existing.role = "default_high".into();
+        existing.last_input_tokens = 77;
+        store.upsert(existing.clone()).await.unwrap();
+
+        let decision = escalated_decision("claude-opus-4-5", "anthropic");
+        let ctx = EscalatedPinContext {
+            installation_id: installation,
+            session_key: key,
+            role: "default_high",
+            chosen: &decision,
+            now: now + Duration::minutes(1),
+            ttl: PIN_SESSION_TTL,
+        };
+        // pin_found=false must WriteNew even when stored pin matches the decision.
+        persist_escalated_session_pin(store.as_ref(), false, Some(&existing), ctx)
+            .await
+            .unwrap();
+        let stored = store.get(&key, "default_high").await.unwrap().unwrap();
+        assert_eq!(
+            stored.last_input_tokens, 0,
+            "pin_found=false must WriteNew rather than Refresh"
+        );
+    }
 }
