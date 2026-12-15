@@ -29,6 +29,31 @@ x-pstack:
   defaults: 3
   # Max parallel implementation arms (swarm / independent workstreams).
   implementParallelism: 5
+  # When the issue auto-resolver finds 0 eligible issues, seed work instead of
+  # exiting (otherwise chain; cap = implementParallelism). See docs/QUEUE_SEED.md.
+  queueSeed:
+    docs: docs/QUEUE_SEED.md
+    planner: scripts/queue_seed.py
+    tests: scripts/test_queue_seed.py
+    maxSeedFrom: implementParallelism
+    fallbackPath:
+      - upstream-sync
+      - foreman-refactor
+      - promote-log-error
+    promoteSeverity: error
+    promoteLabel: log-error
+    dropNoAutoOnPromote: true
+    intakeLabels:
+      - factory:solum
+    neverRePromote:
+      - auth_reject_401
+      - access_reject_403_root_ui
+      - probe_404_routes
+      - chat_route_get_options_404
+      - provider_misconfigured_503
+    foremanRefactor:
+      allowOutsideDailyCadence: true
+      maxOpenIssues: 1
   budget: large
   budgetEffort: xhigh
   skillsRoot: skills/pstack

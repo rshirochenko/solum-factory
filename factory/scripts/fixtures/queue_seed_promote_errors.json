@@ -1,0 +1,53 @@
+{
+  "eligible_issue_count": 0,
+  "max_seed": 5,
+  "open_refactor_count": 1,
+  "upstream": {
+    "updates_available": false,
+    "open_upstream_sync_issue": false
+  },
+  "log_error_candidates": [
+    {
+      "number": 126,
+      "created_at": "2026-12-14T10:00:00Z",
+      "labels": ["log-error", "warning", "no-auto"],
+      "title": "log-error: auth_reject on /validate",
+      "body": "fingerprint: aaa111aaa111aaaa\n\n- Severity: warning\n\n{\"level\":\"warn\",\"event\":\"auth_reject\",\"route\":\"/validate\",\"status\":401}\n"
+    },
+    {
+      "number": 127,
+      "created_at": "2026-12-14T11:00:00Z",
+      "labels": ["log-error", "warning", "no-auto"],
+      "title": "log-error: not_found /v1/models",
+      "body": "fingerprint: bbb222bbb222bbbb\n\n- Severity: warning\n- Route: /v1/models\n\n{\"level\":\"warn\",\"event\":\"not_found\",\"route\":\"/v1/models\",\"status\":404}\n"
+    },
+    {
+      "number": 128,
+      "created_at": "2026-12-14T12:00:00Z",
+      "labels": ["log-error", "error", "no-auto"],
+      "title": "log-error: real handler panic",
+      "body": "fingerprint: ccc333ccc333cccc\n\n- Severity: error\n- Route: /v1/chat/completions\n\n{\"level\":\"error\",\"event\":\"handler_panic\",\"route\":\"/v1/chat/completions\",\"status\":500}\n"
+    },
+    {
+      "number": 130,
+      "created_at": "2026-12-14T12:30:00Z",
+      "labels": ["log-error", "error", "no-auto"],
+      "title": "log-error: duplicate real handler panic",
+      "body": "fingerprint: ccc333ccc333cccc\n\n- Severity: error\n\n{\"level\":\"error\",\"event\":\"handler_panic\",\"route\":\"/v1/chat/completions\",\"status\":500}\n"
+    },
+    {
+      "number": 131,
+      "created_at": "2026-12-14T13:00:00Z",
+      "labels": ["log-error", "error", "no-auto"],
+      "title": "log-error: second distinct error",
+      "body": "fingerprint: ddd444ddd444dddd\n\n- Severity: error\n- Route: /admin/v1/usage\n\n{\"level\":\"error\",\"event\":\"db_timeout\",\"route\":\"/admin/v1/usage\",\"status\":500}\n"
+    },
+    {
+      "number": 129,
+      "created_at": "2026-12-14T11:30:00Z",
+      "labels": ["log-error", "error", "no-auto"],
+      "title": "log-error: provider_misconfigured",
+      "body": "fingerprint: eee555eee555eeee\n\n- Severity: error\n\n{\"level\":\"error\",\"event\":\"provider_misconfigured\",\"provider\":\"openai\",\"route\":\"/v1/chat/completions\",\"status\":503}\n"
+    }
+  ]
+}

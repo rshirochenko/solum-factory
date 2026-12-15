@@ -1614,6 +1614,173 @@ def main() -> int:
                     errors.append(
                         f"{foreman_rel}: Refactoring policy must mention {needle!r}"
                     )
+            # Empty-queue seed may ask the foreman for a refactor outside daily cadence.
+            if "empty-queue" not in body.lower() and "queue seed" not in body.lower():
+                errors.append(
+                    f"{foreman_rel}: must document empty-queue seed refactor fallback"
+                )
+
+    # Empty-queue seed: resolver fallback path must be present and non-empty.
+    queue_seed = x_pstack.get("queueSeed")
+    if queue_seed is None:
+        errors.append("x-pstack.queueSeed: required")
+    elif not isinstance(queue_seed, dict):
+        errors.append("x-pstack.queueSeed: must be a mapping")
+    else:
+        docs = queue_seed.get("docs")
+        if not docs or not (ROOT / docs).is_file():
+            errors.append(
+                f"x-pstack.queueSeed.docs: missing {docs}"
+                if docs
+                else "x-pstack.queueSeed.docs: required"
+            )
+        else:
+            docs_text = (ROOT / docs).read_text(encoding="utf-8").lower()
+            for needle in (
+                "upstream-sync",
+                "foreman-refactor",
+                "promote-log-error",
+                "implementparallelism",
+                "auth_reject",
+                "provider_misconfigured",
+                "no-auto",
+            ):
+                if needle not in docs_text:
+                    errors.append(
+                        f"x-pstack.queueSeed.docs: must mention {needle!r}"
+                    )
+        planner = queue_seed.get("planner")
+        if not planner or not (ROOT / planner).is_file():
+            errors.append(
+                f"x-pstack.queueSeed.planner: missing {planner}"
+                if planner
+                else "x-pstack.queueSeed.planner: required"
+            )
+        else:
+            planner_text = (ROOT / planner).read_text(encoding="utf-8")
+            if "FALLBACK_PATH" not in planner_text:
+                errors.append(
+                    "x-pstack.queueSeed.planner: must define FALLBACK_PATH"
+                )
+            # Import planner offline and assert non-empty fallback path.
+            import importlib.util
+
+            planner_path = ROOT / planner
+            spec = importlib.util.spec_from_file_location(
+                "queue_seed_planner", planner_path
+            )
+            if spec is None or spec.loader is None:
+                errors.append(
+                    f"x-pstack.queueSeed.planner: cannot load {planner}"
+                )
+            else:
+                module = importlib.util.module_from_spec(spec)
+                try:
+                    spec.loader.exec_module(module)
+                except Exception as exc:  # noqa: BLE001 — surface load errors
+                    errors.append(
+                        f"x-pstack.queueSeed.planner: import failed ({exc})"
+                    )
+                    module = None
+                if module is not None:
+                    path = getattr(module, "FALLBACK_PATH", None)
+                    if not isinstance(path, list) or not path:
+                        errors.append(
+                            "x-pstack.queueSeed.planner: FALLBACK_PATH must be "
+                            "a non-empty list (resolver fallback required)"
+                        )
+                    else:
+                        expected = [
+                            "upstream-sync",
+                            "foreman-refactor",
+                            "promote-log-error",
+                        ]
+                        if path != expected:
+                            errors.append(
+                                "x-pstack.queueSeed.planner: FALLBACK_PATH must be "
+                                f"{expected}, got {path}"
+                            )
+                        cfg_path = queue_seed.get("fallbackPath")
+                        if not isinstance(cfg_path, list) or not cfg_path:
+                            errors.append(
+                                "x-pstack.queueSeed.fallbackPath: required "
+                                "non-empty list"
+                            )
+                        elif cfg_path != path:
+                            errors.append(
+                                "x-pstack.queueSeed.fallbackPath must equal "
+                                "planner FALLBACK_PATH"
+                            )
+        tests_rel = queue_seed.get("tests")
+        if not tests_rel or not (ROOT / tests_rel).is_file():
+            errors.append(
+                f"x-pstack.queueSeed.tests: missing {tests_rel}"
+                if tests_rel
+                else "x-pstack.queueSeed.tests: required"
+            )
+        else:
+            import subprocess
+
+            proc = subprocess.run(
+                [sys.executable, "-m", "unittest", tests_rel],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                errors.append(
+                    f"{tests_rel} failed:\n"
+                    + (proc.stderr or proc.stdout or "(no output)")
+                )
+        if queue_seed.get("maxSeedFrom") != "implementParallelism":
+            errors.append(
+                "x-pstack.queueSeed.maxSeedFrom: must be 'implementParallelism'"
+            )
+        factory_par = x_pstack.get("implementParallelism")
+        if factory_par != 5:
+            errors.append(
+                "x-pstack.implementParallelism: must be 5 (queue seed cap)"
+            )
+        if queue_seed.get("promoteSeverity") != "error":
+            errors.append(
+                "x-pstack.queueSeed.promoteSeverity: must be 'error' "
+                "(never promote warnings)"
+            )
+        if queue_seed.get("promoteLabel") != "log-error":
+            errors.append(
+                "x-pstack.queueSeed.promoteLabel: must be 'log-error'"
+            )
+        if queue_seed.get("dropNoAutoOnPromote") is not True:
+            errors.append(
+                "x-pstack.queueSeed.dropNoAutoOnPromote: must be true"
+            )
+        never = queue_seed.get("neverRePromote") or []
+        required_noise = {
+            "auth_reject_401",
+            "access_reject_403_root_ui",
+            "probe_404_routes",
+            "chat_route_get_options_404",
+            "provider_misconfigured_503",
+        }
+        if not isinstance(never, list) or required_noise - set(never):
+            errors.append(
+                "x-pstack.queueSeed.neverRePromote: must include "
+                + ", ".join(sorted(required_noise))
+            )
+        foreman_seed = queue_seed.get("foremanRefactor") or {}
+        if not isinstance(foreman_seed, dict):
+            errors.append("x-pstack.queueSeed.foremanRefactor: must be a mapping")
+        else:
+            if foreman_seed.get("allowOutsideDailyCadence") is not True:
+                errors.append(
+                    "x-pstack.queueSeed.foremanRefactor.allowOutsideDailyCadence: "
+                    "must be true"
+                )
+            if foreman_seed.get("maxOpenIssues") != 1:
+                errors.append(
+                    "x-pstack.queueSeed.foremanRefactor.maxOpenIssues: must be 1"
+                )
 
     # Per-PR sticky proof report: workflow + PR template section + script + docs.
     proof_report = x_pstack.get("proofReport")
