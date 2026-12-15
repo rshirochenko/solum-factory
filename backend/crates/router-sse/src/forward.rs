@@ -11,9 +11,7 @@ use serde_json::Value;
 use tokio::time::timeout;
 
 use crate::error::SseError;
-use crate::parse::{
-    encode_comment, encode_frame, parse_event_with_multiline_data, SseFrame, SseParser,
-};
+use crate::parse::{encode_comment, encode_frame, SseFrame, SseParser};
 use crate::sse_machine::{SseEndReason as MachineEndReason, SseLifecycleMachine};
 
 /// Token usage extracted from streaming SSE payloads.
@@ -311,18 +309,12 @@ fn encode_observed_frame(frame: &SseFrame) -> Bytes {
 }
 
 fn extract_usage_from_frame(frame: &SseFrame) -> Option<StreamUsage> {
+    // `SseParser` already joins multiline `data:` fields; UsageExtractor uses
+    // `parse_event_with_multiline_data` for the same accounting on raw buffers.
     if frame.data.trim().is_empty() || frame.is_done() {
         return None;
     }
-    // Prefer Go-parity multiline join semantics for the frame payload so
-    // usage JSON split across `data:` lines is still accounted for.
-    let joined = parse_event_with_multiline_data(&frame.raw);
-    let payload = joined
-        .data
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(frame.data.trim());
-    extract_usage_from_json(payload)
+    extract_usage_from_json(frame.data.trim())
 }
 
 fn extract_usage_from_json(payload: &str) -> Option<StreamUsage> {

@@ -83,10 +83,13 @@ impl UsageExtractor {
 
     fn scan_buffer(&mut self) {
         let buf = std::mem::take(&mut self.leftover);
-        let mut offset = 0;
-        while let Some((event, consumed)) = split_next_event(&buf[offset..]) {
+        // Advance by re-slicing (not `offset += consumed`) so `+=`→`*=` cannot
+        // hang the scanner when cargo-mutants rewrites arithmetic.
+        let mut rest = buf.as_slice();
+        while let Some((event, consumed)) = split_next_event(rest) {
+            debug_assert!(consumed > 0, "split_next_event must make progress");
             let parsed = parse_event_with_multiline_data(event);
-            offset += consumed;
+            rest = &rest[consumed..];
             let Some(payload) = parsed.data else {
                 continue;
             };
@@ -95,7 +98,7 @@ impl UsageExtractor {
             }
             self.extract_openai_sse(payload.as_bytes());
         }
-        self.leftover = buf[offset..].to_vec();
+        self.leftover = rest.to_vec();
         self.try_extract_from_json();
     }
 
@@ -205,14 +208,68 @@ mod tests {
         ];
         for (name, body) in cases {
             let mut extractor = UsageExtractor::new_openai();
+            assert!(!extractor.present(), "{name}: empty extractor");
             extractor.consume(body.as_bytes());
             let (input, output) = extractor.tokens();
             let (_, cached) = extractor.cache_tokens();
+            assert!(extractor.present(), "{name}: usage must be present");
             assert_eq!(
                 (input, output, cached),
                 (100, 30, 80),
                 "{name}: unexpected token accounting"
             );
         }
+    }
+
+    #[test]
+    fn empty_usage_object_is_not_present() {
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(br#"{"usage":{}}"#);
+        assert!(!extractor.present());
+        assert_eq!(extractor.tokens(), (0, 0));
+        assert_eq!(extractor.cache_tokens(), (0, 0));
+    }
+
+    #[test]
+    fn prompt_tokens_alone_count_without_completion_or_cache() {
+        // Kills `input.is_none() && output.is_none()` → `||` early-return mutants.
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(br#"{"usage":{"prompt_tokens":7}}"#);
+        assert!(extractor.present());
+        assert_eq!(extractor.tokens(), (7, 0));
+        assert_eq!(extractor.cache_tokens(), (0, 0));
+    }
+
+    #[test]
+    fn completion_tokens_alone_count_without_prompt_or_cache() {
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(br#"{"usage":{"completion_tokens":4}}"#);
+        assert!(extractor.present());
+        assert_eq!(extractor.tokens(), (0, 4));
+    }
+
+    #[test]
+    fn zero_cached_tokens_do_not_clear_prior_cache_read() {
+        // Kills `cached > 0` → `>= 0` (would overwrite a prior non-zero cache).
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(
+            br#"data: {"usage":{"prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":80}}}
+
+data: {"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":0}}}
+
+"#,
+        );
+        assert_eq!(extractor.tokens(), (11, 2));
+        assert_eq!(extractor.cache_tokens(), (0, 80));
+    }
+
+    #[test]
+    fn chunked_sse_frames_still_account() {
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(b"data: {\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n");
+        assert!(!extractor.present(), "incomplete frame must wait");
+        extractor.consume(b"\ndata: {\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n");
+        assert!(extractor.present());
+        assert_eq!(extractor.tokens(), (9, 2));
     }
 }

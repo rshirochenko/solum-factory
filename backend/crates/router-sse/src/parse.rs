@@ -155,15 +155,11 @@ pub fn parse_event_with_multiline_data(event: &[u8]) -> ParsedSseEvent {
 fn parse_event_inner(event: &[u8], multiline_data: bool) -> ParsedSseEvent {
     let mut event_type = String::new();
     let mut data: Option<Vec<u8>> = None;
-    let mut remaining = event;
 
-    while !remaining.is_empty() {
-        let (line, rest) = match remaining.iter().position(|&b| b == b'\n') {
-            Some(idx) => (&remaining[..idx], &remaining[idx + 1..]),
-            None => (remaining, &[][..]),
-        };
-        remaining = rest;
-        let line = trim_right_cr(line);
+    // Iterate lines via `split` (no index ±1) so cargo-mutants cannot turn the
+    // scanner into an infinite loop by flipping `idx + 1`.
+    for raw_line in event.split(|&b| b == b'\n') {
+        let line = trim_right_cr(raw_line);
 
         if let Some(value) = line.strip_prefix(b"event:") {
             event_type = String::from_utf8_lossy(trim_ascii_space(value)).into_owned();
@@ -172,19 +168,17 @@ fn parse_event_inner(event: &[u8], multiline_data: bool) -> ParsedSseEvent {
         let Some(value) = line.strip_prefix(b"data:") else {
             continue;
         };
-        if !multiline_data {
-            if data.is_none() {
-                data = Some(trim_ascii_space(value).to_vec());
+        if multiline_data {
+            let value = value.strip_prefix(b" ").unwrap_or(value);
+            match &mut data {
+                None => data = Some(value.to_vec()),
+                Some(existing) => {
+                    existing.push(b'\n');
+                    existing.extend_from_slice(value);
+                }
             }
-            continue;
-        }
-        let value = value.strip_prefix(b" ").unwrap_or(value);
-        match &mut data {
-            None => data = Some(value.to_vec()),
-            Some(existing) => {
-                existing.push(b'\n');
-                existing.extend_from_slice(value);
-            }
+        } else if data.is_none() {
+            data = Some(trim_ascii_space(value).to_vec());
         }
     }
 
@@ -517,6 +511,31 @@ mod tests {
         let parsed = parse_event(&[]);
         assert!(parsed.event_type.is_empty());
         assert!(parsed.data.is_none());
+    }
+
+    #[test]
+    fn split_next_event_returns_frame_without_blank_line() {
+        let buf = b"data: {\"a\":1}\n\ndata: next\n\n";
+        let (event, consumed) = split_next_event(buf).expect("first event");
+        assert_eq!(event, b"data: {\"a\":1}");
+        assert_eq!(consumed, b"data: {\"a\":1}\n\n".len());
+        let (event2, consumed2) = split_next_event(&buf[consumed..]).expect("second");
+        assert_eq!(event2, b"data: next");
+        assert_eq!(consumed2, b"data: next\n\n".len());
+        assert!(split_next_event(&buf[consumed + consumed2..]).is_none());
+        assert!(split_next_event(b"data: incomplete").is_none());
+        assert!(split_next_event(b"").is_none());
+    }
+
+    #[test]
+    fn split_next_event_handles_crlf_delimiter() {
+        let buf = b"event: usage\r\ndata: {}\r\n\r\n";
+        let (event, consumed) = split_next_event(buf).expect("crlf event");
+        assert_eq!(event, b"event: usage\r\ndata: {}");
+        assert_eq!(consumed, buf.len());
+        let parsed = parse_event_with_multiline_data(event);
+        assert_eq!(parsed.event_type, "usage");
+        assert_eq!(parsed.data.as_deref(), Some("{}"));
     }
 }
 
