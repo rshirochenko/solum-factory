@@ -106,6 +106,35 @@ mod tests {
         );
     }
 
+    /// Nest under object fields so `scan_images` takes the map.values() branch
+    /// (`depth + 1` at that site — array nesting alone leaves that mutant alive).
+    fn nest_in_objects(inner: Value, depth: usize) -> Value {
+        let mut v = inner;
+        for i in 0..depth {
+            v = json!({ format!("k{i}"): v });
+        }
+        v
+    }
+
+    #[test]
+    fn object_nesting_past_max_depth_is_ignored() {
+        let body = nest_in_objects(image_marker(), MAX_CLASSIFIER_JSON_DEPTH + 1);
+        assert!(
+            !json_has_images(&body),
+            "object-nested image at depth {} must be ignored",
+            MAX_CLASSIFIER_JSON_DEPTH + 1
+        );
+    }
+
+    #[test]
+    fn object_nesting_at_max_depth_is_found() {
+        let body = nest_in_objects(image_marker(), MAX_CLASSIFIER_JSON_DEPTH);
+        assert!(
+            json_has_images(&body),
+            "object-nested image at depth {MAX_CLASSIFIER_JSON_DEPTH} must be visible"
+        );
+    }
+
     #[test]
     fn json_tool_count_reads_tools_array_length() {
         assert_eq!(json_tool_count(&json!({})), 0);
