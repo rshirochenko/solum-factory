@@ -10,7 +10,8 @@ pub mod token;
 
 pub use admin::{
     AdminAuth, AdminPrincipal, ADMIN_INSTALLATION_EXTERNAL_ID, ADMIN_INSTALLATION_NAME,
-    ADMIN_SESSION_COOKIE_NAME, DEFAULT_ADMIN_SESSION_TTL,
+    ADMIN_LOGIN_FAILURE_TTL, ADMIN_LOGIN_MAX_FAILURES, ADMIN_SESSION_COOKIE_NAME,
+    DEFAULT_ADMIN_SESSION_TTL,
 };
 pub use encrypt::{aad_for, byok_fingerprint, Aes256GcmEncryptor, Encryptor, NoOpEncryptor};
 pub use error::AuthError;

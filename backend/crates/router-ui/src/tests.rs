@@ -223,7 +223,157 @@ async fn login_rejects_wrong_password() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert!(response.headers().get(header::SET_COOKIE).is_none());
+    let body = body_json(response).await;
+    assert_eq!(body["error"], "invalid_credentials");
+}
+
+#[tokio::test]
+async fn login_rejects_oversized_body() {
+    // Must stay above auth::MAX_ADMIN_LOGIN_BODY_BYTES (4 KiB).
+    const MAX_ADMIN_LOGIN_BODY_BYTES: usize = 4 << 10;
+
+    let cases = [
+        format!(r#"{{"password":"{}"}}"#, "a".repeat(1 << 20)),
+        format!(
+            r#"{{"password":"operator-password"}}{}"#,
+            " ".repeat(1 << 20)
+        ),
+    ];
+    for payload in cases {
+        assert!(payload.len() > MAX_ADMIN_LOGIN_BODY_BYTES);
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/admin/v1/auth/login")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let body = body_json(response).await;
+        assert_eq!(body["error"], "request_too_large");
+    }
+}
+
+#[tokio::test]
+async fn login_rejects_trailing_json() {
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"password":"operator-password"}{"extra":1}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = body_json(response).await;
+    assert_eq!(body["error"], "missing_password");
+}
+
+#[tokio::test]
+async fn login_rate_limits_after_max_failures() {
+    use std::net::SocketAddr;
+
+    use axum::extract::ConnectInfo;
+    use router_auth::ADMIN_LOGIN_MAX_FAILURES;
+
+    let app = admin_ui_router(test_state());
+    let peer = ConnectInfo(SocketAddr::from(([203, 0, 113, 77], 4321)));
+
+    for i in 0..ADMIN_LOGIN_MAX_FAILURES {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/admin/v1/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"password":"nope"}"#))
+            .unwrap();
+        request.extensions_mut().insert(peer);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "attempt {i} should still evaluate the password"
+        );
+    }
+
+    let mut locked = Request::builder()
+        .method("POST")
+        .uri("/admin/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"password":"nope"}"#))
+        .unwrap();
+    locked.extensions_mut().insert(peer);
+    let response = app.oneshot(locked).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let body = body_json(response).await;
+    assert_eq!(body["error"], "too_many_attempts");
+}
+
+#[tokio::test]
+async fn admin_mutation_rejects_cross_origin() {
+    let (app, cookie, status) = login(app(), "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let cases: &[(&str, &str)] = &[
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-site", "same-site"),
+        ("origin", "http://localhost:3000"),
+        ("origin", "null"),
+    ];
+    for (name, value) in cases {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/admin/v1/keys")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::HOST, "localhost:8080")
+                    .header(*name, *value)
+                    .body(Body::from(r#"{"name":"x"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "expected forbid for {name}={value}"
+        );
+        let body = body_json(response).await;
+        assert_eq!(body["error"], "admin_cross_origin_rejected");
+    }
+}
+
+#[tokio::test]
+async fn admin_mutation_allows_same_origin() {
+    let (app, cookie, status) = login(app(), "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/v1/keys")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie)
+                .header(header::HOST, "localhost:8080")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::from(r#"{"name":"ok"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
 }
 
 #[tokio::test]

@@ -222,6 +222,12 @@ curl -s -H "Authorization: Bearer rk_YOUR_KEY" \
 Set `ROUTER_ADMIN_PASSWORD` (and for local HTTP, `ROUTER_COOKIE_INSECURE=true`).
 Open the dashboard at [http://localhost:8080/ui](http://localhost:8080/ui).
 
+- Login is throttled per immediate TCP peer (not `X-Forwarded-For`), with a
+  4 KiB body cap; oversized bodies return `413` / `request_too_large`.
+- State-changing `/admin/v1/*` routes that require the admin cookie enforce
+  cross-origin protection (`Sec-Fetch-Site` / `Origin` matching `Host`);
+  cross-origin mutations return `403` / `admin_cross_origin_rejected`.
+
 Login (stores an HttpOnly session cookie):
 
 ```bash
