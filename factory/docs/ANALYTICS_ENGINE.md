@@ -8,7 +8,7 @@ Prometheus, or Sentry.
 | Artifact | Path |
 |---|---|
 | Typed event schema | `backend/crates/router-worker/src/analytics_event.rs` |
-| Write path | `backend/crates/router-worker/src/worker_main.rs` |
+| Write path | `backend/crates/router-worker/src/telemetry.rs` |
 | Wrangler binding | `backend/wrangler.jsonc` + `backend/deploy/cloudflare/wrangler.jsonc` |
 | Factory allow-list | `factory/factory.yaml` → `x-pstack.runtimeVerification.telemetry` |
 

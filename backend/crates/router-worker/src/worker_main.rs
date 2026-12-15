@@ -8,39 +8,22 @@
 //! Per-request usage analytics (`ROUTER_EVENTS`) is fire-and-forget and must
 //! never fail or slow the HTTP response.
 
-use std::cell::RefCell;
-
 use worker::*;
 
-use crate::access::{
-    requires_access, AccessConfig, AccessError, AccessIdentity, Jwks, ACCESS_JWT_HEADER, VAR_AUD,
-    VAR_TEAM_DOMAIN,
-};
-use crate::analytics_event::{
-    model_and_stream_from_json_bytes, RouterUsageEvent, UsageMeta, ANALYTICS_BINDING,
-};
+use crate::access::gate::{access_denied, require_access_jwt};
+use crate::access::requires_access;
+use crate::analytics_event::{model_and_stream_from_json_bytes, UsageMeta};
+use crate::env::{secret_or_empty, secret_or_var, var_or_empty};
 use crate::obs_log::{resolve_request_id, ObsEvent, ObsLevel};
 use crate::rate_limit::{
     authenticated_credential, decide, rate_limit_key, RateLimitConfig, RateLimitDecision,
     RateLimitDimension, BINDING_IP, BINDING_KEY, VAR_PERIOD_SECONDS, VAR_PER_IP, VAR_PER_KEY,
 };
 use crate::route::{RouteBody, WorkerRouting};
+use crate::telemetry::{emit_usage_event, schedule_posthog};
 use crate::ui::status_page_html;
 
 const SERVICE_NAME: &str = "solum-router";
-
-/// JWKS cache entry (per isolate). Refresh after TTL.
-struct JwksCache {
-    issuer: String,
-    fetched_ms: u64,
-    jwks: Jwks,
-}
-
-thread_local! {
-    static JWKS_CACHE: RefCell<Option<JwksCache>> = const { RefCell::new(None) };
-}
-
-const JWKS_TTL_MS: u64 = 60 * 60 * 1000; // 1 hour
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
@@ -144,46 +127,6 @@ async fn dispatch(
     }
 }
 
-/// Fire-and-forget Analytics Engine write. Errors are logged only.
-fn emit_usage_event(env: &Env, meta: &UsageMeta, status: u16, latency_ms: f64, tenant_raw: &str) {
-    let event = meta.to_event(status, latency_ms, tenant_raw);
-    write_usage_event(env, &event);
-}
-
-fn write_usage_event(env: &Env, event: &RouterUsageEvent) {
-    let dataset = match env.analytics_engine(ANALYTICS_BINDING) {
-        Ok(ds) => ds,
-        Err(err) => {
-            // Unbound in local/miniflare without AE — do not fail the request.
-            console_log!(
-                "analytics_engine: binding {} unavailable: {:?}",
-                ANALYTICS_BINDING,
-                err
-            );
-            return;
-        }
-    };
-
-    let fields = event.to_engine_fields();
-    let index = fields.index.as_str();
-    let result = AnalyticsEngineDataPointBuilder::new()
-        .indexes([index])
-        .blobs([
-            fields.blobs[0].as_str(),
-            fields.blobs[1].as_str(),
-            fields.blobs[2].as_str(),
-            fields.blobs[3].as_str(),
-            fields.blobs[4].as_str(),
-            fields.blobs[5].as_str(),
-        ])
-        .doubles(fields.doubles)
-        .write_to(&dataset);
-
-    if let Err(err) = result {
-        console_log!("analytics_engine: writeDataPoint failed: {:?}", err);
-    }
-}
-
 fn healthz() -> Result<Response> {
     Response::from_json(&serde_json::json!({ "status": "ok" }))
 }
@@ -223,182 +166,6 @@ fn ui_page(env: &Env) -> Result<Response> {
         &posthog_snippet,
     );
     Response::from_html(html)
-}
-
-fn secret_or_var(env: &Env, name: &str) -> String {
-    if let Ok(secret) = env.secret(name) {
-        let value = secret.to_string();
-        if !value.is_empty() {
-            return value;
-        }
-    }
-    env.var(name)
-        .ok()
-        .map(|v| v.to_string())
-        .unwrap_or_default()
-}
-
-/// Fire-and-forget PostHog `/capture/` via `wait_until` (never blocks the response).
-fn schedule_posthog(
-    ctx: &Context,
-    env: &Env,
-    distinct_raw: &str,
-    meta: &UsageMeta,
-    status: u16,
-    latency_ms: u64,
-) {
-    if !meta.route.starts_with("/v1/") {
-        return;
-    }
-    let disabled = secret_or_var(env, "POSTHOG_DISABLED");
-    if matches!(
-        disabled.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "yes" | "on"
-    ) {
-        return;
-    }
-    let api_key = secret_or_empty(env, "POSTHOG_API_KEY");
-    let host = secret_or_var(env, "POSTHOG_HOST");
-    let event = crate::posthog::RequestCompleted {
-        model: meta.model.clone(),
-        provider: meta.provider.clone(),
-        status,
-        stream: meta.stream,
-        failover: meta.failover,
-        latency_ms,
-        input_tokens: meta.prompt_tokens as u64,
-        output_tokens: meta.completion_tokens as u64,
-        cost_micros: meta.cost_micros as i64,
-        route: meta.route.clone(),
-    };
-    let Some(body) = crate::posthog::build_request_completed_body(&api_key, distinct_raw, &event)
-    else {
-        return;
-    };
-    let budget_body = if status == 402 {
-        Some(serde_json::json!({
-            "api_key": api_key,
-            "event": "budget_exceeded",
-            "distinct_id": crate::posthog::hash_distinct_id(distinct_raw),
-            "properties": {
-                "budget_micros": 0,
-                "model": event.model,
-            }
-        }))
-    } else {
-        None
-    };
-    let url = crate::posthog::capture_url(&host);
-    ctx.wait_until(async move {
-        let _ = posthog_post_json(&url, &body).await;
-        if let Some(budget) = budget_body {
-            let _ = posthog_post_json(&url, &budget).await;
-        }
-    });
-}
-
-async fn posthog_post_json(url: &str, body: &serde_json::Value) -> Result<()> {
-    let mut init = RequestInit::new();
-    init.with_method(Method::Post);
-    init.with_body(Some(serde_json::to_string(body)?.into()));
-    let mut req = Request::new_with_init(url, &init)?;
-    req.headers_mut()?.set("content-type", "application/json")?;
-    let _ = Fetch::Request(req).send().await;
-    Ok(())
-}
-
-fn secret_or_empty(env: &Env, name: &str) -> String {
-    env.secret(name)
-        .ok()
-        .map(|s| s.to_string())
-        .unwrap_or_default()
-}
-
-fn var_or_empty(env: &Env, name: &str) -> String {
-    env.var(name)
-        .ok()
-        .map(|v| v.to_string())
-        .unwrap_or_default()
-}
-
-fn access_denied(err: AccessError) -> Result<Response> {
-    Response::error(err.as_str(), 403)
-}
-
-fn access_config(env: &Env) -> Result<AccessConfig, AccessError> {
-    let team = var_or_empty(env, VAR_TEAM_DOMAIN);
-    let aud = var_or_empty(env, VAR_AUD);
-    // Also accept secrets if the operator stored them encrypted instead of vars.
-    let team = if team.is_empty() {
-        secret_or_empty(env, VAR_TEAM_DOMAIN)
-    } else {
-        team
-    };
-    let aud = if aud.is_empty() {
-        secret_or_empty(env, VAR_AUD)
-    } else {
-        aud
-    };
-    AccessConfig::from_parts(&team, &aud)
-}
-
-async fn require_access_jwt(req: &Request, env: &Env) -> Result<AccessIdentity, AccessError> {
-    let config = access_config(env)?;
-    let token = req
-        .headers()
-        .get(ACCESS_JWT_HEADER)
-        .map_err(|_| AccessError::MissingToken)?
-        .unwrap_or_default();
-    if token.trim().is_empty() {
-        return Err(AccessError::MissingToken);
-    }
-    let jwks = load_jwks(&config).await?;
-    let now = (Date::now().as_millis() / 1000) as u64;
-    jwks.verify(&token, &config, now)
-}
-
-async fn load_jwks(config: &AccessConfig) -> Result<Jwks, AccessError> {
-    let now_ms = Date::now().as_millis();
-    let cached = JWKS_CACHE.with(|c| {
-        c.borrow().as_ref().and_then(|entry| {
-            if entry.issuer == config.issuer
-                && now_ms.saturating_sub(entry.fetched_ms) < JWKS_TTL_MS
-            {
-                Some(entry.jwks.clone())
-            } else {
-                None
-            }
-        })
-    });
-    if let Some(jwks) = cached {
-        return Ok(jwks);
-    }
-
-    let url = config.certs_url();
-    let mut resp =
-        Fetch::Url(Url::parse(&url).map_err(|e| AccessError::Jwks(format!("bad certs url: {e}")))?)
-            .send()
-            .await
-            .map_err(|e| AccessError::Jwks(format!("jwks fetch failed: {e}")))?;
-    if resp.status_code() < 200 || resp.status_code() >= 300 {
-        return Err(AccessError::Jwks(format!(
-            "jwks http {}",
-            resp.status_code()
-        )));
-    }
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| AccessError::Jwks(format!("jwks body: {e}")))?;
-    let jwks = Jwks::parse(&body)?;
-    JWKS_CACHE.with(|c| {
-        *c.borrow_mut() = Some(JwksCache {
-            issuer: config.issuer.clone(),
-            fetched_ms: now_ms,
-            jwks: jwks.clone(),
-        });
-    });
-    Ok(jwks)
 }
 
 /// Auth for routing / provider proxy surfaces.

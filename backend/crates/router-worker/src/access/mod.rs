@@ -3,6 +3,11 @@
 //! Pure Rust RS256 checks against a JWKS document. Used by the Worker to
 //! gate `/ui` and `/admin*` behind `Cf-Access-Jwt-Assertion`. Team domain and
 //! AUD are never hardcoded — callers pass them from Worker vars.
+//!
+//! Env-bound JWKS fetch / HTTP gate lives in [`gate`] (wasm32 only).
+
+#[cfg(target_arch = "wasm32")]
+pub mod gate;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
