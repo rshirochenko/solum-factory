@@ -827,6 +827,35 @@ fn byok_from_headers_trims_and_rejects_blank() {
     assert_eq!(byok_from_headers(&headers), Some("sk-live"));
 }
 
+/// Kill `==`→`!=` in `estimate_stream_cost_micros` provider match.
+///
+/// Happy-path SSE cost asserts are not enough: concentrate bindings share the
+/// same USD rates as the primary provider, so `!=` can still pick a same-priced
+/// sibling. An unbound provider must yield zero (not "any other binding").
+#[test]
+fn estimate_stream_cost_micros_requires_exact_provider_match() {
+    let usage = router_sse::StreamUsage {
+        input_tokens: 9,
+        output_tokens: 2,
+        cached_tokens: 0,
+    };
+    // gpt-4.1-mini @ openai: $0.40/$1.60 per 1M → 4 + 3 = 7 micros.
+    assert_eq!(
+        estimate_stream_cost_micros("gpt-4.1-mini", "openai", &usage),
+        7
+    );
+    // Unbound provider: must be 0. With `==` flipped to `!=`, find would return
+    // openai/concentrate and produce a non-zero cost.
+    assert_eq!(
+        estimate_stream_cost_micros("gpt-4.1-mini", "anthropic", &usage),
+        0
+    );
+    assert_eq!(
+        estimate_stream_cost_micros("no-such-model", "openai", &usage),
+        0
+    );
+}
+
 #[tokio::test]
 async fn deep_nesting_and_duplicate_keys_return_400_without_upstream() {
     let env = test_env().await;
