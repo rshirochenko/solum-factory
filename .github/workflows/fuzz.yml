@@ -58,7 +58,14 @@ jobs:
           shared-key: fuzz-smoke
 
       - name: Install C++ toolchain (libFuzzer)
-        run: sudo apt-get update && sudo apt-get install -y g++ build-essential
+        run: |
+          set -euo pipefail
+          # ubuntu-latest images sometimes ship a microsoft-prod list that 403s and
+          # aborts `apt-get update` before g++ can install (unrelated to fuzz targets).
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+            /etc/apt/sources.list.d/microsoft*.list || true
+          sudo apt-get update
+          sudo apt-get install -y g++ build-essential
 
       - name: Install cargo-fuzz (--locked)
         run: cargo install cargo-fuzz --locked
@@ -120,7 +127,14 @@ jobs:
           shared-key: fuzz-nightly-${{ matrix.target }}
 
       - name: Install C++ toolchain (libFuzzer)
-        run: sudo apt-get update && sudo apt-get install -y g++ build-essential
+        run: |
+          set -euo pipefail
+          # ubuntu-latest images sometimes ship a microsoft-prod list that 403s and
+          # aborts `apt-get update` before g++ can install (unrelated to fuzz targets).
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+            /etc/apt/sources.list.d/microsoft*.list || true
+          sudo apt-get update
+          sudo apt-get install -y g++ build-essential
 
       - name: Install cargo-fuzz (--locked)
         run: cargo install cargo-fuzz --locked

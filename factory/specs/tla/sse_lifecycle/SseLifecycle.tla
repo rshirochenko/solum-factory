@@ -4,13 +4,13 @@
  *
  * Mirrors:
  *   PassthroughForwarder::{observe,finish,note_frame}
- *                                  — backend/crates/router-sse/src/forward.rs
+ *                                  — backend/crates/router-sse/src/forward/
  *   passthrough_byte_stream / translate_byte_stream / with_idle_timeout
  *                                  — backend/crates/router-api/src/proxy.rs
  *   ProviderByteStream Drop cancels upstream body
  *                                  — backend/crates/router-providers/src/stream.rs
  *   map_upstream_stream finish-on-EOF
- *                                  — backend/crates/router-sse/src/forward.rs
+ *                                  — backend/crates/router-sse/src/forward/
  *
  * Atomicity: each observed chunk, disconnect, idle timeout, or clean EOF is
  * one step. Drop of the downstream stream drops `inner` in the same step
@@ -66,7 +66,7 @@ Init ==
   /\ ended = FALSE
   /\ endReason = ""
 
-\* PassthroughForwarder::observe + note_frame (forward.rs ~62–106)
+\* PassthroughForwarder::observe + note_frame (forward/forwarder.rs)
 ObserveFrame ==
   /\ ~ended
   /\ client = "connected"
@@ -79,7 +79,7 @@ ObserveFrame ==
   /\ UNCHANGED <<upstream, client, records, ended, endReason>>
 
 \* Clean upstream EOF → PassthroughForwarder::finish (translate path) /
-\* stream None (forward.rs finish / map_upstream_stream eof)
+\* stream None (forward/forwarder.rs finish / forward/stream.rs map_upstream_stream eof)
 CleanEof ==
   /\ ~ended
   /\ client = "connected"
