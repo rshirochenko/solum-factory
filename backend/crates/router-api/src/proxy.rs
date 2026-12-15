@@ -883,7 +883,7 @@ fn emit_nonstream_completed(
     );
 }
 
-fn byok_from_headers(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn byok_from_headers(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(&X_ROUTER_BYOK_KEY)
         .and_then(|v| v.to_str().ok())
@@ -1129,6 +1129,8 @@ mod tests {
             providers,
             telemetry: Some(telemetry_dyn),
             analytics: Arc::new(router_analytics::NoopEmitter),
+            excluded_providers: Default::default(),
+            gateway_providers: Default::default(),
         };
 
         TestEnv {

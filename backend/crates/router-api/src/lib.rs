@@ -1,8 +1,10 @@
 //! Axum HTTP route modules for the Weave Router.
 
 pub mod analytics;
+pub mod count_tokens;
 pub mod health;
 pub mod model_passthrough;
+pub mod models;
 pub mod proxy;
 pub mod responses;
 pub mod route;

@@ -261,6 +261,45 @@ impl ProviderRegistry {
             ))),
         }
     }
+
+    /// Whether an Anthropic credential is reachable (config key or BYOK override).
+    pub fn anthropic_credential_reachable(&self, byok_override: Option<&str>) -> bool {
+        self.resolve_api_key("anthropic", byok_override).is_ok() && self.anthropic.is_some()
+    }
+
+    /// `POST /v1/messages/count_tokens` via the Anthropic client.
+    pub async fn count_tokens(
+        &self,
+        body: &[u8],
+        byok_override: Option<&str>,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let api_key = self.resolve_api_key("anthropic", byok_override)?;
+        let client = self
+            .anthropic
+            .as_ref()
+            .ok_or_else(|| ProviderError::NotConfigured("anthropic client".into()))?;
+        client.count_tokens(body, &api_key).await
+    }
+
+    /// Anthropic HTTP passthrough (models listing / model lookup).
+    pub async fn anthropic_passthrough(
+        &self,
+        method: http::Method,
+        path: &str,
+        raw_path: Option<&str>,
+        query: Option<&str>,
+        body: Option<&[u8]>,
+        byok_override: Option<&str>,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let api_key = self.resolve_api_key("anthropic", byok_override)?;
+        let client = self
+            .anthropic
+            .as_ref()
+            .ok_or_else(|| ProviderError::NotConfigured("anthropic client".into()))?;
+        client
+            .passthrough(method, path, raw_path, query, body, &api_key)
+            .await
+    }
 }
 
 /// Native request payload for [`ProviderRegistry::complete`].

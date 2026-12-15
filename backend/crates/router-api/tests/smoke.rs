@@ -70,6 +70,8 @@ async fn smoke_env() -> SmokeEnv {
         providers,
         telemetry: Some(telemetry_dyn),
         analytics: std::sync::Arc::new(router_analytics::NoopEmitter),
+        excluded_providers: Default::default(),
+        gateway_providers: Default::default(),
     };
 
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x11; 32]));

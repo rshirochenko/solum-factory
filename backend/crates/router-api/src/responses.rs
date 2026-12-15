@@ -728,6 +728,8 @@ mod tests {
             providers,
             telemetry: None,
             analytics: Arc::new(router_analytics::NoopEmitter),
+            excluded_providers: Default::default(),
+            gateway_providers: Default::default(),
         };
 
         TestEnv {

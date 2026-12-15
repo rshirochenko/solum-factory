@@ -219,6 +219,8 @@ async fn openapi_live_route_and_strategies_responses_match_schema() {
         providers,
         telemetry: Some(telemetry),
         analytics: std::sync::Arc::new(router_analytics::NoopEmitter),
+        excluded_providers: Default::default(),
+        gateway_providers: Default::default(),
     };
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&[0x44; 32]));
     let app = build_app(
