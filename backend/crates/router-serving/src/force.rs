@@ -94,6 +94,7 @@ pub fn resolve_force_model(
             candidate_models: turn.request.candidates.models.clone(),
             classifier_predicted_label: None,
             classifier_probabilities: None,
+            escalation: None,
         }),
     }))
 }

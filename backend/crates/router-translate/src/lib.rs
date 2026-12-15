@@ -21,6 +21,7 @@ pub mod openai;
 pub mod request;
 pub mod response;
 pub mod responses_badge_strip;
+pub mod responses_writer;
 pub mod stream;
 pub mod strictify;
 pub mod tool_choice;
@@ -73,6 +74,7 @@ pub use responses_badge_strip::{
     strip_feedback_footer_from_responses_input, strip_routing_badge_from_responses_input,
     TranslateStripError,
 };
+pub use responses_writer::{ResponsesNoticeState, ResponsesWriterState};
 pub use stream::{
     anthropic_event_to_openai_chunks, openai_chunk_to_anthropic_events, AnthropicStreamDelta,
     AnthropicStreamEvent, AnthropicToOpenAiStreamState, OpenAiToAnthropicStreamState,

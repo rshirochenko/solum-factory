@@ -30,6 +30,8 @@ pub struct SessionPin {
     pub pinned_until: DateTime<Utc>,
     pub first_pinned_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
+    /// Preserved across escalated pin refresh (upstream `LastInputTokens`).
+    pub last_input_tokens: i32,
     pub last_output_tokens: i32,
     pub last_served_model: ModelId,
     pub has_ever_switched: bool,
@@ -70,6 +72,7 @@ impl SessionPin {
             pinned_until: input.now + input.ttl,
             first_pinned_at: input.now,
             last_seen_at: input.now,
+            last_input_tokens: 0,
             last_output_tokens: 0,
             last_served_model: model,
             has_ever_switched: false,

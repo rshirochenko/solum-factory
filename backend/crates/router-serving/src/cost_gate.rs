@@ -133,6 +133,7 @@ pub fn apply_cost_gate(
                 candidate_models: models.clone(),
                 classifier_predicted_label: None,
                 classifier_probabilities: None,
+                escalation: None,
             }),
         })
     } else {

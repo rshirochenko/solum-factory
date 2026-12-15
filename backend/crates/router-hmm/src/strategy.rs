@@ -184,6 +184,7 @@ fn force_model_decision(
             candidate_models: req.candidates.models.clone(),
             classifier_predicted_label: None,
             classifier_probabilities: None,
+            escalation: None,
         }),
     }))
 }
@@ -217,6 +218,7 @@ fn pin_fallback(req: &Request) -> Option<Decision> {
             candidate_models: req.candidates.models.clone(),
             classifier_predicted_label: None,
             classifier_probabilities: None,
+            escalation: None,
         }),
     })
 }
@@ -250,6 +252,7 @@ fn baseline_fallback(
                             candidate_models: req.candidates.models.clone(),
                             classifier_predicted_label: None,
                             classifier_probabilities: None,
+                            escalation: None,
                         }),
                     });
                 }
@@ -298,6 +301,7 @@ fn baseline_fallback(
             candidate_models: req.candidates.models.clone(),
             classifier_predicted_label: None,
             classifier_probabilities: None,
+            escalation: None,
         }),
     })
 }
@@ -326,6 +330,7 @@ fn decision_from_arm(
             candidate_models: candidate_models.to_vec(),
             classifier_predicted_label: Some(predicted.to_string()),
             classifier_probabilities: Some(soft_ordinal_probs(facts)),
+            escalation: None,
         }),
     }
 }

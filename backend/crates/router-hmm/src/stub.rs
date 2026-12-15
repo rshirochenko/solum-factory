@@ -80,6 +80,7 @@ fn force_model_decision(
             candidate_models: req.candidates.models.clone(),
             classifier_predicted_label: None,
             classifier_probabilities: None,
+            escalation: None,
         }),
     }))
 }
@@ -110,6 +111,7 @@ fn pick_baseline(
                         candidate_models: req.candidates.models.clone(),
                         classifier_predicted_label: None,
                         classifier_probabilities: None,
+                        escalation: None,
                     }),
                 });
             }
@@ -154,6 +156,7 @@ fn pick_baseline(
             candidate_models: req.candidates.models.clone(),
             classifier_predicted_label: None,
             classifier_probabilities: None,
+            escalation: None,
         }),
     })
 }

@@ -50,6 +50,7 @@ impl SessionPinStore for PostgresSessionPinStore {
               pinned_until,
               first_pinned_at,
               last_seen_at,
+              last_input_tokens,
               last_output_tokens,
               last_served_model,
               has_ever_switched,
@@ -86,13 +87,15 @@ impl SessionPinStore for PostgresSessionPinStore {
               pinned_until,
               first_pinned_at,
               last_seen_at,
+              last_input_tokens,
+              last_output_tokens,
               last_served_model,
               has_ever_switched,
               paired_provider,
               paired_model
             ) VALUES (
               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-              $11, $12, $13, $14, $15, $16, $17
+              $11, $12, $13, $14, $15, $16, $17, $18, $19
             )
             ON CONFLICT (session_key, role) DO UPDATE SET
               installation_id = EXCLUDED.installation_id,
@@ -105,6 +108,8 @@ impl SessionPinStore for PostgresSessionPinStore {
               turn_count = EXCLUDED.turn_count,
               pinned_until = EXCLUDED.pinned_until,
               last_seen_at = EXCLUDED.last_seen_at,
+              last_input_tokens = EXCLUDED.last_input_tokens,
+              last_output_tokens = EXCLUDED.last_output_tokens,
               last_served_model = EXCLUDED.last_served_model,
               has_ever_switched = EXCLUDED.has_ever_switched,
               paired_provider = EXCLUDED.paired_provider,
@@ -124,6 +129,8 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(utc_to_naive(pin.pinned_until))
         .bind(utc_to_naive(pin.first_pinned_at))
         .bind(utc_to_naive(pin.last_seen_at))
+        .bind(pin.last_input_tokens)
+        .bind(pin.last_output_tokens)
         .bind(pin.last_served_model.as_str())
         .bind(pin.has_ever_switched)
         .bind(pin.paired_provider.as_str())
@@ -154,14 +161,16 @@ impl SessionPinStore for PostgresSessionPinStore {
               turn_count = $10,
               pinned_until = $11,
               last_seen_at = $12,
-              last_served_model = $13,
-              has_ever_switched = $14,
-              paired_provider = $15,
-              paired_model = $16
+              last_input_tokens = $13,
+              last_output_tokens = $14,
+              last_served_model = $15,
+              has_ever_switched = $16,
+              paired_provider = $17,
+              paired_model = $18
             WHERE session_key = $1
               AND role = $2
-              AND turn_count = $17
-              AND first_pinned_at = $18
+              AND turn_count = $19
+              AND first_pinned_at = $20
             "#,
         )
         .bind(pin.session_key.as_slice())
@@ -176,6 +185,8 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(pin.turn_count)
         .bind(utc_to_naive(pin.pinned_until))
         .bind(utc_to_naive(pin.last_seen_at))
+        .bind(pin.last_input_tokens)
+        .bind(pin.last_output_tokens)
         .bind(pin.last_served_model.as_str())
         .bind(pin.has_ever_switched)
         .bind(pin.paired_provider.as_str())
@@ -210,13 +221,15 @@ impl SessionPinStore for PostgresSessionPinStore {
               pinned_until,
               first_pinned_at,
               last_seen_at,
+              last_input_tokens,
+              last_output_tokens,
               last_served_model,
               has_ever_switched,
               paired_provider,
               paired_model
             ) VALUES (
               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-              $11, $12, $13, $14, $15, $16, $17
+              $11, $12, $13, $14, $15, $16, $17, $18, $19
             )
             ON CONFLICT (session_key, role) DO UPDATE SET
               installation_id = EXCLUDED.installation_id,
@@ -230,11 +243,13 @@ impl SessionPinStore for PostgresSessionPinStore {
               pinned_until = EXCLUDED.pinned_until,
               first_pinned_at = EXCLUDED.first_pinned_at,
               last_seen_at = EXCLUDED.last_seen_at,
+              last_input_tokens = EXCLUDED.last_input_tokens,
+              last_output_tokens = EXCLUDED.last_output_tokens,
               last_served_model = EXCLUDED.last_served_model,
               has_ever_switched = EXCLUDED.has_ever_switched,
               paired_provider = EXCLUDED.paired_provider,
               paired_model = EXCLUDED.paired_model
-            WHERE router.session_pins.pinned_until <= $18
+            WHERE router.session_pins.pinned_until <= $20
             "#,
         )
         .bind(pin.session_key.as_slice())
@@ -250,6 +265,8 @@ impl SessionPinStore for PostgresSessionPinStore {
         .bind(utc_to_naive(pin.pinned_until))
         .bind(utc_to_naive(pin.first_pinned_at))
         .bind(utc_to_naive(pin.last_seen_at))
+        .bind(pin.last_input_tokens)
+        .bind(pin.last_output_tokens)
         .bind(pin.last_served_model.as_str())
         .bind(pin.has_ever_switched)
         .bind(pin.paired_provider.as_str())
@@ -410,6 +427,7 @@ struct SessionPinRow {
     pinned_until: NaiveDateTime,
     first_pinned_at: NaiveDateTime,
     last_seen_at: NaiveDateTime,
+    last_input_tokens: i32,
     last_output_tokens: i32,
     last_served_model: String,
     has_ever_switched: bool,
@@ -436,6 +454,7 @@ impl SessionPinRow {
             pinned_until: naive_to_utc(self.pinned_until),
             first_pinned_at: naive_to_utc(self.first_pinned_at),
             last_seen_at: naive_to_utc(self.last_seen_at),
+            last_input_tokens: self.last_input_tokens,
             last_output_tokens: self.last_output_tokens,
             last_served_model: self.last_served_model.into(),
             has_ever_switched: self.has_ever_switched,

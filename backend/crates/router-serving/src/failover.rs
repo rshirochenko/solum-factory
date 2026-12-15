@@ -354,6 +354,7 @@ pub fn build_failover_plan(
                 candidate_models: candidate_models.to_vec(),
                 classifier_predicted_label: None,
                 classifier_probabilities: None,
+                escalation: None,
             }),
         };
         if binding.provider == primary.provider {
@@ -382,6 +383,7 @@ pub fn build_failover_plan(
                 candidate_models: candidate_models.to_vec(),
                 classifier_predicted_label: None,
                 classifier_probabilities: None,
+                escalation: None,
             }),
         })
     });

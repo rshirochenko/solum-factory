@@ -211,6 +211,7 @@ mod tests {
             pinned_until: Utc::now(),
             first_pinned_at: Utc::now(),
             last_seen_at: Utc::now(),
+            last_input_tokens: 0,
             last_output_tokens: 0,
             last_served_model: ModelId::new("claude-haiku-4-5"),
             has_ever_switched: false,
