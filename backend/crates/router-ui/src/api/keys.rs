@@ -1,12 +1,12 @@
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::Json;
 use router_analytics::{hash_distinct_id, AnalyticsEvent, ApiKeyCreatedProps};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::UiError;
-use crate::session::require_admin;
+use crate::session::{require_admin, require_admin_mutation};
 use crate::state::AdminUiState;
 use crate::store::{ApiKeyView, CreatedApiKey};
 
@@ -25,10 +25,11 @@ pub(crate) async fn list_keys(
 
 pub(crate) async fn create_key(
     State(state): State<AdminUiState>,
+    method: Method,
     headers: HeaderMap,
     Json(body): Json<CreateKeyRequest>,
 ) -> Result<(StatusCode, Json<CreatedApiKey>), UiError> {
-    require_admin(&state.admin_auth, &headers)?;
+    require_admin_mutation(&state.admin_auth, &method, &headers)?;
     let created = state.store.create_key(body.name).await?;
     state.analytics.emit(AnalyticsEvent::api_key_created(
         hash_distinct_id(&state.installation_external_id),
@@ -42,10 +43,11 @@ pub(crate) async fn create_key(
 
 pub(crate) async fn revoke_key(
     State(state): State<AdminUiState>,
+    method: Method,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<Value>), UiError> {
-    require_admin(&state.admin_auth, &headers)?;
+    require_admin_mutation(&state.admin_auth, &method, &headers)?;
     state.store.revoke_key(&id).await?;
     Ok((StatusCode::OK, Json(json!({ "ok": true, "id": id }))))
 }

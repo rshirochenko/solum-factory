@@ -16,6 +16,9 @@ pub enum AuthError {
     #[error("admin session invalid")]
     AdminSessionInvalid,
 
+    #[error("admin login rate limited")]
+    AdminLoginRateLimited,
+
     #[error("encryption error: {0}")]
     Encryption(String),
 
@@ -32,6 +35,7 @@ impl IntoResponse for AuthError {
             Self::Unauthorized | Self::AdminSessionInvalid => {
                 (StatusCode::UNAUTHORIZED, "invalid_key")
             }
+            Self::AdminLoginRateLimited => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
             Self::AdminPasswordNotConfigured => {
                 (StatusCode::SERVICE_UNAVAILABLE, "admin_login_disabled")
             }

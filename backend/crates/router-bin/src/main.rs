@@ -157,10 +157,15 @@ async fn run(config: Config) -> Result<()> {
 
     let app = build_app(state, admin).layer(TraceLayer::new_for_http());
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server error")?;
+    // ConnectInfo so admin login lockout keys on the immediate TCP peer
+    // (never X-Forwarded-For), matching upstream remotePeerIP behaviour.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server error")?;
 
     info!("router shut down cleanly");
     Ok(())

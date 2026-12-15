@@ -1,6 +1,8 @@
 //! Admin password verification and signed session cookies.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -25,6 +27,14 @@ pub const ADMIN_INSTALLATION_EXTERNAL_ID: &str = "__router_admin__";
 /// Display name for the seed / dashboard installation.
 pub const ADMIN_INSTALLATION_NAME: &str = "Dashboard";
 
+/// Max failed admin login attempts per peer IP before lockout (upstream).
+pub const ADMIN_LOGIN_MAX_FAILURES: u32 = 5;
+
+/// How long failed-login counters stick per peer IP (upstream).
+pub const ADMIN_LOGIN_FAILURE_TTL: Duration = Duration::from_secs(5 * 60);
+
+const ADMIN_LOGIN_FAILURE_CAPACITY: usize = 1024;
+
 const ADMIN_SESSION_LABEL: &[u8] = b"router-admin-session-v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -41,11 +51,63 @@ pub struct AdminPrincipal {
     pub expires_at_unix: i64,
 }
 
+#[derive(Debug, Clone)]
+struct FailureEntry {
+    count: u32,
+    expires_at: Instant,
+}
+
+#[derive(Debug, Default)]
+struct LoginFailureTracker {
+    entries: HashMap<String, FailureEntry>,
+}
+
+impl LoginFailureTracker {
+    fn failure_count(&mut self, ip: &str, now: Instant) -> u32 {
+        match self.entries.get(ip) {
+            Some(entry) if entry.expires_at > now => entry.count,
+            Some(_) => {
+                self.entries.remove(ip);
+                0
+            }
+            None => 0,
+        }
+    }
+
+    fn record_failure(&mut self, ip: &str, now: Instant) {
+        self.evict_expired(now);
+        if self.entries.len() >= ADMIN_LOGIN_FAILURE_CAPACITY && !self.entries.contains_key(ip) {
+            // Bound memory: drop an arbitrary entry when at capacity.
+            if let Some(victim) = self.entries.keys().next().cloned() {
+                self.entries.remove(&victim);
+            }
+        }
+        let count = self.failure_count(ip, now).saturating_add(1);
+        self.entries.insert(
+            ip.to_string(),
+            FailureEntry {
+                count,
+                expires_at: now + ADMIN_LOGIN_FAILURE_TTL,
+            },
+        );
+    }
+
+    fn clear(&mut self, ip: &str) {
+        self.entries.remove(ip);
+    }
+
+    fn evict_expired(&mut self, now: Instant) {
+        self.entries.retain(|_, entry| entry.expires_at > now);
+    }
+}
+
 /// HMAC-signed admin session helper derived from `ROUTER_ADMIN_PASSWORD`.
 #[derive(Debug, Clone)]
 pub struct AdminAuth {
     /// Fixed-length HMAC key; plaintext password is not retained.
     session_key: [u8; 32],
+    /// Per-peer login failure counters (shared across clones).
+    login_failures: Arc<Mutex<LoginFailureTracker>>,
 }
 
 impl AdminAuth {
@@ -57,6 +119,7 @@ impl AdminAuth {
         }
         Ok(Self {
             session_key: derive_session_key(password)?,
+            login_failures: Arc::new(Mutex::new(LoginFailureTracker::default())),
         })
     }
 
@@ -68,6 +131,41 @@ impl AdminAuth {
             Ok(())
         } else {
             Err(AuthError::AdminSessionInvalid)
+        }
+    }
+
+    /// Verify the admin password while honouring a per-peer IP lockout.
+    ///
+    /// The lockout check, password verification, and failure counter update run
+    /// under a single mutex so concurrent guesses cannot race past
+    /// [`ADMIN_LOGIN_MAX_FAILURES`]. Empty `remote_ip` skips rate limiting
+    /// (matching upstream when the peer address is unavailable).
+    pub fn verify_password_from_ip(
+        &self,
+        remote_ip: &str,
+        password: &str,
+    ) -> Result<(), AuthError> {
+        let Ok(mut guard) = self.login_failures.lock() else {
+            return Err(AuthError::Failed("admin login lock poisoned".into()));
+        };
+        let now = Instant::now();
+        if !remote_ip.is_empty() && guard.failure_count(remote_ip, now) >= ADMIN_LOGIN_MAX_FAILURES
+        {
+            return Err(AuthError::AdminLoginRateLimited);
+        }
+        match self.verify_password(password) {
+            Ok(()) => {
+                if !remote_ip.is_empty() {
+                    guard.clear(remote_ip);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                if !remote_ip.is_empty() && matches!(err, AuthError::AdminSessionInvalid) {
+                    guard.record_failure(remote_ip, now);
+                }
+                Err(err)
+            }
         }
     }
 
@@ -164,6 +262,8 @@ fn now_unix() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::thread;
 
     #[test]
     fn password_round_trip_constant_time_path() {
@@ -256,5 +356,92 @@ mod tests {
             auth.verify_session_at("nosplit", 1_700_000_000),
             Err(AuthError::AdminSessionInvalid)
         ));
+    }
+
+    #[test]
+    fn verify_password_from_ip_locks_out_after_max_failures() {
+        let auth = AdminAuth::new("secret").unwrap();
+        let ip = "203.0.113.10";
+        for _ in 0..ADMIN_LOGIN_MAX_FAILURES {
+            assert!(matches!(
+                auth.verify_password_from_ip(ip, "wrong"),
+                Err(AuthError::AdminSessionInvalid)
+            ));
+        }
+        assert!(matches!(
+            auth.verify_password_from_ip(ip, "wrong"),
+            Err(AuthError::AdminLoginRateLimited)
+        ));
+        assert!(matches!(
+            auth.verify_password_from_ip(ip, "secret"),
+            Err(AuthError::AdminLoginRateLimited)
+        ));
+    }
+
+    #[test]
+    fn verify_password_from_ip_success_clears_failures() {
+        let auth = AdminAuth::new("secret").unwrap();
+        let ip = "203.0.113.11";
+        assert!(matches!(
+            auth.verify_password_from_ip(ip, "wrong"),
+            Err(AuthError::AdminSessionInvalid)
+        ));
+        assert!(auth.verify_password_from_ip(ip, "secret").is_ok());
+        // After a success, the counter resets and another wrong guess is allowed.
+        assert!(matches!(
+            auth.verify_password_from_ip(ip, "wrong"),
+            Err(AuthError::AdminSessionInvalid)
+        ));
+    }
+
+    #[test]
+    fn verify_password_from_ip_parallel_guesses_honour_lockout() {
+        let auth = AdminAuth::new("secret").unwrap();
+        let ip = "203.0.113.12";
+        const GOROUTINES: u32 = 200;
+
+        let start = Arc::new(std::sync::Barrier::new(GOROUTINES as usize));
+        let invalid = Arc::new(AtomicU32::new(0));
+        let rate_limited = Arc::new(AtomicU32::new(0));
+        let other = Arc::new(AtomicU32::new(0));
+
+        let mut handles = Vec::with_capacity(GOROUTINES as usize);
+        for _ in 0..GOROUTINES {
+            let auth = auth.clone();
+            let start = Arc::clone(&start);
+            let invalid = Arc::clone(&invalid);
+            let rate_limited = Arc::clone(&rate_limited);
+            let other = Arc::clone(&other);
+            handles.push(thread::spawn(move || {
+                start.wait();
+                match auth.verify_password_from_ip(ip, "wrong-password") {
+                    Err(AuthError::AdminSessionInvalid) => {
+                        invalid.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(AuthError::AdminLoginRateLimited) => {
+                        rate_limited.fetch_add(1, Ordering::Relaxed);
+                    }
+                    _ => {
+                        other.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().expect("thread");
+        }
+
+        assert_eq!(
+            invalid.load(Ordering::Relaxed),
+            ADMIN_LOGIN_MAX_FAILURES,
+            "exactly ADMIN_LOGIN_MAX_FAILURES guesses may be evaluated"
+        );
+        assert_eq!(
+            rate_limited.load(Ordering::Relaxed),
+            GOROUTINES - ADMIN_LOGIN_MAX_FAILURES,
+            "remaining guesses must be rate limited"
+        );
+        assert_eq!(other.load(Ordering::Relaxed), 0, "no unexpected errors");
     }
 }

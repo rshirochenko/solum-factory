@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::Json;
 use chrono::Utc;
 use router_auth::byok_fingerprint;
@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::UiError;
-use crate::session::require_admin;
+use crate::session::{require_admin, require_admin_mutation};
 use crate::state::AdminUiState;
 use crate::store::{ByokRecord, ByokView};
 
@@ -26,11 +26,12 @@ pub(crate) async fn list_byok(
 
 pub(crate) async fn upsert_byok(
     State(state): State<AdminUiState>,
+    method: Method,
     headers: HeaderMap,
     Path(provider): Path<String>,
     Json(body): Json<UpsertByokRequest>,
 ) -> Result<(StatusCode, Json<ByokView>), UiError> {
-    require_admin(&state.admin_auth, &headers)?;
+    require_admin_mutation(&state.admin_auth, &method, &headers)?;
 
     let provider = provider.trim().to_ascii_lowercase();
     if provider.is_empty() {
@@ -62,10 +63,11 @@ pub(crate) async fn upsert_byok(
 
 pub(crate) async fn delete_byok(
     State(state): State<AdminUiState>,
+    method: Method,
     headers: HeaderMap,
     Path(provider): Path<String>,
 ) -> Result<(StatusCode, Json<Value>), UiError> {
-    require_admin(&state.admin_auth, &headers)?;
+    require_admin_mutation(&state.admin_auth, &method, &headers)?;
     let provider = provider.trim().to_ascii_lowercase();
     state.store.delete_byok(&provider).await?;
     Ok((
