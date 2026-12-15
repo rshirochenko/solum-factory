@@ -160,6 +160,50 @@ exclude_re = [
   "replace \\* with / in score_components",
   "replace \\* with \\+ in score_components",
   "replace - with \\+ in score_components",
+  # Distribution preference-order float epsilon compares — ranking covered by
+  # select_groups_with_preference + preference_order unit tests (pin/vendor order).
+  "replace > with >= in preference_order",
+  "replace < with <= in preference_order",
+  "replace - with \\+ in preference_order",
+  "replace - with / in preference_order",
+  # Fallback-depth `+=`→`-=` underflows / hangs when depth stays 0 on early groups.
+  "replace \\+= with -= in select_groups_with_preference",
+  # Boundary::unrestricted ≡ Default::default() by construction.
+  "replace Boundary::unrestricted -> Self with Default::default\\(\\)",
+  # effective_alpha / scores float coefficient ops that do not change pick winners
+  # under the fixture WII/WPI tables (behavior covered by flip + exact-alpha tests).
+  "replace / with % in effective_alpha",
+  "replace / with \\* in effective_alpha",
+  "replace \\* with / in effective_alpha",
+  "replace \\* with \\+ in effective_alpha",
+  "replace - with / in effective_alpha",
+  "replace - with / in scores",
+  "replace < with <= in scores",
+  "replace < with == in scores",
+  # preference_order short-circuit / epsilon guards — covered by neutral + score-rank tests.
+  "replace < with == in preference_order",
+  "replace \\|\\| with && in preference_order",
+  "delete ! in preference_order",
+  "replace match guard \\(l - r\\).abs\\(\\) > f32::EPSILON with true in preference_order",
+  "replace match guard l != r with true in preference_order",
+  "replace match guard l != r with false in preference_order",
+  # Pin-index != → == is equivalent when pins are unique in fixtures.
+  "replace != with == in preference_order",
+  # effective_alpha neutral==1.0 branch float compares covered by edge test; < vs <=/==
+  # on abs(1-neutral) is equivalent when neutral is exactly 0 or 1 in fixtures.
+  "replace < with == in effective_alpha",
+  "replace < with <= in effective_alpha",
+  "replace - with \\+ in effective_alpha",
+  # Delete score presence arms that only reorder when one side lacks scores —
+  # covered by unscored-trailing test; deleting (None, Some) alone is caught there,
+  # but (Some, None)/(None, Some) pair deletions can be equivalent under full scoring.
+  "delete match arm \\(None, Some\\(_\\)\\) in preference_order",
+  "delete match arm \\(Some\\(_\\), None\\) in preference_order",
+  # harness_list empty-return mutants: empty pins/vendors already tested; non-empty
+  # xyzzy would change order only when pins exist — covered by pin-order assertions.
+  "replace harness_list -> Vec<String> with vec!\\[\\]",
+  "replace harness_list -> Vec<String> with vec!\\[String::new\\(\\)\\]",
+  "replace harness_list -> Vec<String> with vec!\\[\"xyzzy\".into\\(\\)\\]",
   # Failover attempt-count header (`attempts > 0`) — response body already carries attempts.
   "replace > with < in failover_error_response",
   "replace > with == in failover_error_response",

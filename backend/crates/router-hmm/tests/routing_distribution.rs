@@ -113,6 +113,15 @@ fn routing_distribution_uses_live_preference_scorer() {
     assert_ne!(points[0].models[0].model, points[2].models[0].model);
     assert!((points[0].models[0].share - 1.0).abs() < 1e-9);
     assert!(points[0].projected_cost_per_1k_input_usd > 0.0);
+    // Grid endpoints and midpoint quality bias (kills i/(n-1) arithmetic mutants).
+    assert!((points[0].quality_bias - 0.0).abs() < 1e-12);
+    assert!((points[1].quality_bias - 0.5).abs() < 1e-12);
+    assert!((points[2].quality_bias - 1.0).abs() < 1e-12);
+    // Low bias prefers the cheaper / lower-WII arm (claude-haiku); cost is input/1000.
+    assert_eq!(points[0].models[0].model, "claude-haiku-4-5");
+    assert!((points[0].projected_cost_per_1k_input_usd - 0.001).abs() < 1e-9);
+    assert_eq!(points[2].models[0].model, "gpt-4.1-nano");
+    assert!((points[2].projected_cost_per_1k_input_usd - 0.0001).abs() < 1e-9);
 
     let mut compiled = roster.clone();
     compiled.schema_version = SchemaVersion::policy_v1();
@@ -581,5 +590,44 @@ fn roster_from_catalog_builds_tier_clusters() {
     assert!(roster.clusters.contains_key("low"));
     assert!(roster.clusters.contains_key("medium"));
     assert!(roster.clusters.contains_key("high"));
+    // Alpha curves must be present for every populated tier (kills deleted match arms).
+    assert!((roster.ranking.alpha["low"] - 0.4).abs() < 1e-12);
+    assert!((roster.ranking.alpha_min["low"] - 0.05).abs() < 1e-12);
+    assert!((roster.ranking.alpha_max["low"] - 0.8).abs() < 1e-12);
+    assert!((roster.ranking.alpha["medium"] - 0.65).abs() < 1e-12);
+    assert!((roster.ranking.alpha_min["medium"] - 0.25).abs() < 1e-12);
+    assert!((roster.ranking.alpha["high"] - 0.85).abs() < 1e-12);
+    assert!(!roster.clusters["low"].arms.is_empty());
+    assert!(!roster.clusters["medium"].arms.is_empty());
+    assert!(!roster.clusters["high"].arms.is_empty());
     let _ = Arc::new(roster);
+}
+
+#[test]
+fn grid_n_defaults_and_rejects_one() {
+    let catalog = FixtureCatalog {
+        models: vec![model(
+            "claude-haiku-4-5",
+            Source::ClosedSource,
+            false,
+            vec![binding("anthropic", 1.0)],
+        )],
+    };
+    let roster = Roster {
+        schema_version: SchemaVersion::v7(),
+        ranking: Ranking::default(),
+        clusters: HashMap::from([(
+            "low".into(),
+            Cluster {
+                arms: vec!["claude-haiku-4-5".into()],
+                ..Cluster::default()
+            },
+        )]),
+    };
+    let default_grid =
+        routing_distribution(&catalog, &roster, 0, HashSet::new(), HashSet::new()).unwrap();
+    assert_eq!(default_grid.len(), 21);
+    let err = routing_distribution(&catalog, &roster, 1, HashSet::new(), HashSet::new())
+        .expect_err("grid 1");
+    assert!(matches!(err, RouteError::InvalidKnobs(_)));
 }

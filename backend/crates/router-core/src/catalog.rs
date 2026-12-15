@@ -863,6 +863,48 @@ mod tests {
         assert!(ids.iter().any(|id| id == "claude-haiku-4-5"));
         assert!(ids.iter().any(|id| id == "gpt-5"));
     }
+
+    #[test]
+    fn permitted_by_and_check_eligibility_respect_boundary() {
+        use crate::eligibility::Boundary;
+
+        let catalog = StaticCatalog;
+        let open = Boundary::max_open_source_only();
+        // Static catalog models are closed-source.
+        assert!(!permitted_by(&catalog, &open, "claude-haiku-4-5"));
+        assert!(check_eligibility(&catalog, &open, "claude-haiku-4-5").is_err());
+        assert!(!permitted_by(&catalog, &open, "missing-model"));
+        assert!(check_eligibility(&catalog, &open, "missing-model").is_err());
+
+        let free = Boundary::unrestricted();
+        assert!(permitted_by(&catalog, &free, "claude-haiku-4-5"));
+        assert!(check_eligibility(&catalog, &free, "claude-haiku-4-5").is_ok());
+        // Unrestricted still permits unknown ids (upstream CheckEligibility only
+        // fails when the boundary restricts).
+        assert!(permitted_by(&catalog, &free, "missing-model"));
+        assert!(check_eligibility(&catalog, &free, "missing-model").is_ok());
+    }
+
+    #[test]
+    fn routable_bindings_skips_force_and_overflow() {
+        let model = Model {
+            id: "skip".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![
+                binding("anthropic", true, false),
+                binding("openai", false, true),
+                binding("anthropic", false, false),
+            ],
+        };
+        let routable: Vec<_> = model.routable_bindings().collect();
+        assert_eq!(routable.len(), 1);
+        assert_eq!(routable[0].provider, "anthropic");
+        assert!(!routable[0].force_model_only);
+    }
 }
 
 #[cfg(kani)]

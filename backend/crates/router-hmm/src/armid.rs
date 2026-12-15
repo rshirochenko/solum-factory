@@ -94,5 +94,18 @@ mod tests {
             catalog_id_for_roster(&catalog, "claude-haiku-4-5"),
             "claude-haiku-4-5"
         );
+        // Unknown dotted id falls back through candidate list (not empty / xyzzy).
+        assert_eq!(
+            catalog_id_for_roster(&catalog, "vendor/unknown.model"),
+            "unknown-model"
+        );
+        assert_eq!(
+            roster_id_candidates("vendor/claude-haiku-4.5"),
+            vec![
+                "vendor/claude-haiku-4-5".to_string(),
+                "claude-haiku-4.5".to_string(),
+                "claude-haiku-4-5".to_string(),
+            ]
+        );
     }
 }
