@@ -8,6 +8,7 @@
 
 pub mod anthropic;
 pub mod anthropic_sampling;
+pub mod custom_tool_input;
 pub mod error;
 mod json_span;
 pub mod message_strip;
@@ -29,6 +30,10 @@ pub use anthropic::{
 pub use anthropic_sampling::{
     apply_anthropic_sampling, apply_anthropic_sampling_for_model, rejected_sampling_params,
     ANTHROPIC_SAMPLING_PARAMS,
+};
+pub use custom_tool_input::{
+    custom_tool_input, truncation_aware_custom_tool_input, CustomToolArgumentsError,
+    ToolCallTruncatedError, TruncationAwareError,
 };
 pub use error::TranslateError;
 pub use message_strip::{
