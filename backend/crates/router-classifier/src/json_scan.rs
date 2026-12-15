@@ -46,6 +46,19 @@ mod tests {
     use serde_json::json;
     use std::time::Instant;
 
+    /// Nest `inner` under `depth` array wrappers so `inner` is visited at `depth`.
+    fn nest_at_depth(inner: Value, depth: usize) -> Value {
+        let mut v = inner;
+        for _ in 0..depth {
+            v = json!([v]);
+        }
+        v
+    }
+
+    fn image_marker() -> Value {
+        json!({ "type": "image_url", "image_url": { "url": "https://x" } })
+    }
+
     #[test]
     fn deep_nesting_does_not_hang() {
         // Stay modest: a 20k-deep `Value` overflows the stack on Drop; the
@@ -70,5 +83,41 @@ mod tests {
             }]
         });
         assert!(json_has_images(&body));
+    }
+
+    #[test]
+    fn image_at_max_depth_is_found() {
+        // depth == MAX must still scan (catches `>` → `>=`).
+        let body = nest_at_depth(image_marker(), MAX_CLASSIFIER_JSON_DEPTH);
+        assert!(
+            json_has_images(&body),
+            "image at depth {MAX_CLASSIFIER_JSON_DEPTH} must be visible"
+        );
+    }
+
+    #[test]
+    fn image_past_max_depth_is_ignored() {
+        // depth == MAX+1 must stop (catches `>` → `==` and `+` → `*` on depth).
+        let body = nest_at_depth(image_marker(), MAX_CLASSIFIER_JSON_DEPTH + 1);
+        assert!(
+            !json_has_images(&body),
+            "image at depth {} must be ignored",
+            MAX_CLASSIFIER_JSON_DEPTH + 1
+        );
+    }
+
+    #[test]
+    fn json_tool_count_reads_tools_array_length() {
+        assert_eq!(json_tool_count(&json!({})), 0);
+        assert_eq!(json_tool_count(&json!({ "tools": "nope" })), 0);
+        assert_eq!(json_tool_count(&json!({ "tools": [] })), 0);
+        assert_eq!(
+            json_tool_count(&json!({ "tools": [{ "name": "a" }, { "name": "b" }] })),
+            2
+        );
+        assert_eq!(
+            json_tool_count(&json!({ "tools": [{}, {}, {}] })),
+            3
+        );
     }
 }
