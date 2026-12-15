@@ -51,18 +51,14 @@ fn client_session_trailing_uuid() -> Regex {
 
 /// Clip `raw` to at most [`LEGACY_RAW_SESSION_ID_LIMIT`] bytes on a char boundary.
 ///
-/// Upstream Go used `utf8.RuneStart`; Rust's `str::is_char_boundary` is the
-/// equivalent check (UTF-8 lead / ASCII byte).
+/// Upstream Go walked back with `utf8.RuneStart`; Rust's
+/// [`str::floor_char_boundary`] is the same largest-aligned-index semantics.
 #[must_use]
 pub fn clip_legacy_raw_session_id(raw: &str) -> &str {
     if raw.len() <= LEGACY_RAW_SESSION_ID_LIMIT {
         return raw;
     }
-    let mut limit = LEGACY_RAW_SESSION_ID_LIMIT;
-    while limit > 0 && !raw.is_char_boundary(limit) {
-        limit -= 1;
-    }
-    &raw[..limit]
+    &raw[..raw.floor_char_boundary(LEGACY_RAW_SESSION_ID_LIMIT)]
 }
 
 /// Resolve a session id from an unstructured metadata / chat-user string.
