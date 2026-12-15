@@ -162,10 +162,15 @@ pub fn with_concentrate_bindings(mut models: Vec<Model>) -> Vec<Model> {
         if extra.is_empty() {
             continue;
         }
-        let mut at = model.providers.len();
-        while at > 0 && model.providers[at - 1].subscription_overflow_only {
-            at -= 1;
-        }
+        // Index just after the last non-overflow binding (0 when every binding
+        // is overflow-only). Prefer `rposition` over hand-rolled arithmetic so
+        // cargo-mutants cannot flip `>`/`-=` into infinite loops.
+        let at = model
+            .providers
+            .iter()
+            .rposition(|b| !b.subscription_overflow_only)
+            .map(|i| i + 1)
+            .unwrap_or(0);
         model.providers.splice(at..at, extra.iter().cloned());
     }
     models
