@@ -30,13 +30,6 @@ impl std::fmt::Debug for CooldownProbeRelease {
 }
 
 impl CooldownProbeRelease {
-    /// Build a no-op release (useful in tests that only exercise serde).
-    pub fn noop() -> Self {
-        Self {
-            release: Some(Box::new(|| {})),
-        }
-    }
-
     /// Wrap a one-shot release callback.
     pub fn from_fn<F>(f: F) -> Self
     where
@@ -45,6 +38,11 @@ impl CooldownProbeRelease {
         Self {
             release: Some(Box::new(f)),
         }
+    }
+
+    /// True while the release callback has not yet run.
+    pub fn is_pending(&self) -> bool {
+        self.release.is_some()
     }
 
     fn run(mut self) {
@@ -133,11 +131,16 @@ mod tests {
                 "claude-opus-5-5".to_string(),
                 now + chrono::Duration::minutes(1),
             )]),
-            cooldown_probe_releases: vec![CooldownProbeRelease::noop()],
+            cooldown_probe_releases: vec![CooldownProbeRelease::from_fn(|| {})],
             overload_probe: Some(OverloadProbe {
                 model: "claude-opus-5-5".to_string(),
             }),
         };
+
+        assert!(
+            route.cooldown_probe_releases[0].is_pending(),
+            "live release handles must remain pending until release_cooldown_probes"
+        );
 
         let value = route
             .to_json_value()
@@ -159,6 +162,8 @@ mod tests {
                 .and_then(|m| m.as_str()),
             Some("claude-opus-5-5")
         );
+        // Serialization must not clear runtime handles.
+        assert!(route.cooldown_probe_releases[0].is_pending());
     }
 
     #[test]
@@ -205,6 +210,12 @@ mod tests {
     }
 
     #[test]
+    fn from_fn_is_pending_unlike_default() {
+        assert!(CooldownProbeRelease::from_fn(|| {}).is_pending());
+        assert!(!CooldownProbeRelease::default().is_pending());
+    }
+
+    #[test]
     fn release_cooldown_probes_runs_handles() {
         let fired = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&fired);
@@ -216,6 +227,7 @@ mod tests {
             ..TurnRoute::default()
         };
 
+        assert!(route.cooldown_probe_releases[0].is_pending());
         route.release_cooldown_probes();
         assert!(fired.load(Ordering::SeqCst));
         assert!(route.cooldown_probe_releases.is_empty());
@@ -229,7 +241,7 @@ mod tests {
             installation_id: Uuid::new_v4(),
             sticky_hit: true,
             cooldown_probes: BTreeMap::from([("m".to_string(), now)]),
-            cooldown_probe_releases: vec![CooldownProbeRelease::noop()],
+            cooldown_probe_releases: vec![CooldownProbeRelease::from_fn(|| {})],
             overload_probe: Some(OverloadProbe {
                 model: "m".to_string(),
             }),
