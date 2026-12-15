@@ -3,10 +3,14 @@
 //! Request-side tool schema translation (including the shared translated-tools
 //! LRU from upstream #3263) lives in `router-translate` and is reused across
 //! streamed turns that share the same tools block.
+//!
+//! Conversation / session-id helpers (`request_context`) mirror upstream
+//! `internal/requestcontext`, including UTF-8-safe clipping of legacy raw ids.
 
 pub mod error;
 pub mod forward;
 pub mod parse;
+pub mod request_context;
 pub mod sse_machine;
 pub mod translate;
 
@@ -17,5 +21,9 @@ pub use forward::{
     DEFAULT_SSE_IDLE_TIMEOUT,
 };
 pub use parse::{encode_comment, encode_done, encode_frame, sse_field_value, SseFrame, SseParser};
+pub use request_context::{
+    body_session_id, clip_legacy_raw_session_id, metadata_session_id, ConversationSurface,
+    LEGACY_RAW_SESSION_ID_LIMIT,
+};
 pub use sse_machine::{ClientState, SseEndReason, SseLifecycleMachine, UpstreamState};
 pub use translate::{AnthropicToOpenAiSse, OpenAiToAnthropicSse};

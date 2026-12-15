@@ -13,6 +13,7 @@ tla-trace = ["dep:router-tla-trace", "router-tla-trace/enabled"]
 [dependencies]
 bytes.workspace = true
 futures-util.workspace = true
+regex = { workspace = true }
 router-tla-trace = { path = "../router-tla-trace", optional = true }
 router-translate = { path = "../router-translate" }
 serde_json.workspace = true
