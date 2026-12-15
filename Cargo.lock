@@ -2454,6 +2454,7 @@ dependencies = [
  "futures-util",
  "proptest",
  "proptest-state-machine",
+ "regex",
  "router-tla-trace",
  "router-translate",
  "serde_json",
