@@ -64,7 +64,7 @@ are false when the model is broken (counterexample theorems).
 > There is **no** shared mutable debit/refund ledger in the self-hosted Rust
 > runtime yet. The Lean `Ledger` is the **policy** any future ledger must obey.
 > Live pricing clamps are covered by the `usdToMicros` / `tokenCostMicros` models
-> of `backend/crates/router-core/src/catalog.rs`.
+> of `backend/crates/router-core/src/catalog/pricing.rs`.
 
 ### Failover (`factory/proofs/lean/Router/Failover.lean`)
 
