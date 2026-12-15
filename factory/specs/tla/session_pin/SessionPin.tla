@@ -3,7 +3,7 @@
  * Concurrent sticky session-pin refresh for one (session_key, role).
  *
  * Mirrors:
- *   TurnRouter::lookup_sticky_pin     — backend/crates/router-serving/src/turn.rs
+ *   TurnRouter::lookup_sticky_pin     — backend/crates/router-serving/src/turn/pin.rs
  *   SessionPin::touch / is_fresh      — backend/crates/router-core/src/session_pin.rs
  *   PostgresSessionPinStore::{get,upsert,delete}
  *   CachedSessionPinStore::{get,upsert,delete}
@@ -85,7 +85,7 @@ Init ==
   /\ deletedOnce = FALSE
 
 \* CachedSessionPinStore::get / PostgresSessionPinStore::get
-\* (TurnRouter::lookup_sticky_pin ~168)
+\* (TurnRouter::lookup_sticky_pin in turn/pin.rs)
 Load(w) ==
   /\ pc[w] = "idle"
   /\ hitsLeft[w] > 0
