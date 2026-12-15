@@ -16,6 +16,8 @@ pub mod force;
 pub mod invariants;
 pub mod model_quirks;
 pub mod ordinal_tail_shadow;
+pub mod session_escalation;
+pub mod session_pins;
 pub mod turn;
 pub mod turn_route;
 pub mod types;
@@ -51,6 +53,10 @@ pub use ordinal_tail_shadow::{
     shadow_json_for_stay, tier_to_ordinal_group, OrdinalTailShadow,
 };
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
+pub use session_pins::{
+    persist_escalated_session_pin, refresh_pin, routing_applied, write_new_pin,
+    EscalatedPinContext, PIN_SESSION_TTL,
+};
 pub use turn::TurnRouter;
 pub use turn_route::{CooldownProbeRelease, OverloadProbe, TurnRoute};
 pub use types::{CostGatePolicy, TurnDecision, TurnRequest, TurnSource};

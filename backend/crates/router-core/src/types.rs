@@ -46,6 +46,20 @@ impl Decision {
     }
 }
 
+/// Escalation / floor intervention attached to a routing decision.
+///
+/// Mirrors upstream `router/escalation.Decision`. `constrained == true` means
+/// floor routing was applied (`router_serving::routing_applied`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EscalationDecision {
+    pub baseline: String,
+    pub effective: String,
+    /// e.g. `floor`, `promoted`, `shadow`.
+    pub outcome: String,
+    /// When true, floor routing constrained the served decision.
+    pub constrained: bool,
+}
+
 /// Optional routing metadata attached to a decision.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RoutingMetadata {
@@ -60,4 +74,7 @@ pub struct RoutingMetadata {
     /// Soft ordinal-band probabilities used by ordinal-tail shadow telemetry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub classifier_probabilities: Option<BTreeMap<String, f64>>,
+    /// Floor / escalation intervention (upstream `Metadata.Escalation`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation: Option<EscalationDecision>,
 }

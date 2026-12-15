@@ -46,4 +46,4 @@ pub use session_pin::{
 };
 pub use session_pin_machine::{SessionPinMachine, SessionPinPc, SessionPinStep};
 pub use strategy::{RouteCtx, Strategy};
-pub use types::{Decision, Request, RoutingMetadata};
+pub use types::{Decision, EscalationDecision, Request, RoutingMetadata};

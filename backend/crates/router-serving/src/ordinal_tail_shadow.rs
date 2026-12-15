@@ -250,6 +250,7 @@ mod tests {
                 candidate_models: vec![],
                 classifier_predicted_label: Some(predicted.into()),
                 classifier_probabilities: Some(probs),
+                escalation: None,
             }),
         }
     }

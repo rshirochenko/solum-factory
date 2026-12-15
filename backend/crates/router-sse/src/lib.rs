@@ -11,6 +11,7 @@ pub mod error;
 pub mod forward;
 pub mod parse;
 pub mod request_context;
+pub mod responses_prelude;
 pub mod sse_machine;
 pub mod translate;
 
@@ -27,6 +28,9 @@ pub use parse::{
 pub use request_context::{
     body_session_id, clip_legacy_raw_session_id, metadata_session_id, ConversationSurface,
     LEGACY_RAW_SESSION_ID_LIMIT,
+};
+pub use responses_prelude::{
+    prepare_responses_target_notice, ResponsesPreludeBuffer, ResponsesTargetNoticeAction,
 };
 pub use sse_machine::{ClientState, SseEndReason, SseLifecycleMachine, UpstreamState};
 pub use translate::{AnthropicToOpenAiSse, OpenAiToAnthropicSse};

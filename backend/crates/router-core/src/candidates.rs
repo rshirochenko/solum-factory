@@ -220,6 +220,7 @@ mod tests {
             pinned_until: Utc::now() + chrono::Duration::hours(1),
             first_pinned_at: Utc::now(),
             last_seen_at: Utc::now(),
+            last_input_tokens: 0,
             last_output_tokens: 0,
             last_served_model: model.into(),
             has_ever_switched: false,

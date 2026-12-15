@@ -275,6 +275,7 @@ impl<S: Strategy> TurnRouter<S> {
                         candidate_models: turn.request.candidates.models.clone(),
                         classifier_predicted_label: None,
                         classifier_probabilities: None,
+                        escalation: None,
                     }),
                 }));
             }
@@ -730,6 +731,7 @@ mod tests {
                 candidate_models: vec![],
                 classifier_predicted_label: None,
                 classifier_probabilities: None,
+                escalation: None,
             }),
         };
         let group = resolve_shadow_pin_group(&stay, &StaticCatalog);
@@ -801,6 +803,7 @@ mod tests {
                 candidate_models: vec![],
                 classifier_predicted_label: Some("high".into()),
                 classifier_probabilities: Some(probs),
+                escalation: None,
             }),
         }
     }
