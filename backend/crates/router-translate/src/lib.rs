@@ -4,6 +4,7 @@
 //! streaming delta helpers needed for smoke tool schemas.
 
 pub mod anthropic;
+pub mod anthropic_sampling;
 pub mod error;
 mod json_span;
 pub mod message_strip;
@@ -20,6 +21,10 @@ pub mod tools_cache;
 pub use anthropic::{
     AnthropicContentBlock, AnthropicMessage, AnthropicMessageContent, AnthropicMessagesRequest,
     AnthropicMessagesResponse, AnthropicSystem, AnthropicUsage, ToolResultContent,
+};
+pub use anthropic_sampling::{
+    apply_anthropic_sampling, apply_anthropic_sampling_for_model, rejected_sampling_params,
+    ANTHROPIC_SAMPLING_PARAMS,
 };
 pub use error::TranslateError;
 pub use message_strip::{

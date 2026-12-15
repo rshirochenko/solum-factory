@@ -8,6 +8,7 @@ description = "Anthropic ↔ OpenAI shapes, tool schema translation"
 
 [dependencies]
 regex = { workspace = true }
+router-core = { path = "../router-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2.workspace = true
