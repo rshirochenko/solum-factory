@@ -99,6 +99,107 @@ impl AnthropicClient {
         })
     }
 
+    /// `POST /v1/messages/count_tokens` against Anthropic (or a compatible base URL).
+    pub async fn count_tokens(
+        &self,
+        body: &[u8],
+        api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let url = crate::passthrough::build_passthrough_url(
+            &self.base_url,
+            "/v1/messages/count_tokens",
+            None,
+            None,
+        )?;
+        let response = self
+            .http
+            .post(&url)
+            .header("x-api-key", api_key)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("content-type", "application/json")
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(map_reqwest_error)?;
+
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let headers = copy_headers(response.headers());
+        let retry_after = parse_retry_after(&headers);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+
+        if !status.is_success() {
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+            return Err(ProviderError::from_status(
+                status.as_u16(),
+                body,
+                retry_after,
+            ));
+        }
+
+        Ok(ProviderResponse {
+            status,
+            headers,
+            body: bytes,
+            usage: None,
+        })
+    }
+
+    /// Forward an Anthropic-compatible HTTP request to the configured base URL.
+    ///
+    /// Validates `path` / optional `raw_path` against passthrough safety rules
+    /// (upstream `b276f80`) before issuing the upstream call.
+    pub async fn passthrough(
+        &self,
+        method: http::Method,
+        path: &str,
+        raw_path: Option<&str>,
+        query: Option<&str>,
+        body: Option<&[u8]>,
+        api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let url = crate::passthrough::build_passthrough_url(&self.base_url, path, raw_path, query)?;
+        let mut request = self
+            .http
+            .request(method, &url)
+            .header("x-api-key", api_key)
+            .header("anthropic-version", ANTHROPIC_VERSION);
+        if let Some(bytes) = body.filter(|b| !b.is_empty()) {
+            request = request
+                .header("content-type", "application/json")
+                .body(bytes.to_vec());
+        }
+        let response = request.send().await.map_err(map_reqwest_error)?;
+
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let headers = copy_headers(response.headers());
+        let retry_after = parse_retry_after(&headers);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+
+        if !status.is_success() {
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+            return Err(ProviderError::from_status(
+                status.as_u16(),
+                body,
+                retry_after,
+            ));
+        }
+
+        Ok(ProviderResponse {
+            status,
+            headers,
+            body: bytes,
+            usage: None,
+        })
+    }
+
     async fn post_messages_stream(
         &self,
         request: &AnthropicMessagesRequest,
@@ -325,6 +426,65 @@ mod tests {
         let body = String::from_utf8(buf).unwrap();
         assert!(body.contains("message_start"));
         assert!(body.contains("message_stop"));
+    }
+
+    #[tokio::test]
+    async fn passthrough_rejects_traversal_before_upstream() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let client = AnthropicClient::new(server.uri()).unwrap();
+        let cases = [
+            ("/v1/models/../../v1/messages/batches", None),
+            ("/v1/models/..", None),
+            ("/v1/models/a/b", Some("/v1/models/a%2Fb")),
+            ("/v1/models/?limit=1000", None),
+            ("/v1/models/claude#frag", None),
+            (r"/v1/models/claude\sonnet", None),
+        ];
+        for (path, raw) in cases {
+            let err = client
+                .passthrough(http::Method::GET, path, raw, None, None, "sk-ant-test")
+                .await
+                .expect_err("rejected");
+            assert!(
+                matches!(err, ProviderError::InvalidResponse(_)),
+                "path={path} err={err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn passthrough_preserves_encoded_base_prefix() {
+        for prefix in ["/tenant%2F1", "/tenant%2F"] {
+            let server = MockServer::start().await;
+            let expected = format!("{prefix}/v1/models/claude-sonnet-4-6");
+            Mock::given(method("GET"))
+                .and(path(expected.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "claude-sonnet-4-6"
+                })))
+                .mount(&server)
+                .await;
+
+            let client = AnthropicClient::new(format!("{}{prefix}", server.uri())).unwrap();
+            let resp = client
+                .passthrough(
+                    http::Method::GET,
+                    "/v1/models/claude-sonnet-4-6",
+                    None,
+                    None,
+                    None,
+                    "sk-ant-test",
+                )
+                .await
+                .expect("ok");
+            assert_eq!(resp.status, StatusCode::OK);
+        }
     }
 
     #[tokio::test]

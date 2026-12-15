@@ -392,6 +392,8 @@ mod tests {
             providers: std::sync::Arc::new(router_providers::ProviderRegistry::empty()),
             telemetry: None,
             analytics: std::sync::Arc::new(router_analytics::NoopEmitter),
+            excluded_providers: Default::default(),
+            gateway_providers: Default::default(),
         };
         (state, raw)
     }

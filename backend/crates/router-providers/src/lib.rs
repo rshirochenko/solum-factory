@@ -5,6 +5,7 @@ pub mod client;
 pub mod codex_reject;
 pub mod error;
 pub mod openai;
+pub mod passthrough;
 pub mod registry;
 pub mod response;
 pub mod stream;
@@ -16,6 +17,11 @@ pub use codex_reject::{
 };
 pub use error::ProviderError;
 pub use openai::{OpenAiClient, DEFAULT_OPENAI_BASE_URL};
+pub use passthrough::{
+    build_passthrough_url, is_gateway_provider, is_valid_model_path_segment,
+    validate_passthrough_path, PROVIDER_ANTHROPIC, PROVIDER_ANTHROPIC_GATEWAY,
+    PROVIDER_OPENAI_GATEWAY,
+};
 pub use registry::{ProviderFormat, ProviderRegistry};
 pub use response::{ProviderResponse, TokenUsage};
 pub use stream::ProviderByteStream;

@@ -4,7 +4,9 @@ use axum::{
 };
 use router_ui::AdminUiState;
 
+use crate::count_tokens::count_tokens;
 use crate::health::{healthz, livez, startupz, AppState};
+use crate::models::{get_model, list_models};
 use crate::proxy::{chat_completions, messages};
 use crate::responses::responses_router;
 use crate::route::{list_strategies, route};
@@ -19,6 +21,9 @@ pub fn app_router(state: AppState) -> Router {
         .route("/startupz", get(startupz))
         .route("/validate", get(validate))
         .route("/v1/messages", post(messages))
+        .route("/v1/messages/count_tokens", post(count_tokens))
+        .route("/v1/models", get(list_models))
+        .route("/v1/models/{model}", get(get_model))
         .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/route", post(route))
         .route("/v1/route/strategies", get(list_strategies))

@@ -78,6 +78,8 @@ async fn run(config: Config) -> Result<()> {
             providers: providers.clone(),
             telemetry: None,
             analytics: analytics.clone(),
+            excluded_providers: Default::default(),
+            gateway_providers: Default::default(),
         }
     } else {
         info!("DATABASE_URL unset; starting without postgres");
@@ -126,6 +128,8 @@ async fn run(config: Config) -> Result<()> {
             providers: providers.clone(),
             telemetry: None,
             analytics: analytics.clone(),
+            excluded_providers: Default::default(),
+            gateway_providers: Default::default(),
         }
     };
 

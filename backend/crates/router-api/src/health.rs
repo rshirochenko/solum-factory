@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +28,12 @@ pub struct AppState {
     pub telemetry: Option<Arc<dyn TelemetrySink>>,
     /// PostHog product analytics (no-op when unset / disabled).
     pub analytics: Arc<dyn AnalyticsEmitter>,
+    /// Installation / deployment providers excluded from selection (and
+    /// Anthropic `count_tokens` upstream).
+    pub excluded_providers: HashSet<String>,
+    /// BYOK gateway provider ids present for the request/installation
+    /// (`anthropic_gateway`, `openai_gateway`, …).
+    pub gateway_providers: HashSet<String>,
 }
 
 impl Default for AppState {
@@ -38,6 +45,8 @@ impl Default for AppState {
             providers: Arc::new(ProviderRegistry::empty()),
             telemetry: None,
             analytics: Arc::new(NoopEmitter),
+            excluded_providers: HashSet::new(),
+            gateway_providers: HashSet::new(),
         }
     }
 }
@@ -53,6 +62,8 @@ impl AppState {
                 providers: Arc::new(ProviderRegistry::empty()),
                 telemetry: None,
                 analytics: Arc::new(NoopEmitter),
+                excluded_providers: HashSet::new(),
+                gateway_providers: HashSet::new(),
             },
             None => Self::default(),
         }
