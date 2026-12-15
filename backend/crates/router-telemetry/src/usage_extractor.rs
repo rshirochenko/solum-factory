@@ -1,0 +1,218 @@
+//! Incremental usage extraction from provider response bodies / SSE streams.
+//!
+//! Mirrors the Solum subset of upstream `internal/telemetry.UsageExtractor`
+//! needed for OpenAI-compatible accounting across non-stream JSON, single-line
+//! SSE, and multiline SSE (`data:` joins) — Cloudflare/PostHog only (no OTEL).
+
+use serde_json::Value;
+
+use router_sse::{parse_event_with_multiline_data, split_next_event};
+
+/// Provider family used to select usage JSON shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsageProvider {
+    /// OpenAI Chat Completions / Responses-compatible `usage` object.
+    OpenAi,
+}
+
+/// Accumulates token usage while consuming upstream response bytes.
+#[derive(Debug, Clone)]
+pub struct UsageExtractor {
+    provider: UsageProvider,
+    leftover: Vec<u8>,
+    input_tokens: u64,
+    output_tokens: u64,
+    /// Cache-read tokens (`prompt_tokens_details.cached_tokens`).
+    cached_tokens: u64,
+    present: bool,
+}
+
+impl Default for UsageExtractor {
+    fn default() -> Self {
+        Self::new_openai()
+    }
+}
+
+impl UsageExtractor {
+    /// Create an extractor for an OpenAI-compatible upstream.
+    #[must_use]
+    pub fn new_openai() -> Self {
+        Self::new(UsageProvider::OpenAi)
+    }
+
+    /// Create an extractor for `provider` (currently OpenAI-compatible only).
+    #[must_use]
+    pub fn new(provider: UsageProvider) -> Self {
+        Self {
+            provider,
+            leftover: Vec::new(),
+            input_tokens: 0,
+            output_tokens: 0,
+            cached_tokens: 0,
+            present: false,
+        }
+    }
+
+    /// Push a response body / SSE chunk and update observed usage.
+    pub fn consume(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.leftover.extend_from_slice(chunk);
+        self.scan_buffer();
+    }
+
+    /// `(input, output)` tokens last observed (0 when none).
+    #[must_use]
+    pub fn tokens(&self) -> (u64, u64) {
+        (self.input_tokens, self.output_tokens)
+    }
+
+    /// `(cache_write, cache_read)` tokens. Write is always 0 for OpenAI
+    /// `cached_tokens` (read-only); matches upstream `CacheTokens`.
+    #[must_use]
+    pub fn cache_tokens(&self) -> (u64, u64) {
+        (0, self.cached_tokens)
+    }
+
+    /// Whether any usage object has been observed.
+    #[must_use]
+    pub fn present(&self) -> bool {
+        self.present
+    }
+
+    fn scan_buffer(&mut self) {
+        let buf = std::mem::take(&mut self.leftover);
+        let mut offset = 0;
+        while let Some((event, consumed)) = split_next_event(&buf[offset..]) {
+            let parsed = parse_event_with_multiline_data(event);
+            offset += consumed;
+            let Some(payload) = parsed.data else {
+                continue;
+            };
+            if payload.is_empty() {
+                continue;
+            }
+            self.extract_openai_sse(payload.as_bytes());
+        }
+        self.leftover = buf[offset..].to_vec();
+        self.try_extract_from_json();
+    }
+
+    fn extract_openai_sse(&mut self, data: &[u8]) {
+        let trimmed = trim_ascii(data);
+        if trimmed == b"[DONE]" {
+            return;
+        }
+        self.merge_openai_usage(trimmed);
+    }
+
+    fn try_extract_from_json(&mut self) {
+        if self.leftover.is_empty() {
+            return;
+        }
+        let snapshot = self.leftover.clone();
+        self.merge_openai_usage(&snapshot);
+    }
+
+    fn merge_openai_usage(&mut self, body: &[u8]) {
+        if self.provider != UsageProvider::OpenAi {
+            return;
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(body) else {
+            return;
+        };
+        let Some(usage) = value
+            .get("usage")
+            .or_else(|| value.pointer("/response/usage"))
+        else {
+            return;
+        };
+        if !usage.is_object() {
+            return;
+        }
+
+        let input = usage
+            .get("prompt_tokens")
+            .or_else(|| usage.get("input_tokens"))
+            .and_then(Value::as_u64);
+        let output = usage
+            .get("completion_tokens")
+            .or_else(|| usage.get("output_tokens"))
+            .and_then(Value::as_u64);
+        let cached = openai_cached_tokens(usage);
+
+        if input.is_none() && output.is_none() && cached == 0 {
+            return;
+        }
+
+        self.present = true;
+        if let Some(v) = input {
+            self.input_tokens = v;
+        }
+        if let Some(v) = output {
+            self.output_tokens = v;
+        }
+        if cached > 0 {
+            self.cached_tokens = cached;
+        }
+    }
+}
+
+fn openai_cached_tokens(usage: &Value) -> u64 {
+    for key in ["prompt_tokens_details", "input_tokens_details"] {
+        if let Some(cached) = usage
+            .get(key)
+            .and_then(|d| d.get("cached_tokens"))
+            .and_then(Value::as_u64)
+        {
+            return cached;
+        }
+    }
+    0
+}
+
+fn trim_ascii(value: &[u8]) -> &[u8] {
+    let start = value
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(value.len());
+    let end = value
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(start, |i| i + 1);
+    &value[start..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openai_accounting_across_response_framing() {
+        const USAGE: &str = r#"{"usage":{"prompt_tokens":100,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":80}}}"#;
+        let cases = [
+            ("non-stream control", USAGE.to_string()),
+            (
+                "single-line stream control",
+                format!("data: {USAGE}\n\n"),
+            ),
+            (
+                "multi-line stream",
+                "data: {\ndata: \"usage\":{\"prompt_tokens\":100,\"completion_tokens\":30,\"prompt_tokens_details\":{\"cached_tokens\":80}}}\n\n"
+                    .to_string(),
+            ),
+        ];
+        for (name, body) in cases {
+            let mut extractor = UsageExtractor::new_openai();
+            extractor.consume(body.as_bytes());
+            let (input, output) = extractor.tokens();
+            let (_, cached) = extractor.cache_tokens();
+            assert_eq!(
+                (input, output, cached),
+                (100, 30, 80),
+                "{name}: unexpected token accounting"
+            );
+        }
+    }
+}

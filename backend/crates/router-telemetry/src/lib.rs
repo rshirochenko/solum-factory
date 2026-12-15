@@ -12,6 +12,7 @@ mod json_layer;
 mod request_log;
 mod sink;
 mod tracing_init;
+mod usage_extractor;
 
 pub use fields::{
     is_forbidden_field, EVENT, EVENT_REQUEST, FAILOVER, LATENCY_MS, LEVEL, MESSAGE, MODEL,
@@ -30,3 +31,4 @@ pub use sink::{
     TelemetrySink,
 };
 pub use tracing_init::{init_tracing, init_tracing_with, LogFormat, TracingOptions};
+pub use usage_extractor::{UsageExtractor, UsageProvider};

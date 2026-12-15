@@ -10,6 +10,7 @@ description = "structured tracing + telemetry sink (Cloudflare Workers Observabi
 anyhow.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
+router-sse = { path = "../router-sse" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
