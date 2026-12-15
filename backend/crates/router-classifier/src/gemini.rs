@@ -102,7 +102,56 @@ mod tests {
         let req = classify_request_from_gemini(&body);
         assert_eq!(req.message_count, 3);
         assert!(req.prompt.contains("read CONTRIBUTING.md"));
+        // No `tools` declarations → fall back to assistant functionCall count.
         assert_eq!(req.tool_count, 1);
         assert!(!req.has_images);
+    }
+
+    #[test]
+    fn classify_request_prefers_declared_tools_over_assistant_calls() {
+        // Two declarations, zero in-conversation tool calls: tool_count must be
+        // the declaration count (kills >/< and constant-return mutants on
+        // count_gemini_declared_tools / classify_request_from_gemini_facts).
+        let body = json!({
+            "contents":[{"role":"user","parts":[{"text":"hi"}]}],
+            "tools":[{
+                "functionDeclarations":[
+                    {"name":"read_file","parameters":{"type":"object"}},
+                    {"name":"write_file","parameters":{"type":"object"}}
+                ]
+            }]
+        });
+        let req = classify_request_from_gemini(&body);
+        assert_eq!(req.message_count, 1);
+        assert_eq!(req.tool_count, 2);
+        assert_eq!(count_gemini_declared_tools(&body), 2);
+        assert_eq!(
+            gemini_routing_prompt_facts(&body).assistant_tool_call_count,
+            0
+        );
+    }
+
+    #[test]
+    fn classify_request_counts_snake_case_function_declarations() {
+        let body = json!({
+            "contents":[{"role":"user","parts":[{"text":"hi"}]}],
+            "tools":[{
+                "function_declarations":[
+                    {"name":"a"},
+                    {"name":"b"},
+                    {"name":"c"}
+                ]
+            }]
+        });
+        assert_eq!(count_gemini_declared_tools(&body), 3);
+        assert_eq!(classify_request_from_gemini(&body).tool_count, 3);
+    }
+
+    #[test]
+    fn count_declared_tools_is_zero_without_tools_array() {
+        let body: Value = serde_json::from_str(AGY_MODEL_ROLE_TOOL_RESULT).unwrap();
+        assert_eq!(count_gemini_declared_tools(&body), 0);
+        let with_empty = json!({"contents":[], "tools":[]});
+        assert_eq!(count_gemini_declared_tools(&with_empty), 0);
     }
 }
