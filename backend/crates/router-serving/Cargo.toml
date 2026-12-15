@@ -15,6 +15,7 @@ async-trait.workspace = true
 chrono.workspace = true
 router-core = { path = "../router-core" }
 router-providers = { path = "../router-providers" }
+router-translate = { path = "../router-translate" }
 router-tla-trace = { path = "../router-tla-trace", optional = true }
 serde.workspace = true
 serde_json.workspace = true
