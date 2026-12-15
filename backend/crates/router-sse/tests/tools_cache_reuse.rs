@@ -17,9 +17,10 @@ fn streamed_turns_reuse_translated_tool_schemas() {
         })),
     }];
 
-    let first = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default());
+    let first = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default()).expect("tools");
     // Second turn of a streaming conversation with the same tools block.
-    let second = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default());
+    let second =
+        anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default()).expect("tools");
     assert_eq!(first, second);
     assert_eq!(first[0].function.name, "Read");
 }

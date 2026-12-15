@@ -16,10 +16,12 @@ const ANTHROPIC_TOOLS_SAMPLE: &str = r##"[
 fn anthropic_openai_cache_matches_uncached_and_stays_warm() {
     let tools: Vec<AnthropicTool> =
         serde_json::from_str(ANTHROPIC_TOOLS_SAMPLE).expect("sample tools");
-    let fresh = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: false });
+    let fresh =
+        anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: false }).expect("tools");
     assert!(!fresh.is_empty());
 
-    let cached = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: false });
+    let cached =
+        anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: false }).expect("tools");
     assert_eq!(cached, fresh);
 
     let tools_raw = serde_json::to_vec(&tools).expect("serialize");
@@ -39,8 +41,10 @@ fn anthropic_openai_cache_matches_uncached_and_stays_warm() {
 fn anthropic_openai_strict_is_separate_target() {
     let tools: Vec<AnthropicTool> =
         serde_json::from_str(ANTHROPIC_TOOLS_SAMPLE).expect("sample tools");
-    let plain = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: false });
-    let strict = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: true });
+    let plain =
+        anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: false }).expect("tools");
+    let strict =
+        anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions { strict: true }).expect("tools");
     // Strict mode may rewrite schemas; either way the cache keys must not collide.
     let plain_raw = serde_json::to_vec(&plain).expect("plain");
     let strict_raw = serde_json::to_vec(&strict).expect("strict");
@@ -54,7 +58,8 @@ fn anthropic_openai_strict_is_separate_target() {
 fn openai_anthropic_round_trip_uses_cache() {
     let tools: Vec<AnthropicTool> =
         serde_json::from_str(ANTHROPIC_TOOLS_SAMPLE).expect("sample tools");
-    let openai = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default());
+    let openai =
+        anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default()).expect("tools");
     let back = openai_tools_to_anthropic(&openai);
     let again = openai_tools_to_anthropic(&openai);
     assert_eq!(back, again);
@@ -88,7 +93,7 @@ fn pattern_constraint_moves_into_description_via_cached_path() {
             "required": ["path"]
         })),
     }];
-    let out = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default());
+    let out = anthropic_tools_to_openai(&tools, OpenAiToolEmitOptions::default()).expect("tools");
     let params = out[0].function.parameters.as_ref().expect("params");
     let path = &params["properties"]["path"];
     assert!(path.get("pattern").is_none());

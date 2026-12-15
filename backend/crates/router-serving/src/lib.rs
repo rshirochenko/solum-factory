@@ -9,6 +9,7 @@
 pub mod codex_recovery;
 pub mod cost_gate;
 pub mod count_tokens;
+pub mod dispatch_error;
 pub mod empty_completion;
 pub mod error;
 pub mod failover;
@@ -33,6 +34,7 @@ pub use count_tokens::{
     gateway_providers_from, local_count_tokens_estimate, plan_count_tokens, CountTokensPlan,
     COUNT_TOKENS_BYTES_PER_TOKEN, COUNT_TOKENS_UPSTREAM_BUDGET,
 };
+pub use dispatch_error::{classify_translate_error, DispatchErrorClass, DispatchErrorKind};
 pub use empty_completion::{
     attempt_failure_from_empty_completion, reject_empty_openai_chat_completion,
     validate_responses_settlement_buffered,

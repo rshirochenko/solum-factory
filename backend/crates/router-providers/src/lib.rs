@@ -6,6 +6,7 @@ pub mod codex_reject;
 pub mod error;
 pub mod openai;
 pub mod passthrough;
+pub mod prepared;
 pub mod registry;
 pub mod response;
 pub mod stream;
@@ -22,6 +23,7 @@ pub use passthrough::{
     validate_passthrough_path, PROVIDER_ANTHROPIC, PROVIDER_ANTHROPIC_GATEWAY,
     PROVIDER_OPENAI_GATEWAY,
 };
+pub use prepared::{validate_prepared_model_key, TargetMismatchError};
 pub use registry::{ProviderFormat, ProviderRegistry};
 pub use response::{ProviderResponse, TokenUsage};
 pub use stream::ProviderByteStream;

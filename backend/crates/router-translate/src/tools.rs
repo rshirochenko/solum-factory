@@ -1,3 +1,6 @@
+use crate::schema_inline::{
+    inline_schema_defs_with_budget, SchemaInlineBudget, SchemaInlineBudgetExceeded,
+};
 use crate::strictify::{close_openai_schema_objects, strictify_openai_schema};
 use crate::tools_cache::{self, targets};
 use serde::{Deserialize, Serialize};
@@ -44,11 +47,12 @@ pub struct OpenAiToolEmitOptions {
 ///
 /// Results are served from the shared translated-tools cache when the tools
 /// JSON + target (`anthropic-openai` / `anthropic-openai-strict`) match a prior
-/// build (upstream #3263).
+/// build (upstream #3263). `$ref` expansion is budgeted per request (upstream
+/// `91ca3231ecfd`).
 pub fn anthropic_tools_to_openai(
     tools: &[AnthropicTool],
     opts: OpenAiToolEmitOptions,
-) -> Vec<OpenAiTool> {
+) -> Result<Vec<OpenAiTool>, SchemaInlineBudgetExceeded> {
     let Ok(tools_raw) = serde_json::to_vec(tools) else {
         return anthropic_tools_to_openai_uncached(tools, opts);
     };
@@ -60,11 +64,15 @@ pub fn anthropic_tools_to_openai(
     match tools_cache::cached_tools_fragment(target, &tools_raw, |raw| {
         let parsed: Vec<AnthropicTool> =
             serde_json::from_slice(raw).map_err(|err| format!("anthropic tools json: {err}"))?;
-        let built = anthropic_tools_to_openai_uncached(&parsed, opts);
+        let built = anthropic_tools_to_openai_uncached(&parsed, opts)
+            .map_err(|_budget| "schema_inline_budget_exceeded".to_string())?;
         serde_json::to_vec(&built).map_err(|err| format!("openai tools json: {err}"))
     }) {
-        Ok(fragment) => serde_json::from_slice(fragment.as_ref())
-            .unwrap_or_else(|_| anthropic_tools_to_openai_uncached(tools, opts)),
+        Ok(fragment) => match serde_json::from_slice(fragment.as_ref()) {
+            Ok(parsed) => Ok(parsed),
+            Err(_) => anthropic_tools_to_openai_uncached(tools, opts),
+        },
+        Err(msg) if msg == "schema_inline_budget_exceeded" => Err(SchemaInlineBudgetExceeded),
         Err(_) => anthropic_tools_to_openai_uncached(tools, opts),
     }
 }
@@ -72,35 +80,38 @@ pub fn anthropic_tools_to_openai(
 fn anthropic_tools_to_openai_uncached(
     tools: &[AnthropicTool],
     opts: OpenAiToolEmitOptions,
-) -> Vec<OpenAiTool> {
-    tools
-        .iter()
-        .map(|tool| {
-            let mut parameters = tool
-                .input_schema
-                .clone()
-                .unwrap_or_else(empty_openai_parameters);
-            sanitize_openai_tool_schema(&mut parameters);
-            let mut strict = None;
-            if opts.strict {
-                if let Some(strictified) = strictify_openai_schema(&parameters) {
-                    parameters = strictified;
-                    strict = Some(true);
-                } else if let Some(closed) = close_openai_schema_objects(&parameters) {
-                    parameters = closed;
-                }
+) -> Result<Vec<OpenAiTool>, SchemaInlineBudgetExceeded> {
+    let mut budget = SchemaInlineBudget::new_request();
+    let mut out = Vec::with_capacity(tools.len());
+    for tool in tools {
+        let mut parameters = tool
+            .input_schema
+            .clone()
+            .unwrap_or_else(empty_openai_parameters);
+        let mut tool_budget = budget.for_tool();
+        parameters = inline_schema_defs_with_budget(&parameters, &mut tool_budget)?;
+        budget.merge_request_spend(&tool_budget);
+        sanitize_openai_tool_schema(&mut parameters);
+        let mut strict = None;
+        if opts.strict {
+            if let Some(strictified) = strictify_openai_schema(&parameters) {
+                parameters = strictified;
+                strict = Some(true);
+            } else if let Some(closed) = close_openai_schema_objects(&parameters) {
+                parameters = closed;
             }
-            OpenAiTool {
-                tool_type: "function".into(),
-                function: OpenAiFunction {
-                    name: tool.name.clone(),
-                    description: tool.description.clone(),
-                    parameters: Some(parameters),
-                    strict,
-                },
-            }
-        })
-        .collect()
+        }
+        out.push(OpenAiTool {
+            tool_type: "function".into(),
+            function: OpenAiFunction {
+                name: tool.name.clone(),
+                description: tool.description.clone(),
+                parameters: Some(parameters),
+                strict,
+            },
+        });
+    }
+    Ok(out)
 }
 
 /// Convert OpenAI function tools → Anthropic tools.

@@ -1,0 +1,74 @@
+//! Bounded JSON walks used when deriving classifier inputs from request bodies.
+//!
+//! Caps recursion so pathological nesting cannot hang feature extraction
+//! (pairs with translate ingress nesting limits from upstream `91ca3231ecfd`).
+
+use serde_json::Value;
+
+/// Maximum depth when scanning request JSON for media / tool markers.
+pub const MAX_CLASSIFIER_JSON_DEPTH: usize = 8;
+
+/// Detect image-like content markers under a JSON value with a hard depth cap.
+pub fn json_has_images(value: &Value) -> bool {
+    scan_images(value, 0)
+}
+
+fn scan_images(value: &Value, depth: usize) -> bool {
+    if depth > MAX_CLASSIFIER_JSON_DEPTH {
+        return false;
+    }
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(typ)) = map.get("type") {
+                match typ.as_str() {
+                    "image_url" | "input_image" | "image" => return true,
+                    _ => {}
+                }
+            }
+            map.values().any(|nested| scan_images(nested, depth + 1))
+        }
+        Value::Array(items) => items.iter().any(|nested| scan_images(nested, depth + 1)),
+        _ => false,
+    }
+}
+
+/// Count tool declarations under common OpenAI / Anthropic shapes (depth-bounded).
+pub fn json_tool_count(value: &Value) -> u32 {
+    let Some(tools) = value.get("tools").and_then(Value::as_array) else {
+        return 0;
+    };
+    tools.len().min(u32::MAX as usize) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::Instant;
+
+    #[test]
+    fn deep_nesting_does_not_hang() {
+        // Stay modest: a 20k-deep `Value` overflows the stack on Drop; the
+        // scanner itself stops at MAX_CLASSIFIER_JSON_DEPTH.
+        let mut inner = json!(1);
+        for _ in 0..(MAX_CLASSIFIER_JSON_DEPTH + 32) {
+            inner = json!([inner]);
+        }
+        let body = json!({ "a": inner, "tools": [] });
+        let start = Instant::now();
+        assert!(!json_has_images(&body));
+        assert_eq!(json_tool_count(&body), 0);
+        assert!(start.elapsed().as_secs_f64() < 2.0);
+    }
+
+    #[test]
+    fn detects_image_url_part() {
+        let body = json!({
+            "messages": [{
+                "role": "user",
+                "content": [{ "type": "image_url", "image_url": { "url": "https://x" } }]
+            }]
+        });
+        assert!(json_has_images(&body));
+    }
+}

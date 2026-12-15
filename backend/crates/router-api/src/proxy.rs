@@ -11,6 +11,8 @@ use axum::http::{header, header::HeaderName, HeaderMap, HeaderValue, StatusCode}
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use bytes::Bytes;
+
+use crate::validated_json::ValidatedJson;
 use futures_util::stream::{Stream, StreamExt};
 use router_auth::AuthContext;
 use router_core::{add_cost_micros, Catalog};
@@ -53,7 +55,7 @@ pub async fn chat_completions(
     auth: AuthContext,
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<OpenAiChatRequest>,
+    ValidatedJson(body): ValidatedJson<OpenAiChatRequest>,
 ) -> Result<Response, ProxyError> {
     let started = Instant::now();
     let route_body = route_fields_from_openai(&body);
@@ -183,7 +185,7 @@ pub async fn messages(
     auth: AuthContext,
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<AnthropicMessagesRequest>,
+    ValidatedJson(body): ValidatedJson<AnthropicMessagesRequest>,
 ) -> Result<Response, ProxyError> {
     let started = Instant::now();
     let route_body = route_fields_from_anthropic(&body);
@@ -938,6 +940,8 @@ fn route_fields_from_anthropic(body: &AnthropicMessagesRequest) -> RouteHttpRequ
 pub enum ProxyError {
     Route(RouteApiError),
     Translate(String),
+    /// Tool `$ref` expansion exceeded budget (upstream DispatchErrorToolSchemaTooLarge).
+    ToolSchemaTooLarge,
     Provider(ProviderError),
     BadGateway(String),
 }
@@ -956,7 +960,11 @@ impl From<router_core::RouteError> for ProxyError {
 
 impl From<TranslateError> for ProxyError {
     fn from(value: TranslateError) -> Self {
-        Self::Translate(value.to_string())
+        if value.is_schema_inline_budget() {
+            Self::ToolSchemaTooLarge
+        } else {
+            Self::Translate(value.to_string())
+        }
     }
 }
 
@@ -973,6 +981,16 @@ impl IntoResponse for ProxyError {
             Self::Translate(message) => (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": "translate_error", "message": message })),
+            )
+                .into_response(),
+            Self::ToolSchemaTooLarge => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "Tool schema is too large after $ref expansion.",
+                    }
+                })),
             )
                 .into_response(),
             Self::Provider(err) => provider_error_response(err),
@@ -1898,5 +1916,81 @@ mod tests {
 
         headers.insert(X_ROUTER_BYOK_KEY, HeaderValue::from_static("  sk-live  "));
         assert_eq!(byok_from_headers(&headers), Some("sk-live"));
+    }
+
+    #[tokio::test]
+    async fn deep_nesting_and_duplicate_keys_return_400_without_upstream() {
+        let env = test_env().await;
+        // Upstream must not be contacted for rejected bodies.
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&env.openai_mock)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&env.anthropic_mock)
+            .await;
+
+        let deep = format!(
+            r#"{{"model":"gpt-4.1-mini","a":{}1{}}}"#,
+            "[".repeat(300),
+            "]".repeat(300)
+        );
+        let cases = [
+            ("deep nesting", deep.as_str()),
+            (
+                "plain duplicate model",
+                r#"{"model":"gpt-4.1-mini","model":"gpt-5.4","messages":[{"role":"user","content":"hi"}]}"#,
+            ),
+            (
+                "escaped duplicate model",
+                r#"{"model":"gpt-4.1-mini","\u006dodel":"gpt-5.4","messages":[{"role":"user","content":"hi"}]}"#,
+            ),
+        ];
+
+        for (name, body) in cases {
+            let response = env
+                .app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/chat/completions")
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {}", env.key))
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "chat {name} should be 400"
+            );
+
+            let response = env
+                .app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/messages")
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {}", env.key))
+                        .body(Body::from(
+                            body.replace("gpt-4.1-mini", "claude-haiku-4-5")
+                                .replace("gpt-5.4", "claude-opus-4-6"),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "messages {name} should be 400"
+            );
+        }
     }
 }

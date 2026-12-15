@@ -61,13 +61,21 @@ impl AnthropicClient {
         }
 
         let url = format!("{}/v1/messages", self.base_url);
+        let body_bytes = serde_json::to_vec(&body)
+            .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
+        crate::prepared::validate_prepared_model_key(
+            &body_bytes,
+            "anthropic",
+            body.model.as_deref().unwrap_or(""),
+        )
+        .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
         let response = self
             .http
             .post(&url)
             .header("x-api-key", api_key)
             .header("anthropic-version", ANTHROPIC_VERSION)
             .header("content-type", "application/json")
-            .json(&body)
+            .body(body_bytes)
             .send()
             .await
             .map_err(map_reqwest_error)?;
@@ -212,6 +220,14 @@ impl AnthropicClient {
         body.stream = Some(true);
 
         let url = format!("{}/v1/messages", self.base_url);
+        let body_bytes = serde_json::to_vec(&body)
+            .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
+        crate::prepared::validate_prepared_model_key(
+            &body_bytes,
+            "anthropic",
+            body.model.as_deref().unwrap_or(""),
+        )
+        .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
         let response = self
             .http
             .post(&url)
@@ -219,7 +235,7 @@ impl AnthropicClient {
             .header("anthropic-version", ANTHROPIC_VERSION)
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
-            .json(&body)
+            .body(body_bytes)
             .send()
             .await
             .map_err(map_reqwest_error)?;
