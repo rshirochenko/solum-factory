@@ -16,8 +16,8 @@ pub mod client_injected;
 pub mod custom_tool_input;
 pub mod empty_completion;
 pub mod error;
-mod json_span;
 pub mod gemini;
+mod json_span;
 pub mod message_strip;
 pub mod notice;
 pub mod openai;
@@ -56,9 +56,9 @@ pub use gemini::{
     classify_last_message_gemini, escalation_gemini_message_role, gemini_conversation_messages,
     gemini_ends_with_user_prompt, gemini_escalation_role_for_content, gemini_last_kind,
     gemini_last_user_message, gemini_routing_prompt_facts, gemini_system_text,
-    gemini_to_openai_chat, gemini_to_openai_chat_body, gemini_tool_result_turn, ConversationMessage,
-    ConversationToolCall, ConversationToolResult, EscalationRole, GeminiLastKind,
-    GeminiLastUserMessageInfo, GeminiRoutingPromptFacts, ERR_GEMINI_CACHED_CONTENT,
+    gemini_to_openai_chat, gemini_to_openai_chat_body, gemini_tool_result_turn,
+    ConversationMessage, ConversationToolCall, ConversationToolResult, EscalationRole,
+    GeminiLastKind, GeminiLastUserMessageInfo, GeminiRoutingPromptFacts, ERR_GEMINI_CACHED_CONTENT,
 };
 pub use message_strip::{
     strip_feedback_footer_from_gemini_contents, strip_feedback_footer_from_messages,
