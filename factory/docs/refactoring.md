@@ -35,6 +35,10 @@ behavior-preserving refactor is due. Humans do not have to request it.
   `x-pstack.refactoringPolicy`.
 - Do not refactor paths touched by another **open PR**.
 - Never weaken gates to land a refactor.
+- **Empty-queue seed:** if the issue auto-resolver finds 0 eligible issues and
+  upstream-sync has nothing to file, the foreman may file one refactor
+  **outside** the once-a-day cadence — still at most one open `refactor` issue.
+  See `factory/docs/QUEUE_SEED.md`.
 
 ## Manual signals run
 

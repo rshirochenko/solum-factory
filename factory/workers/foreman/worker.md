@@ -80,3 +80,16 @@ When you decide **yes**:
 The signals workflow **must not** open issues. Only you (or a human) decide and
 file. Never weaken gates to make a refactor look green. See
 `factory/docs/refactoring.md`.
+
+## Empty-queue seed (resolver fallback)
+
+When the issue auto-resolver sweep finds **0 eligible issues** and the
+`upstream-sync` seed step has nothing to file, you may file **one**
+refactor/hardening issue **outside** the once-a-day cadence so the factory does
+not sit idle. Hard stops still apply:
+
+- **At most one open** `refactor` issue (`x-pstack.refactoringPolicy.maxOpenIssues: 1`
+  and `x-pstack.queueSeed.foremanRefactor.maxOpenIssues: 1`). Never file a second.
+- P0 open, overlapping open-PR paths, and diff-budget rules still block filing.
+- Log the seed decision in the issue body (see `factory/docs/QUEUE_SEED.md` /
+  `factory/scripts/queue_seed.py`).

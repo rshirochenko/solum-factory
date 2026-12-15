@@ -1,0 +1,19 @@
+{
+  "eligible_issue_count": 0,
+  "max_seed": 5,
+  "open_refactor_count": 0,
+  "upstream": {
+    "updates_available": false,
+    "open_upstream_sync_issue": false,
+    "ticket_count": 0
+  },
+  "log_error_candidates": [
+    {
+      "number": 129,
+      "created_at": "2026-12-14T15:53:00Z",
+      "labels": ["log-error", "error", "no-auto"],
+      "title": "log-error: error",
+      "body": "fingerprint: f4938dba50e4cf74\n\n- Severity: error\n- Route: /v1/chat/completions\n\n```\n{\"level\":\"error\",\"event\":\"provider_misconfigured\",\"provider\":\"openai\",\"route\":\"/v1/chat/completions\",\"status\":503}\n```\n"
+    }
+  ]
+}

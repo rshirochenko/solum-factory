@@ -1,0 +1,11 @@
+{
+  "eligible_issue_count": 3,
+  "max_seed": 5,
+  "open_refactor_count": 0,
+  "upstream": {
+    "updates_available": true,
+    "open_upstream_sync_issue": false,
+    "ticket_count": 2
+  },
+  "log_error_candidates": []
+}
