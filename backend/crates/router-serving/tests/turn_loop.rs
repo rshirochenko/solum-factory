@@ -342,10 +342,20 @@ async fn cost_gate_budget_caps_expensive_models() {
     let decision = router.route_turn(turn).await.unwrap();
     assert_eq!(decision.source, TurnSource::CostGate);
     assert_eq!(strategy.call_count(), 0);
+    // Budget must exclude expensive mid/high arms; cheapest survivors include
+    // gpt nano/mini and open-roster flash models (upstream eb256eef).
+    let model = decision.model();
     assert!(
-        decision.model().contains("nano") || decision.model().contains("mini"),
-        "expected cheap model, got {}",
-        decision.model()
+        model.contains("nano")
+            || model.contains("mini")
+            || model.contains("flash")
+            || model.contains("haiku"),
+        "expected budget-cheap model, got {model}"
+    );
+    let tier = StaticCatalog.by_id(model).unwrap().tier;
+    assert!(
+        matches!(tier, Tier::Low | Tier::Unknown),
+        "budget survivor should stay low-tier, got {tier:?} for {model}"
     );
 }
 

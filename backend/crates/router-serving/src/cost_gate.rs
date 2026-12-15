@@ -218,10 +218,11 @@ mod tests {
         let out = apply_cost_gate(&StaticCatalog, &turn, turn.candidates());
         assert!(out.applied);
         let decided = out.resolved.expect("resolved");
-        // Cheapest in static catalog is gpt-4.1-nano / gpt-5-nano at 0.10/0.40.
-        assert!(
-            decided.model == "gpt-4.1-nano" || decided.model == "gpt-5-nano",
-            "got {}",
+        // Cheapest roster arm after open-model eligibility (upstream eb256eef)
+        // is qwen3.5-flash at 0.05/0.15 — ahead of the gpt nano pair (0.10/0.40).
+        assert_eq!(
+            decided.model, "qwen/qwen3.5-flash-02-23",
+            "expected cheapest open-roster flash model, got {}",
             decided.model
         );
     }

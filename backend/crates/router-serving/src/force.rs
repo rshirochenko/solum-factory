@@ -1,6 +1,6 @@
 //! User `force_model` resolution (turn-loop precedence step 1).
 
-use router_core::{Catalog, Decision, RoutingMetadata};
+use router_core::{resolve_force_model_alias, Catalog, Decision, RoutingMetadata};
 
 use crate::error::ServingError;
 use crate::types::TurnRequest;
@@ -10,19 +10,32 @@ use crate::types::TurnRequest;
 /// Hard exclusions / unknown ids / missing capabilities fail closed with an
 /// explicit [`ServingError`]. Automatic (soft) exclusions do **not** block a
 /// user force — matching `docs/PROXY_TURN_LOOP.md`.
+///
+/// Force-model aliases (e.g. `qwen-3.8-flash` → `qwen/qwen3.8-flash`) are
+/// resolved before catalog lookup (upstream `force_model_aliases.go`).
 pub fn resolve_force_model(
     catalog: &dyn Catalog,
     turn: &TurnRequest,
 ) -> Result<Option<Decision>, ServingError> {
-    let Some(model_id) = turn.force_model() else {
+    let Some(raw_model_id) = turn.force_model() else {
         return Ok(None);
     };
+    let Some(resolved) = resolve_force_model_alias(raw_model_id) else {
+        return Ok(None);
+    };
+    let model_id = resolved.as_str();
 
     if turn
         .request
         .candidates
         .hard_filter_violation(model_id)
         .is_some()
+        // Also reject when the raw alias was hard-excluded but the canonical id was not.
+        || turn
+            .request
+            .candidates
+            .hard_filter_violation(raw_model_id)
+            .is_some()
     {
         return Err(ServingError::ForceModelExcluded {
             model: model_id.to_string(),
@@ -114,6 +127,52 @@ mod tests {
         assert_eq!(decision.model, "gpt-4.1-mini");
         assert_eq!(decision.provider, "openai");
         assert_eq!(decision.reason, "force_model");
+    }
+
+    #[test]
+    fn force_resolves_qwen_flash_alias_onto_roster_model() {
+        let turn = force_turn("qwen-3.8-flash");
+        let decision = resolve_force_model(&StaticCatalog, &turn)
+            .unwrap()
+            .expect("forced");
+        assert_eq!(decision.model, "qwen/qwen3.8-flash");
+        assert_eq!(decision.provider, "deepinfra");
+        assert_eq!(decision.reason, "force_model");
+        assert!(
+            !StaticCatalog
+                .by_id("qwen/qwen3.8-flash")
+                .unwrap()
+                .capabilities
+                .force_model_only
+        );
+    }
+
+    #[test]
+    fn force_rejects_when_raw_alias_is_hard_excluded() {
+        // Canonical id is fine; only the raw alias is hard-excluded. The `||`
+        // check must still refuse (kills `||` → `&&`).
+        use router_core::Candidates;
+        use std::collections::HashSet;
+
+        let mut turn = force_turn("qwen-3.8-flash");
+        turn.request.candidates = Candidates {
+            models: vec!["qwen-3.8-flash".into(), "qwen/qwen3.8-flash".into()],
+            excluded_models: HashSet::from(["qwen-3.8-flash".into()]),
+            ..Candidates::default()
+        };
+        let err = resolve_force_model(&StaticCatalog, &turn).unwrap_err();
+        assert!(matches!(err, ServingError::ForceModelExcluded { .. }));
+    }
+
+    #[test]
+    fn force_prefers_concentrate_when_requested() {
+        let mut turn = force_turn("qwen/qwen3.8-flash");
+        turn.request.preferred_provider = Some("concentrate".into());
+        let decision = resolve_force_model(&StaticCatalog, &turn)
+            .unwrap()
+            .expect("forced");
+        assert_eq!(decision.provider, "concentrate");
+        assert_eq!(decision.model, "qwen/qwen3.8-flash");
     }
 
     #[test]
