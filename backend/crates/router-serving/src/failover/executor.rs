@@ -99,7 +99,38 @@ impl FailoverExecutor {
                             ));
                         }
                         FailureAction::Continue { committed } => {
-                            Self::continue_after_retryable(&mut state, committed);
+                            let ignore_commit = state.machine.buggy_ignore_commit;
+                            // TLA buggy-mode bookkeeping only (no-op when tla-trace is off).
+                            tla_mark_committed_when_buggy(
+                                committed,
+                                ignore_commit,
+                                &mut state.machine.first_byte_committed,
+                            );
+
+                            // continue to next candidate (or exhausted after loop)
+                            state.machine.attempt_idx = state.machine.attempt_idx.saturating_add(1);
+                            state.machine.terminal = FailoverTerminal::from_tla(
+                                tla_retry_terminal(state.machine.attempt_idx, state.max),
+                            )
+                            .unwrap_or(FailoverTerminal::Exhausted);
+                            let outcome = if committed {
+                                FailoverOutcome::CommittedFail
+                            } else {
+                                FailoverOutcome::Retryable
+                            };
+                            state.machine.last_outcome = Some(outcome);
+                            contract::invariant(
+                                state.machine.invariant_attempts_within_budget(),
+                                "AttemptsWithinBudget",
+                            );
+                            tla_failover_dispatch(
+                                outcome.as_tla(),
+                                state.machine.attempt_idx,
+                                state.attempts.len(),
+                                state.machine.first_byte_committed,
+                                state.machine.switched_after_commit,
+                                state.machine.terminal.as_tla(),
+                            );
                         }
                     }
                 }
@@ -278,40 +309,6 @@ impl FailoverExecutor {
             attempts: state.attempts.len(),
             failed_models: std::mem::take(&mut state.failed_models),
         }
-    }
-
-    fn continue_after_retryable(state: &mut ExecuteState, committed: bool) {
-        let ignore_commit = state.machine.buggy_ignore_commit;
-        // TLA buggy-mode bookkeeping only (no-op when tla-trace is off).
-        tla_mark_committed_when_buggy(
-            committed,
-            ignore_commit,
-            &mut state.machine.first_byte_committed,
-        );
-
-        // continue to next candidate (or exhausted after loop)
-        state.machine.attempt_idx = state.machine.attempt_idx.saturating_add(1);
-        state.machine.terminal =
-            FailoverTerminal::from_tla(tla_retry_terminal(state.machine.attempt_idx, state.max))
-                .unwrap_or(FailoverTerminal::Exhausted);
-        let outcome = if committed {
-            FailoverOutcome::CommittedFail
-        } else {
-            FailoverOutcome::Retryable
-        };
-        state.machine.last_outcome = Some(outcome);
-        contract::invariant(
-            state.machine.invariant_attempts_within_budget(),
-            "AttemptsWithinBudget",
-        );
-        tla_failover_dispatch(
-            outcome.as_tla(),
-            state.machine.attempt_idx,
-            state.attempts.len(),
-            state.machine.first_byte_committed,
-            state.machine.switched_after_commit,
-            state.machine.terminal.as_tla(),
-        );
     }
 }
 

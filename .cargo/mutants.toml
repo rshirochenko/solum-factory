@@ -77,7 +77,9 @@ exclude_re = [
   "delete match arm 402 \\| 404",
   # Kani harnesses live under #[cfg(kani)] and are never compiled by cargo test;
   # cargo-mutants therefore always "misses" them. Verified by the Kani CI job.
+  # Match both in-module `kani_proofs::fn` and split-file `failover/kani_proofs.rs:…: fn`.
   "kani_proofs::",
+  "kani_proofs\\.rs:",
   # generate_id write counter: `+=`→`*=` hangs / never fills ID_LENGTH.
   "replace \\+= with \\*= in generate_id",
   # SSE splitter hang-prone / equivalent index arithmetic (not whole-function).
