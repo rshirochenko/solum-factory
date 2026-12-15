@@ -1,4 +1,8 @@
 //! Chunk-boundary-safe SSE frame parser.
+//!
+//! Also exposes Go-parity helpers [`parse_event`] (first `data:` line only) and
+//! [`parse_event_with_multiline_data`] (join all `data:` lines) for telemetry
+//! usage accounting (upstream `7c5cbf644207` / #3214).
 
 use bytes::Bytes;
 
@@ -15,6 +19,16 @@ pub struct SseFrame {
     pub comments: Vec<String>,
     /// Raw frame bytes without the trailing blank-line delimiter.
     pub raw: Bytes,
+}
+
+/// Result of [`parse_event`] / [`parse_event_with_multiline_data`].
+///
+/// Mirrors upstream Go `ParseEvent` return values: empty `event_type` when no
+/// `event:` field; `data == None` when no `data:` field was present.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ParsedSseEvent {
+    pub event_type: String,
+    pub data: Option<String>,
 }
 
 impl SseFrame {
@@ -85,6 +99,16 @@ impl SseParser {
     }
 }
 
+/// Split the next complete SSE record from `buf`.
+///
+/// Returns `(event_bytes, consumed)` where `event_bytes` excludes the trailing
+/// blank-line delimiter and `consumed` includes it. Mirrors upstream Go
+/// `sse.SplitNext`.
+pub fn split_next_event(buf: &[u8]) -> Option<(&[u8], usize)> {
+    let (frame_end, consumed) = split_next(buf)?;
+    Some((&buf[..frame_end], consumed))
+}
+
 /// Split the next SSE record. Returns `(frame_end, consumed)` where
 /// `buf[..frame_end]` is the frame body and `consumed` includes the blank line.
 fn split_next(buf: &[u8]) -> Option<(usize, usize)> {
@@ -109,6 +133,77 @@ fn split_next(buf: &[u8]) -> Option<(usize, usize)> {
         i += 1;
     }
     None
+}
+
+/// Parse a single SSE event, keeping only the first `data:` line (TrimSpace).
+///
+/// Upstream providers normally emit single-line JSON; this matches Go
+/// `sse.ParseEvent` for those callers. Does not mutate `event`.
+pub fn parse_event(event: &[u8]) -> ParsedSseEvent {
+    parse_event_inner(event, false)
+}
+
+/// Parse a single SSE event, joining every `data:` line with `\n`.
+///
+/// Strips at most one leading U+0020 per `data:` value (SSE field rule). Used
+/// by usage telemetry so multiline usage JSON is accounted for (upstream
+/// #3214). Does not mutate `event`.
+pub fn parse_event_with_multiline_data(event: &[u8]) -> ParsedSseEvent {
+    parse_event_inner(event, true)
+}
+
+fn parse_event_inner(event: &[u8], multiline_data: bool) -> ParsedSseEvent {
+    let mut event_type = String::new();
+    let mut data: Option<Vec<u8>> = None;
+
+    // Iterate lines via `split` (no index ±1) so cargo-mutants cannot turn the
+    // scanner into an infinite loop by flipping `idx + 1`.
+    for raw_line in event.split(|&b| b == b'\n') {
+        let line = trim_right_cr(raw_line);
+
+        if let Some(value) = line.strip_prefix(b"event:") {
+            event_type = String::from_utf8_lossy(trim_ascii_space(value)).into_owned();
+            continue;
+        }
+        let Some(value) = line.strip_prefix(b"data:") else {
+            continue;
+        };
+        if multiline_data {
+            let value = value.strip_prefix(b" ").unwrap_or(value);
+            match &mut data {
+                None => data = Some(value.to_vec()),
+                Some(existing) => {
+                    existing.push(b'\n');
+                    existing.extend_from_slice(value);
+                }
+            }
+        } else if data.is_none() {
+            data = Some(trim_ascii_space(value).to_vec());
+        }
+    }
+
+    ParsedSseEvent {
+        event_type,
+        data: data.map(|d| String::from_utf8_lossy(&d).into_owned()),
+    }
+}
+
+fn trim_right_cr(line: &[u8]) -> &[u8] {
+    line.strip_suffix(b"\r").unwrap_or(line)
+}
+
+/// Trim leading/trailing ASCII whitespace (parity with Go `bytes.TrimSpace` for
+/// the ASCII SSE payloads we account for).
+fn trim_ascii_space(value: &[u8]) -> &[u8] {
+    let start = value
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(value.len());
+    let end = value
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(start, |i| i + 1);
+    &value[start..end]
 }
 
 fn parse_frame(raw: &[u8]) -> Result<SseFrame, SseError> {
@@ -371,6 +466,76 @@ mod tests {
         assert_eq!(frames[0].event.as_deref(), Some(" spaced"));
         assert_eq!(frames[0].comments, vec![" pad".to_string()]);
         assert_eq!(frames[0].data, " x");
+    }
+
+    #[test]
+    fn parse_event_extracts_event_type_and_data() {
+        let parsed = parse_event(b"event: content_block_delta\ndata: {\"type\":\"text\"}");
+        assert_eq!(parsed.event_type, "content_block_delta");
+        assert_eq!(parsed.data.as_deref(), Some("{\"type\":\"text\"}"));
+    }
+
+    #[test]
+    fn parse_event_no_event_line_leaves_event_type_empty() {
+        let parsed = parse_event(b"data: {\"ok\":true}");
+        assert!(parsed.event_type.is_empty());
+        assert_eq!(parsed.data.as_deref(), Some("{\"ok\":true}"));
+    }
+
+    #[test]
+    fn parse_event_multiline_data_returns_only_first_line() {
+        let parsed = parse_event(b"event: message\ndata: first-line\ndata: second-line");
+        assert_eq!(parsed.event_type, "message");
+        assert_eq!(parsed.data.as_deref(), Some("first-line"));
+    }
+
+    #[test]
+    fn parse_event_with_multiline_data_joins_fields_without_changing_event() {
+        const RAW: &str = "event: usage\r\ndata: first\r\ndata:\r\n: comment\r\ndata:  last ";
+        let event = RAW.as_bytes();
+        let parsed = parse_event_with_multiline_data(event);
+        assert_eq!(parsed.event_type, "usage");
+        assert_eq!(parsed.data.as_deref(), Some("first\n\n last "));
+        assert_eq!(std::str::from_utf8(event).unwrap(), RAW);
+    }
+
+    #[test]
+    fn parse_event_ignores_carriage_return_at_line_end() {
+        let parsed = parse_event(b"event: message\r\ndata: {}\r");
+        assert_eq!(parsed.event_type, "message");
+        assert_eq!(parsed.data.as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn parse_event_empty_event_returns_empty_values() {
+        let parsed = parse_event(&[]);
+        assert!(parsed.event_type.is_empty());
+        assert!(parsed.data.is_none());
+    }
+
+    #[test]
+    fn split_next_event_returns_frame_without_blank_line() {
+        let buf = b"data: {\"a\":1}\n\ndata: next\n\n";
+        let (event, consumed) = split_next_event(buf).expect("first event");
+        assert_eq!(event, b"data: {\"a\":1}");
+        assert_eq!(consumed, b"data: {\"a\":1}\n\n".len());
+        let (event2, consumed2) = split_next_event(&buf[consumed..]).expect("second");
+        assert_eq!(event2, b"data: next");
+        assert_eq!(consumed2, b"data: next\n\n".len());
+        assert!(split_next_event(&buf[consumed + consumed2..]).is_none());
+        assert!(split_next_event(b"data: incomplete").is_none());
+        assert!(split_next_event(b"").is_none());
+    }
+
+    #[test]
+    fn split_next_event_handles_crlf_delimiter() {
+        let buf = b"event: usage\r\ndata: {}\r\n\r\n";
+        let (event, consumed) = split_next_event(buf).expect("crlf event");
+        assert_eq!(event, b"event: usage\r\ndata: {}");
+        assert_eq!(consumed, buf.len());
+        let parsed = parse_event_with_multiline_data(event);
+        assert_eq!(parsed.event_type, "usage");
+        assert_eq!(parsed.data.as_deref(), Some("{}"));
     }
 }
 

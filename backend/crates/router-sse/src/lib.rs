@@ -20,7 +20,10 @@ pub use forward::{
     with_idle_timeout, PassthroughForwarder, StreamEndReason, StreamTelemetry, StreamUsage,
     DEFAULT_SSE_IDLE_TIMEOUT,
 };
-pub use parse::{encode_comment, encode_done, encode_frame, sse_field_value, SseFrame, SseParser};
+pub use parse::{
+    encode_comment, encode_done, encode_frame, parse_event, parse_event_with_multiline_data,
+    split_next_event, sse_field_value, ParsedSseEvent, SseFrame, SseParser,
+};
 pub use request_context::{
     body_session_id, clip_legacy_raw_session_id, metadata_session_id, ConversationSurface,
     LEGACY_RAW_SESSION_ID_LIMIT,

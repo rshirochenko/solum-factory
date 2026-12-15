@@ -19,6 +19,8 @@ use crate::sse_machine::{SseEndReason as MachineEndReason, SseLifecycleMachine};
 pub struct StreamUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// OpenAI `prompt_tokens_details.cached_tokens` (0 when absent).
+    pub cached_tokens: u64,
 }
 
 /// Observability side-channel collected while forwarding SSE bytes.
@@ -307,10 +309,16 @@ fn encode_observed_frame(frame: &SseFrame) -> Bytes {
 }
 
 fn extract_usage_from_frame(frame: &SseFrame) -> Option<StreamUsage> {
+    // `SseParser` already joins multiline `data:` fields; UsageExtractor uses
+    // `parse_event_with_multiline_data` for the same accounting on raw buffers.
     if frame.data.trim().is_empty() || frame.is_done() {
         return None;
     }
-    let value: Value = serde_json::from_str(frame.data.trim()).ok()?;
+    extract_usage_from_json(frame.data.trim())
+}
+
+fn extract_usage_from_json(payload: &str) -> Option<StreamUsage> {
+    let value: Value = serde_json::from_str(payload.trim()).ok()?;
     if let Some(usage) = value.get("usage") {
         if let Some(input) = usage.get("prompt_tokens").and_then(Value::as_u64) {
             let output = usage
@@ -320,6 +328,7 @@ fn extract_usage_from_frame(frame: &SseFrame) -> Option<StreamUsage> {
             return Some(StreamUsage {
                 input_tokens: input,
                 output_tokens: output,
+                cached_tokens: openai_cached_tokens(usage),
             });
         }
         let input = usage
@@ -334,6 +343,7 @@ fn extract_usage_from_frame(frame: &SseFrame) -> Option<StreamUsage> {
             return Some(StreamUsage {
                 input_tokens: input,
                 output_tokens: output,
+                cached_tokens: openai_cached_tokens(usage),
             });
         }
     }
@@ -350,10 +360,24 @@ fn extract_usage_from_frame(frame: &SseFrame) -> Option<StreamUsage> {
             return Some(StreamUsage {
                 input_tokens: input,
                 output_tokens: output,
+                cached_tokens: 0,
             });
         }
     }
     None
+}
+
+fn openai_cached_tokens(usage: &Value) -> u64 {
+    for key in ["prompt_tokens_details", "input_tokens_details"] {
+        if let Some(cached) = usage
+            .get(key)
+            .and_then(|d| d.get("cached_tokens"))
+            .and_then(Value::as_u64)
+        {
+            return cached;
+        }
+    }
+    0
 }
 
 /// Default SSE idle timeout (parity with upstream `ROUTER_SSE_IDLE_TIMEOUT_SECONDS`).
@@ -639,7 +663,26 @@ mod tests {
             f.telemetry().usage,
             Some(StreamUsage {
                 input_tokens: 9,
-                output_tokens: 2
+                output_tokens: 2,
+                cached_tokens: 0
+            })
+        );
+    }
+
+    #[test]
+    fn extracts_openai_usage_from_multiline_sse_data() {
+        // Upstream #3214: usage JSON split across data: lines must still account.
+        let mut f = PassthroughForwarder::new();
+        let chunk = Bytes::from_static(
+            b"data: {\ndata: \"usage\":{\"prompt_tokens\":100,\"completion_tokens\":30,\"prompt_tokens_details\":{\"cached_tokens\":80}}}\n\n",
+        );
+        let _ = f.observe(chunk).unwrap();
+        assert_eq!(
+            f.telemetry().usage,
+            Some(StreamUsage {
+                input_tokens: 100,
+                output_tokens: 30,
+                cached_tokens: 80
             })
         );
     }
@@ -662,7 +705,8 @@ mod tests {
             f.telemetry().usage,
             Some(StreamUsage {
                 input_tokens: 4,
-                output_tokens: 5
+                output_tokens: 5,
+                cached_tokens: 0
             })
         );
     }
@@ -725,7 +769,8 @@ mod tests {
             f.telemetry().usage,
             Some(StreamUsage {
                 input_tokens: 0,
-                output_tokens: 3
+                output_tokens: 3,
+                cached_tokens: 0
             })
         );
     }
@@ -771,7 +816,8 @@ mod tests {
             f.telemetry().usage,
             Some(StreamUsage {
                 input_tokens: 2,
-                output_tokens: 0
+                output_tokens: 0,
+                cached_tokens: 0
             })
         );
     }
@@ -891,7 +937,8 @@ mod tests {
             framed.telemetry().usage,
             Some(StreamUsage {
                 input_tokens: 1,
-                output_tokens: 2
+                output_tokens: 2,
+                cached_tokens: 0
             })
         );
     }
@@ -925,7 +972,8 @@ mod tests {
             tel.usage,
             Some(StreamUsage {
                 input_tokens: 3,
-                output_tokens: 4
+                output_tokens: 4,
+                cached_tokens: 0
             })
         );
     }
