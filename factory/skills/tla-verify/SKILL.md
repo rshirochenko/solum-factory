@@ -41,7 +41,7 @@ Trace modules still match, and `./factory/scripts/tla_check.sh` is green.
 |---|---|---|---|
 | `factory/specs/tla/failover/` | `Failover.cfg` pass · `_Buggy.cfg` fail | `FailoverTrace.tla` | `FailoverExecutor::execute` — `backend/crates/router-serving/src/failover/executor.rs` (`tla_failover_dispatch`); bug switch `SOLUM_TLA_TRACE_BUGGY` |
 | `factory/specs/tla/session_pin/` | `SessionPin.cfg` pass (CAS) · `_Buggy.cfg` fail (LWW) · `_Fixed.cfg` pass | `SessionPinTrace.tla` | `TurnRouter::lookup_sticky_pin` — `turn.rs` (`Load`/`Decide`/`Upsert`/`DeletePin`/`MarkIneligible`); `SessionPinStore::compare_and_swap` in `router-db` / `session_pin.rs` |
-| `factory/specs/tla/sse_lifecycle/` | `SseLifecycle.cfg` pass (persist) · `_Buggy` / `_NoPersist` fail | `SseLifecycleTrace.tla` | `PassthroughForwarder::{observe,finish,note_disconnect,note_idle}` + `passthrough_with_persist` — `backend/crates/router-sse/src/forward.rs` |
+| `factory/specs/tla/sse_lifecycle/` | `SseLifecycle.cfg` pass (persist) · `_Buggy` / `_NoPersist` fail | `SseLifecycleTrace.tla` | `PassthroughForwarder::{observe,finish,note_disconnect,note_idle}` + `passthrough_with_persist` — `backend/crates/router-sse/src/forward/` |
 
 Sink: `backend/crates/router-tla-trace` (feature `enabled`). Dependents enable via
 `tla-trace` feature. Production builds without the feature compile emits away.

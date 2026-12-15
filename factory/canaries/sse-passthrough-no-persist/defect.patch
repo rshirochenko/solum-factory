@@ -1,8 +1,7 @@
-diff --git a/backend/crates/router-sse/src/forward.rs b/backend/crates/router-sse/src/forward.rs
-index e0f387e..3808e3e 100644
---- a/backend/crates/router-sse/src/forward.rs
-+++ b/backend/crates/router-sse/src/forward.rs
-@@ -146,9 +146,8 @@ impl PassthroughForwarder {
+diff --git a/backend/crates/router-sse/src/forward/forwarder.rs b/backend/crates/router-sse/src/forward/forwarder.rs
+--- a/backend/crates/router-sse/src/forward/forwarder.rs
++++ b/backend/crates/router-sse/src/forward/forwarder.rs
+@@ -214,7 +214,6 @@
          {
              self.telemetry.terminal_seen = true;
          }
@@ -12,5 +11,3 @@ index e0f387e..3808e3e 100644
 +        // CANARY: usage extracted but never persisted on telemetry.
 +        let _ = extract_usage_from_frame(frame);
      }
- }
- 

@@ -51,7 +51,7 @@ INSTA_UPDATE=1 cargo test -p router-api --test snapshots
 | `backend/openapi/v1.yaml` / `v1.json` | openapi_contract |
 | `backend/crates/router-serving/src/failover/` | model_based_failover |
 | `backend/crates/router-core/src/session_pin.rs` | model_based_pin |
-| `backend/crates/router-sse/src/forward.rs` | model_based_sse |
+| `backend/crates/router-sse/src/forward/` | model_based_sse |
 | `factory/fixtures/differential/**` | differential |
 | `factory/specs/tla/{failover,session_pin,sse_lifecycle}/**` | model-based mirrors |
 

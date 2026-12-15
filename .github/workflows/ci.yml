@@ -314,7 +314,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(factory/scripts/smt_routing_check\.sh|factory/skills/contract-verify/|factory/docs/DESIGN_BY_CONTRACT\.md|factory/docs/statecharts/|factory/factory\.yaml|backend/crates/router-core/src/(contract|routing_smt|session_pin_machine)\.rs|backend/crates/router-core/src/bin/smt_routing_check\.rs|backend/crates/router-serving/src/failover(_machine)?\.rs|backend/crates/router-sse/src/(forward|sse_machine)\.rs)'; then
+            '^(factory/scripts/smt_routing_check\.sh|factory/skills/contract-verify/|factory/docs/DESIGN_BY_CONTRACT\.md|factory/docs/statecharts/|factory/factory\.yaml|backend/crates/router-core/src/(contract|routing_smt|session_pin_machine)\.rs|backend/crates/router-core/src/bin/smt_routing_check\.rs|backend/crates/router-serving/src/failover|backend/crates/router-sse/src/(forward|sse_machine))'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -374,7 +374,7 @@ jobs:
             echo "tla filter: empty diff; running TLC (fail-open)" >&2
             echo "run=true" >> "$GITHUB_OUTPUT"
           elif echo "$files" | grep -Eiq \
-            '^(factory/specs/tla/|factory/scripts/tla_check\.sh|factory/scripts/tla_trace\.sh|factory/scripts/proof_report\.sh|factory/scripts/lib/proof_fragment\.sh|factory/skills/tla-verify/|factory/docs/TLA_VERIFICATION\.md|factory/docs/PROOF_REPORT\.md|factory/factory\.yaml|backend/crates/router-tla-trace/|backend/crates/router-serving/|backend/crates/router-sse/src/forward\.rs|backend/crates/router-db/src/pins\.rs|backend/crates/router-core/src/session_pin\.rs|backend/crates/router-api/src/proxy\.rs|backend/crates/router-api/src/responses\.rs|backend/crates/router-providers/src/stream\.rs)'; then
+            '^(factory/specs/tla/|factory/scripts/tla_check\.sh|factory/scripts/tla_trace\.sh|factory/scripts/proof_report\.sh|factory/scripts/lib/proof_fragment\.sh|factory/skills/tla-verify/|factory/docs/TLA_VERIFICATION\.md|factory/docs/PROOF_REPORT\.md|factory/factory\.yaml|backend/crates/router-tla-trace/|backend/crates/router-serving/|backend/crates/router-sse/src/forward|backend/crates/router-db/src/pins\.rs|backend/crates/router-core/src/session_pin\.rs|backend/crates/router-api/src/proxy|backend/crates/router-api/src/responses|backend/crates/router-providers/src/stream\.rs)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -461,7 +461,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(factory/proofs/lean/|factory/scripts/lean_check\.sh|factory/skills/lean-verify/|factory/docs/LEAN_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-core/src/catalog\.rs|backend/crates/router-serving/src/failover\.rs|backend/crates/router-serving/src/cost_gate\.rs|backend/crates/router-hmm/src/selection\.rs|backend/crates/router-classifier/src/heuristic\.rs|backend/crates/router-core/tests/lean_diff_|backend/crates/router-serving/tests/lean_diff_|backend/crates/router-hmm/tests/lean_diff_|backend/crates/router-classifier/tests/lean_diff_)'; then
+            '^(factory/proofs/lean/|factory/scripts/lean_check\.sh|factory/skills/lean-verify/|factory/docs/LEAN_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-core/src/catalog\.rs|backend/crates/router-serving/src/failover|backend/crates/router-serving/src/cost_gate\.rs|backend/crates/router-hmm/src/selection\.rs|backend/crates/router-classifier/src/heuristic\.rs|backend/crates/router-core/tests/lean_diff_|backend/crates/router-serving/tests/lean_diff_|backend/crates/router-hmm/tests/lean_diff_|backend/crates/router-classifier/tests/lean_diff_)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -538,7 +538,7 @@ jobs:
           files="$(git diff --name-only "$base"..."$head" || true)"
           echo "$files"
           if echo "$files" | grep -Eiq \
-            '^(factory/scripts/kani\.sh|factory/skills/kani-verify/|factory/docs/KANI_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-core/src/catalog\.rs|backend/crates/router-auth/src/key\.rs|backend/crates/router-sse/src/parse\.rs|backend/crates/router-serving/src/failover\.rs|backend/crates/router-serving/src/cost_gate\.rs|backend/crates/router-hmm/src/selection\.rs|backend/crates/router-classifier/src/heuristic\.rs|backend/crates/router-telemetry/src/sink\.rs)'; then
+            '^(factory/scripts/kani\.sh|factory/skills/kani-verify/|factory/docs/KANI_VERIFICATION\.md|factory/factory\.yaml|backend/crates/router-core/src/catalog\.rs|backend/crates/router-auth/src/key\.rs|backend/crates/router-sse/src/parse\.rs|backend/crates/router-serving/src/failover|backend/crates/router-serving/src/cost_gate\.rs|backend/crates/router-hmm/src/selection\.rs|backend/crates/router-classifier/src/heuristic\.rs|backend/crates/router-telemetry/src/sink\.rs)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
