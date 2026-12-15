@@ -408,7 +408,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ~/.cache/solum-tla
-          key: tla-1.8.0-cm-202612012002-a44d1d01-8271a0f6
+          key: tla-1.8.0-cm-202612012002-23fd7a13-8271a0f6
 
       - name: Install Rust toolchain (trace scenarios, pinned)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'

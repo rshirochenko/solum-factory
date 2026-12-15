@@ -9,7 +9,8 @@ cd "$ROOT"
 
 TLA_VERSION="1.8.0"
 TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
-TLA_SHA256="a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6"
+# Keep in sync with factory/scripts/tla_check.sh (v1.8.0 asset re-published 2026-12-15).
+TLA_SHA256="23fd7a13617b05a86f2ed3de0d86776968fa1f4096bbff2f5db98190728d091d"
 
 CM_TAG="202612012002"
 CM_URL="https://github.com/tlaplus/CommunityModules/releases/download/${CM_TAG}/CommunityModules-deps-${CM_TAG}.jar"
