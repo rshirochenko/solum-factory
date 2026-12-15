@@ -29,12 +29,24 @@ pub enum Tier {
     High,
 }
 
+/// Long-context price step (upstream `LongContextPricing`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LongContextPricing {
+    pub threshold_tokens: u32,
+    pub input_usd_per_1m: f64,
+    pub output_usd_per_1m: f64,
+    pub cache_write_multiplier: f64,
+    pub cache_read_multiplier: f64,
+}
+
 /// Token pricing in USD per 1M tokens (converted to micros at the boundary).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct Pricing {
     pub input_usd_per_1m: f64,
     pub output_usd_per_1m: f64,
     pub cache_read_multiplier: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_context: Option<LongContextPricing>,
 }
 
 impl Pricing {
@@ -43,11 +55,17 @@ impl Pricing {
             input_usd_per_1m,
             output_usd_per_1m,
             cache_read_multiplier: 0.0,
+            long_context: None,
         }
     }
 
     pub const fn with_cache_read(mut self, multiplier: f64) -> Self {
         self.cache_read_multiplier = multiplier;
+        self
+    }
+
+    pub fn with_long_context(mut self, long: LongContextPricing) -> Self {
+        self.long_context = Some(long);
         self
     }
 
@@ -142,6 +160,44 @@ impl ProviderBinding {
             subscription_overflow_only: false,
         }
     }
+
+    pub fn with_upstream(mut self, upstream_id: impl Into<String>) -> Self {
+        self.upstream_id = Some(upstream_id.into());
+        self
+    }
+
+    pub fn with_max_images(mut self, max_images: u32) -> Self {
+        self.max_images_per_request = Some(max_images);
+        self
+    }
+}
+
+/// Routable (non-force-only, non-overflow) bindings in catalog order.
+pub fn routable_bindings(model: &Model) -> impl Iterator<Item = &ProviderBinding> {
+    model
+        .providers
+        .iter()
+        .filter(|b| !b.subscription_overflow_only && !b.force_model_only)
+}
+
+/// First routable binding whose provider is in `available`.
+pub fn resolve_binding<'a>(
+    model_id: &str,
+    catalog: &'a dyn Catalog,
+    available: &std::collections::HashSet<String>,
+) -> Option<&'a ProviderBinding> {
+    let model = catalog.by_id(model_id)?;
+    routable_bindings(model).find(|b| available.contains(b.provider.as_str()))
+}
+
+/// Binding for an exact `(model, provider)` pair (includes force-only).
+pub fn binding_for<'a>(
+    model_id: &str,
+    provider: &str,
+    catalog: &'a dyn Catalog,
+) -> Option<&'a ProviderBinding> {
+    let model = catalog.by_id(model_id)?;
+    model.providers.iter().find(|b| b.provider == provider)
 }
 
 /// Capability flags used by candidate filtering.
@@ -246,6 +302,15 @@ fn self_hosted_models() -> &'static [Model] {
 }
 
 fn build_self_hosted_models() -> Vec<Model> {
+    // Nested append mirrors upstream `slices.Concat(qwenModels, …)` assembly so
+    // catalog parsers see stable family blocks (NN 13 / soft-dep for NN 15).
+    let mut models = anthropic_openai_models();
+    models.extend(crate::catalog_qwen::qwen_models());
+    models.extend(crate::catalog_open_roster::open_roster_models());
+    crate::concentrate_bindings::with_concentrate_bindings(models)
+}
+
+fn anthropic_openai_models() -> Vec<Model> {
     let anthropic = |input: f64, output: f64, cache: f64| {
         ProviderBinding::primary(
             "anthropic",
@@ -272,6 +337,26 @@ fn build_self_hosted_models() -> Vec<Model> {
             max_output_tokens: None,
             capabilities: caps(true),
             providers: vec![anthropic(1.0, 5.0, 0.10)],
+        },
+        Model {
+            id: "claude-haiku-5-5".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 1_000_000,
+            max_output_tokens: None,
+            capabilities: caps(true),
+            providers: vec![ProviderBinding::primary(
+                "anthropic",
+                Pricing::new(0.10, 0.50)
+                    .with_cache_read(0.10)
+                    .with_long_context(LongContextPricing {
+                        threshold_tokens: 100_000,
+                        input_usd_per_1m: 0.50,
+                        output_usd_per_1m: 2.50,
+                        cache_write_multiplier: 1.25,
+                        cache_read_multiplier: 0.10,
+                    }),
+            )],
         },
         Model {
             id: "claude-sonnet-4-5".into(),
@@ -389,9 +474,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn self_hosted_subset_is_anthropic_and_openai_only() {
+    fn self_hosted_subset_keeps_anthropic_openai_core_plus_open_roster() {
         let catalog = StaticCatalog;
         assert!(!catalog.models().is_empty());
+        let allowed = [
+            "anthropic",
+            "openai",
+            "concentrate",
+            "deepinfra",
+            "fireworks",
+            "openrouter",
+            "together",
+        ];
         for model in catalog.models() {
             let providers: Vec<_> = model
                 .providers
@@ -399,16 +493,19 @@ mod tests {
                 .map(|b| b.provider.as_str())
                 .collect();
             assert!(
-                providers
-                    .iter()
-                    .all(|p| *p == "anthropic" || *p == "openai"),
+                providers.iter().all(|p| allowed.contains(p)),
                 "unexpected providers for {}: {providers:?}",
                 model.id
             );
         }
         assert!(catalog.by_id("claude-sonnet-4-5").is_some());
         assert!(catalog.by_id("gpt-4.1-mini").is_some());
+        assert!(catalog.by_id("claude-haiku-5-5").is_some());
+        assert!(catalog.by_id("qwen/qwen3.8-flash").is_some());
         assert!(catalog.by_id("gemini-2.5-pro").is_none());
+        // Concentrate binding is layered onto Anthropic/OpenAI arms.
+        let haiku = catalog.by_id("claude-haiku-4-5").expect("haiku");
+        assert!(haiku.providers.iter().any(|b| b.provider == "concentrate"));
     }
 
     #[test]

@@ -75,6 +75,7 @@ proptest! {
             input_usd_per_1m: input_usd,
             output_usd_per_1m: output_usd,
             cache_read_multiplier: cache,
+            long_context: None,
         };
         let once = serde_json::to_value(&price).expect("serialize");
         let back: Pricing = serde_json::from_value(once.clone()).expect("deserialize");

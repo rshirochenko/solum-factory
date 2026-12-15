@@ -225,6 +225,10 @@ fn build_registry() -> std::collections::HashMap<&'static str, ModelSpec> {
         ModelSpec::new([AssistantPrefill, TemperatureOrTopP]),
     );
 
+    // OpenAI-compatible open models (upstream `openAICompatBase` / eb256eef).
+    map.insert("qwen/qwen3.8-flash", ModelSpec::default());
+    map.insert("qwen/qwen3.8-max", ModelSpec::default());
+
     map
 }
 

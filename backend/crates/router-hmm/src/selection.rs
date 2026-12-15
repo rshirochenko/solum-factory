@@ -322,8 +322,18 @@ mod tests {
 
     #[test]
     fn preferred_provider_breaks_ties_via_binding() {
-        let mut candidates = all_candidates();
-        candidates.preferred_provider = Some("openai".into());
+        // Restrict to arms that expose an OpenAI binding so the preference is
+        // observable (open-roster models may only bind deepinfra/openrouter).
+        let mut candidates = Candidates {
+            models: vec![
+                "gpt-4.1-nano".into(),
+                "gpt-4.1-mini".into(),
+                "gpt-5-nano".into(),
+                "claude-haiku-4-5".into(),
+            ],
+            preferred_provider: Some("openai".into()),
+            ..Candidates::default()
+        };
         let arm = select_arm(
             &StaticCatalog,
             &candidates,
@@ -332,6 +342,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(arm.provider, "openai");
+        assert!(arm.model.starts_with("gpt-"), "got {}", arm.model);
+
+        // Without the preference, the Claude arm remains selectable via anthropic.
+        candidates.preferred_provider = None;
+        let arm_any = select_arm(
+            &StaticCatalog,
+            &candidates,
+            &facts(ComplexityTier::Low, 0.8, 0.6),
+            0.7,
+        )
+        .unwrap();
+        assert!(
+            arm_any.provider == "openai" || arm_any.provider == "anthropic",
+            "got {}",
+            arm_any.provider
+        );
     }
 
     #[test]

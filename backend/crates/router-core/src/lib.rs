@@ -2,8 +2,12 @@
 
 pub mod candidates;
 pub mod catalog;
+pub mod catalog_open_roster;
+pub mod catalog_qwen;
+pub mod concentrate_bindings;
 pub mod contract;
 pub mod error;
+pub mod force_model_aliases;
 pub mod ids;
 pub mod invalidation;
 pub mod model_passthrough;
@@ -18,10 +22,14 @@ pub mod types;
 
 pub use candidates::{filter_candidates, CandidateViolation, Candidates, FilterRequest};
 pub use catalog::{
-    add_cost_micros, usd_to_micros, Capabilities, Catalog, Model, Pricing, ProviderBinding, Source,
-    StaticCatalog, Tier,
+    add_cost_micros, binding_for, resolve_binding, routable_bindings, usd_to_micros, Capabilities,
+    Catalog, LongContextPricing, Model, Pricing, ProviderBinding, Source, StaticCatalog, Tier,
+};
+pub use concentrate_bindings::{
+    with_concentrate_bindings, MODEL_MIMO_V26_PRO, PROVIDER_CONCENTRATE,
 };
 pub use error::{CoreError, RouteError};
+pub use force_model_aliases::resolve_force_model_alias;
 pub use ids::{ModelId, ProviderId};
 pub use invalidation::{InvalidationBus, NoopInvalidationBus};
 pub use model_passthrough::{is_automatic_routing_model, resolve_force_model_id};
