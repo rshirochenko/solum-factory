@@ -1,5 +1,5 @@
 {
-  "head_sha": "0dd89b9153634957702d96064c40629106aafccf",
+  "head_sha": "f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
   "releases": [
     {
       "tag_name": "hmm-model-v1",
@@ -12,17 +12,17 @@
   ],
   "tags": [
     {
-      "name": "router-v0.2.44",
-      "commit": { "sha": "4007d3730e55aac63e4e2e2f957ca6752f56182a" }
+      "name": "router-v0.2.46",
+      "commit": { "sha": "b14d2f72ac1e45c7d0ac4068609148e0a1a353ce" }
     }
   ],
   "commits": [
     {
-      "sha": "0dd89b9153634957702d96064c40629106aafccf",
-      "html_url": "https://github.com/weave-os/router/commit/0dd89b9153634957702d96064c40629106aafccf",
+      "sha": "f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
+      "html_url": "https://github.com/weave-os/router/commit/f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
       "commit": {
-        "message": "fix(install): preserve Codex model selection on update and raise Claude hook timeout (#3264)",
-        "author": { "date": "2026-12-14T00:14:24Z" }
+        "message": "chore(deps): bump filelock from 4.2.5 to 4.3.0 in /bench (#3293)",
+        "author": { "date": "2026-12-15T00:27:46Z" }
       },
       "files": []
     }

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Gate-approved mirror (Solum subset) |
+| Status | Watermark advanced (Solum subset; #166) |
 | Upstream | [`weave-os/router`](https://github.com/weave-os/router) |
 | Range | `0dd89b915363` → `f4b82ebb751f` |
 | Nearest formal tag | `router-v0.2.46` (tag SHA is npm-only; Solum watermark advances to head SHA) |
@@ -100,7 +100,7 @@ Ordered oldest → newest for implementation. Titles use `[Upstream router-v0.2.
 
 ## Watermark target
 
-After NN 01–19 land:
+After NN 01–19 land (completed via #166):
 
 | Field | Value |
 |---|---|

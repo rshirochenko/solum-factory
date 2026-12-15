@@ -113,7 +113,7 @@ class TestCheckUpstreamReleasesOffline(unittest.TestCase):
     def test_commit_categorization_via_commits_mode(self) -> None:
         # State with tag matching newest tag so we fall through to commits.
         state = json.loads(STATE.read_text(encoding="utf-8"))
-        state["last_synced_tag"] = "router-v0.2.45"
+        state["last_synced_tag"] = "router-v0.2.47"
         with tempfile.TemporaryDirectory() as tmp:
             state_path = Path(tmp) / "state.json"
             state_path.write_text(json.dumps(state), encoding="utf-8")
