@@ -80,7 +80,7 @@ Never weaken a property to silence a real finding.
 | HMM selection | `router-hmm` properties: `effective_alpha` clamp, score axes ∈[0,1], deterministic `select_arm`, exclusions | `backend/crates/router-hmm/src/selection.rs` |
 | Classifier | `router-classifier` properties: domain/sensitivity/confidence bounds, idempotence, token monotonicity; fuzz `classify_prompt` | `backend/crates/router-classifier/src/heuristic.rs`, `client.rs` |
 | Pricing / filter | `router-core` properties: `usd_to_micros`, non-neg costs, filter exclusions, Pricing serde round-trip | `backend/crates/router-core/src/catalog.rs`, `candidates.rs` |
-| Cost gate / failover | `router-serving` properties: budget ≤ cap, escalation floor, attempt budget state machine, status oracle | `backend/crates/router-serving/src/cost_gate.rs`, `failover.rs` |
+| Cost gate / failover | `router-serving` properties: budget ≤ cap, escalation floor, attempt budget state machine, status oracle | `backend/crates/router-serving/src/cost_gate.rs`, `failover/` |
 | Auth | `router-auth` properties: hash/verify, fingerprint lengths, AES-GCM round-trip, header precedence, bearer parse; fuzz `aes_gcm_decrypt`, `bearer_token` | `backend/crates/router-auth/src/{key,encrypt,token}.rs` |
 | Telemetry costs | `router-telemetry` properties: saturating session sum model, USD string shape | `backend/crates/router-telemetry/src/sink.rs` |
 | Config | `router-config` properties: invalid port/bool Err, mode aliases, DATABASE_URL wins | `backend/crates/router-config/src/lib.rs` |
