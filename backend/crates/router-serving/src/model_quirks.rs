@@ -56,6 +56,18 @@ mod tests {
                 rejects_sampling_params(model),
                 "{model} should drop sampling params"
             );
+            assert!(
+                !temperature_or_top_p_only(model),
+                "{model} drops all sampling; not temperature-or-top_p"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_and_openai_models_have_no_claude_sampling_quirks() {
+        for model in ["totally-unknown-model", "gpt-4.1", "gpt-5"] {
+            assert!(!rejects_sampling_params(model), "{model}");
+            assert!(!temperature_or_top_p_only(model), "{model}");
         }
     }
 }

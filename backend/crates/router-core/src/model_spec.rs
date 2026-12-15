@@ -41,11 +41,6 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
-    /// Empty spec (unknown models): no quirks.
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
     /// Build a spec from the given capability list.
     pub fn new(caps: impl IntoIterator<Item = ModelCapability>) -> Self {
         Self {
@@ -72,17 +67,13 @@ pub fn lookup(model: &str) -> ModelSpec {
             return spec.clone();
         }
     }
-    ModelSpec::empty()
+    ModelSpec::default()
 }
 
 /// Strip a trailing Anthropic-style date suffix from a model id.
+///
+/// Matches upstream `-\d{4}-?\d{2}-?\d{2}$` without pulling in the regex crate.
 pub fn strip_date_suffix(model: &str) -> &str {
-    // Match `-\d{4}-?\d{2}-?\d{2}$` without pulling in the regex crate.
-    let bytes = model.as_bytes();
-    if bytes.len() < 9 {
-        return model;
-    }
-    // Try `-YYYY-MM-DD` (11 chars) then `-YYYYMMDD` (9 chars).
     if let Some(stripped) = strip_suffixed_date(model, true) {
         return stripped;
     }
@@ -106,17 +97,31 @@ fn strip_suffixed_date(model: &str, dashed: bool) -> Option<&str> {
     if dashed {
         // YYYY-MM-DD
         let b = digits.as_bytes();
-        if b.len() != 10
-            || !b[0..4].iter().all(u8::is_ascii_digit)
-            || b[4] != b'-'
-            || !b[5..7].iter().all(u8::is_ascii_digit)
-            || b[7] != b'-'
-            || !b[8..10].iter().all(u8::is_ascii_digit)
-        {
+        if b.len() != 10 {
             return None;
         }
-    } else if digits.len() != 8 || !digits.bytes().all(|c| c.is_ascii_digit()) {
-        return None;
+        if !b[0..4].iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        if b[4] != b'-' {
+            return None;
+        }
+        if !b[5..7].iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        if b[7] != b'-' {
+            return None;
+        }
+        if !b[8..10].iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+    } else {
+        if digits.len() != 8 {
+            return None;
+        }
+        if !digits.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
     }
     Some(&model[..start])
 }
@@ -246,11 +251,13 @@ mod tests {
         // Exact base id is registered; date-suffixed variant falls back after strip
         // only when the stripped form matches a registry key.
         assert!(lookup("claude-sonnet-4-5-20250514").supports(ModelCapability::TemperatureOrTopP));
+        assert!(lookup("claude-sonnet-4-5-2025-05-14").supports(ModelCapability::TemperatureOrTopP));
     }
 
     #[test]
     fn unknown_model_has_empty_spec() {
         let spec = lookup("totally-unknown-model");
+        assert_eq!(spec, ModelSpec::default());
         assert!(!spec.supports(ModelCapability::SamplingParamsUnsupported));
         assert!(!spec.supports(ModelCapability::TemperatureOrTopP));
     }
@@ -266,5 +273,50 @@ mod tests {
             "claude-sonnet-4-5"
         );
         assert_eq!(strip_date_suffix("claude-sonnet-4-5"), "claude-sonnet-4-5");
+    }
+
+    #[test]
+    fn strip_date_suffix_rejects_short_and_non_date_tails() {
+        assert_eq!(strip_date_suffix(""), "");
+        assert_eq!(strip_date_suffix("short"), "short");
+        assert_eq!(strip_date_suffix("-20250514"), "-20250514"); // no base left
+        assert_eq!(strip_date_suffix("x-20250514"), "x");
+        // Non-digit / wrong separators must not strip.
+        assert_eq!(
+            strip_date_suffix("claude-sonnet-4-5-202X-05-14"),
+            "claude-sonnet-4-5-202X-05-14"
+        );
+        assert_eq!(
+            strip_date_suffix("claude-sonnet-4-5-2025X05-14"),
+            "claude-sonnet-4-5-2025X05-14"
+        );
+        assert_eq!(
+            strip_date_suffix("claude-sonnet-4-5-2025-0X-14"),
+            "claude-sonnet-4-5-2025-0X-14"
+        );
+        assert_eq!(
+            strip_date_suffix("claude-sonnet-4-5-2025-05-1X"),
+            "claude-sonnet-4-5-2025-05-1X"
+        );
+        assert_eq!(
+            strip_date_suffix("claude-sonnet-4-5-2025/05/14"),
+            "claude-sonnet-4-5-2025/05/14"
+        );
+        assert_eq!(
+            strip_date_suffix("claude-sonnet-4-5-2025051X"),
+            "claude-sonnet-4-5-2025051X"
+        );
+        assert_eq!(
+            strip_date_suffix("claude-sonnet-4-5-2025051"),
+            "claude-sonnet-4-5-2025051"
+        );
+    }
+
+    #[test]
+    fn model_spec_new_records_only_listed_caps() {
+        let spec = ModelSpec::new([ModelCapability::TemperatureOrTopP]);
+        assert!(spec.supports(ModelCapability::TemperatureOrTopP));
+        assert!(!spec.supports(ModelCapability::SamplingParamsUnsupported));
+        assert_ne!(spec, ModelSpec::default());
     }
 }
