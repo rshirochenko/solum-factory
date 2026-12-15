@@ -9,6 +9,8 @@
 //! single-pass byte splicing; upstream `78f35082a801`) and Anthropic user-prompt
 //! text extraction that keeps instructions trailing a leading client wrapper
 //! (upstream `dbea689221d4`).
+//!
+//! Ingress JSON hardening + `$ref` expansion budgets: upstream `91ca3231ecfd`.
 
 pub mod anthropic;
 pub mod anthropic_sampling;
@@ -17,7 +19,9 @@ pub mod custom_tool_input;
 pub mod empty_completion;
 pub mod error;
 pub mod gemini;
+pub mod json_object;
 mod json_span;
+pub mod media_requirements;
 pub mod message_strip;
 pub mod notice;
 pub mod openai;
@@ -25,6 +29,7 @@ pub mod request;
 pub mod response;
 pub mod responses_badge_strip;
 pub mod responses_writer;
+pub mod schema_inline;
 pub mod stream;
 pub mod strictify;
 pub mod tool_choice;
@@ -60,6 +65,11 @@ pub use gemini::{
     ConversationMessage, ConversationToolCall, ConversationToolResult, EscalationRole,
     GeminiLastKind, GeminiLastUserMessageInfo, GeminiRoutingPromptFacts, ERR_GEMINI_CACHED_CONTENT,
 };
+pub use json_object::{
+    count_top_level_key, json_nesting_depth_exceeded, validate_json_object, NotJsonObjectError,
+    MAX_JSON_NESTING_DEPTH,
+};
+pub use media_requirements::{openai_media_requirements, MAX_OPENAI_MEDIA_DEPTH};
 pub use message_strip::{
     strip_feedback_footer_from_gemini_contents, strip_feedback_footer_from_messages,
     strip_routing_marker_from_gemini_contents, strip_routing_marker_from_messages,
@@ -86,6 +96,11 @@ pub use responses_badge_strip::{
     TranslateStripError,
 };
 pub use responses_writer::{ResponsesNoticeState, ResponsesWriterState};
+pub use schema_inline::{
+    inline_schema_defs, inline_schema_defs_with_budget, sanitize_schema_for_gemini,
+    sanitize_schema_for_gemini_with_budget, schema_contains_definitions_or_refs, GeminiSchemaError,
+    GeminiSchemaIncompatible, SchemaInlineBudget, SchemaInlineBudgetExceeded,
+};
 pub use stream::{
     anthropic_event_to_openai_chunks, openai_chunk_to_anthropic_events, AnthropicStreamDelta,
     AnthropicStreamEvent, AnthropicToOpenAiStreamState, OpenAiToAnthropicStreamState,

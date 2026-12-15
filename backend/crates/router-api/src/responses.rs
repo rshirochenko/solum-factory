@@ -34,6 +34,7 @@ use crate::route::{
     build_domain_request, correlation_id, resolve_strategy_name, select_strategy, RouteApiError,
     RouteHttpRequest, X_ROUTER_MODEL, X_ROUTER_STRATEGY,
 };
+use crate::validated_json::ValidatedJson;
 
 /// Response header carrying the number of failover dispatch attempts.
 pub const X_ROUTER_FAILOVER_ATTEMPTS: HeaderName =
@@ -118,7 +119,7 @@ pub async fn create_response(
     auth: AuthContext,
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<ResponsesRequest>,
+    ValidatedJson(body): ValidatedJson<ResponsesRequest>,
 ) -> Result<impl IntoResponse, ResponsesError> {
     let started = Instant::now();
     let request_id = correlation_id(&headers);

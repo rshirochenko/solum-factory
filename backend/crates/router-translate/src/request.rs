@@ -58,14 +58,15 @@ pub fn anthropic_to_openai_request(
         }
     }
 
-    let tools = req.tools.as_ref().map(|t| {
-        anthropic_tools_to_openai(
+    let tools = match &req.tools {
+        Some(t) => Some(anthropic_tools_to_openai(
             t,
             OpenAiToolEmitOptions {
                 strict: opts.strict_tools,
             },
-        )
-    });
+        )?),
+        None => None,
+    };
 
     let tool_choice = req
         .tool_choice

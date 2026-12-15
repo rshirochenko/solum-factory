@@ -11,6 +11,7 @@ pub mod route;
 pub mod router;
 pub mod sessions;
 pub mod validate;
+pub mod validated_json;
 
 pub use health::{AppState, HealthResponse, LiveResponse, StartupResponse};
 pub use proxy::{

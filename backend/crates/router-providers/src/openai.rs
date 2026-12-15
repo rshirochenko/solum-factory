@@ -56,12 +56,20 @@ impl OpenAiClient {
         }
 
         let url = format!("{}/v1/chat/completions", self.base_url);
+        let body_bytes = serde_json::to_vec(&body)
+            .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
+        crate::prepared::validate_prepared_model_key(
+            &body_bytes,
+            "openai",
+            body.model.as_deref().unwrap_or(""),
+        )
+        .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
         let response = self
             .http
             .post(&url)
             .header("authorization", format!("Bearer {api_key}"))
             .header("content-type", "application/json")
-            .json(&body)
+            .body(body_bytes)
             .send()
             .await
             .map_err(map_reqwest_error)?;
@@ -102,13 +110,21 @@ impl OpenAiClient {
         body.stream = Some(true);
 
         let url = format!("{}/v1/chat/completions", self.base_url);
+        let body_bytes = serde_json::to_vec(&body)
+            .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
+        crate::prepared::validate_prepared_model_key(
+            &body_bytes,
+            "openai",
+            body.model.as_deref().unwrap_or(""),
+        )
+        .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
         let response = self
             .http
             .post(&url)
             .header("authorization", format!("Bearer {api_key}"))
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
-            .json(&body)
+            .body(body_bytes)
             .send()
             .await
             .map_err(map_reqwest_error)?;
