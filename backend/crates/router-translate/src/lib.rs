@@ -1,7 +1,9 @@
-//! Protocol translation between Anthropic Messages and OpenAI Chat Completions.
+//! Protocol translation between Anthropic Messages, OpenAI Chat Completions,
+//! and Gemini generateContent shapes.
 //!
-//! Pure Rust MVP covering request, response, tool-schema strictify, and
-//! streaming delta helpers needed for smoke tool schemas.
+//! Pure Rust MVP covering request, response, tool-schema strictify,
+//! streaming delta helpers, and Gemini→OpenAI (including model-role
+//! `functionResponse` preservation).
 //!
 //! Also hosts Responses `input` cleanup helpers (routing-badge / feedback-footer
 //! single-pass byte splicing; upstream `78f35082a801`) and Anthropic user-prompt
@@ -14,6 +16,7 @@ pub mod client_injected;
 pub mod custom_tool_input;
 pub mod empty_completion;
 pub mod error;
+pub mod gemini;
 mod json_span;
 pub mod message_strip;
 pub mod notice;
@@ -49,6 +52,14 @@ pub use empty_completion::{
     UPSTREAM_EMPTY_COMPLETION_TYPE,
 };
 pub use error::TranslateError;
+pub use gemini::{
+    classify_last_message_gemini, escalation_gemini_message_role, gemini_conversation_messages,
+    gemini_ends_with_user_prompt, gemini_escalation_role_for_content, gemini_last_kind,
+    gemini_last_user_message, gemini_routing_prompt_facts, gemini_system_text,
+    gemini_to_openai_chat, gemini_to_openai_chat_body, gemini_tool_result_turn,
+    ConversationMessage, ConversationToolCall, ConversationToolResult, EscalationRole,
+    GeminiLastKind, GeminiLastUserMessageInfo, GeminiRoutingPromptFacts, ERR_GEMINI_CACHED_CONTENT,
+};
 pub use message_strip::{
     strip_feedback_footer_from_gemini_contents, strip_feedback_footer_from_messages,
     strip_routing_marker_from_gemini_contents, strip_routing_marker_from_messages,

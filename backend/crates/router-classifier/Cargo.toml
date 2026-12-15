@@ -9,8 +9,10 @@ description = "In-process stub + feature/scoring classifier (no Python)"
 [dependencies]
 async-trait.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+router-translate = { path = "../router-translate" }
 
 [dev-dependencies]
 proptest.workspace = true
