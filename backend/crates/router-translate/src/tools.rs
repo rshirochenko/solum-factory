@@ -1,4 +1,5 @@
 use crate::strictify::{close_openai_schema_objects, strictify_openai_schema};
+use crate::tools_cache::{self, targets};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -40,7 +41,35 @@ pub struct OpenAiToolEmitOptions {
 }
 
 /// Convert Anthropic tools → OpenAI function tools.
+///
+/// Results are served from the shared translated-tools cache when the tools
+/// JSON + target (`anthropic-openai` / `anthropic-openai-strict`) match a prior
+/// build (upstream #3263).
 pub fn anthropic_tools_to_openai(
+    tools: &[AnthropicTool],
+    opts: OpenAiToolEmitOptions,
+) -> Vec<OpenAiTool> {
+    let Ok(tools_raw) = serde_json::to_vec(tools) else {
+        return anthropic_tools_to_openai_uncached(tools, opts);
+    };
+    let target = if opts.strict {
+        targets::ANTHROPIC_OPENAI_STRICT
+    } else {
+        targets::ANTHROPIC_OPENAI
+    };
+    match tools_cache::cached_tools_fragment(target, &tools_raw, |raw| {
+        let parsed: Vec<AnthropicTool> =
+            serde_json::from_slice(raw).map_err(|err| format!("anthropic tools json: {err}"))?;
+        let built = anthropic_tools_to_openai_uncached(&parsed, opts);
+        serde_json::to_vec(&built).map_err(|err| format!("openai tools json: {err}"))
+    }) {
+        Ok(fragment) => serde_json::from_slice(fragment.as_ref())
+            .unwrap_or_else(|_| anthropic_tools_to_openai_uncached(tools, opts)),
+        Err(_) => anthropic_tools_to_openai_uncached(tools, opts),
+    }
+}
+
+fn anthropic_tools_to_openai_uncached(
     tools: &[AnthropicTool],
     opts: OpenAiToolEmitOptions,
 ) -> Vec<OpenAiTool> {
@@ -75,7 +104,25 @@ pub fn anthropic_tools_to_openai(
 }
 
 /// Convert OpenAI function tools → Anthropic tools.
+///
+/// Cached under target `openai-anthropic` (shared translated-tools LRU).
 pub fn openai_tools_to_anthropic(tools: &[OpenAiTool]) -> Vec<AnthropicTool> {
+    let Ok(tools_raw) = serde_json::to_vec(tools) else {
+        return openai_tools_to_anthropic_uncached(tools);
+    };
+    match tools_cache::cached_tools_fragment(targets::OPENAI_ANTHROPIC, &tools_raw, |raw| {
+        let parsed: Vec<OpenAiTool> =
+            serde_json::from_slice(raw).map_err(|err| format!("openai tools json: {err}"))?;
+        let built = openai_tools_to_anthropic_uncached(&parsed);
+        serde_json::to_vec(&built).map_err(|err| format!("anthropic tools json: {err}"))
+    }) {
+        Ok(fragment) => serde_json::from_slice(fragment.as_ref())
+            .unwrap_or_else(|_| openai_tools_to_anthropic_uncached(tools)),
+        Err(_) => openai_tools_to_anthropic_uncached(tools),
+    }
+}
+
+fn openai_tools_to_anthropic_uncached(tools: &[OpenAiTool]) -> Vec<AnthropicTool> {
     tools
         .iter()
         .filter(|t| t.tool_type == "function" || t.tool_type.is_empty())

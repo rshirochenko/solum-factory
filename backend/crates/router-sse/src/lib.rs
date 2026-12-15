@@ -1,4 +1,8 @@
 //! SSE parse, relay, keepalive, and OpenAI ↔ Anthropic streaming translators.
+//!
+//! Request-side tool schema translation (including the shared translated-tools
+//! LRU from upstream #3263) lives in `router-translate` and is reused across
+//! streamed turns that share the same tools block.
 
 pub mod error;
 pub mod forward;

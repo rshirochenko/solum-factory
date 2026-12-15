@@ -12,6 +12,7 @@ pub mod stream;
 pub mod strictify;
 pub mod tool_choice;
 pub mod tools;
+pub mod tools_cache;
 
 pub use anthropic::{
     AnthropicContentBlock, AnthropicMessage, AnthropicMessageContent, AnthropicMessagesRequest,
@@ -43,4 +44,8 @@ pub use tool_choice::{
 pub use tools::{
     anthropic_tools_to_openai, openai_tools_to_anthropic, AnthropicTool, OpenAiFunction,
     OpenAiTool, OpenAiToolEmitOptions,
+};
+pub use tools_cache::{
+    cached_tools_fragment, targets as tools_cache_targets, MAX_CACHED_TOOLS_FRAGMENT_BYTES,
+    TRANSLATED_TOOLS_CACHE_SIZE,
 };
