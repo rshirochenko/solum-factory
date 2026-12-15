@@ -48,11 +48,11 @@
       ]
     },
     {
-      "sha": "f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
-      "html_url": "https://github.com/weave-os/router/commit/f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
+      "sha": "bc8dc817f2772ad75ce7184d27fac79fca2f2855",
+      "html_url": "https://github.com/weave-os/router/commit/bc8dc817f2772ad75ce7184d27fac79fca2f2855",
       "commit": {
-        "message": "chore(deps): bump filelock from 4.2.5 to 4.3.0 in /bench (#3293)",
-        "author": { "date": "2026-12-15T00:27:46Z" }
+        "message": "chore(ci): adopt Weave Checks v1.0.3 (#3306)",
+        "author": { "date": "2026-12-15T18:34:11Z" }
       },
       "files": []
     }
