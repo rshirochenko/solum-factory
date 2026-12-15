@@ -33,7 +33,7 @@
       "outdated": true
     },
     "upstream": {
-      "watermark_tag": "router-v0.2.44",
+      "watermark_tag": "router-v0.2.46",
       "latest_tag": "router-v0.2.50",
       "outdated": true
     }

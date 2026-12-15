@@ -2,10 +2,10 @@
   "schema_version": 1,
   "upstream_repo": "weave-os/router",
   "default_branch": "main",
-  "last_synced_tag": "router-v0.2.44",
-  "last_synced_sha": "0dd89b9153634957702d96064c40629106aafccf",
-  "last_synced_date": "2026-12-14T00:14:24Z",
-  "notes": "Mirrored main@0dd89b915363 (issue #54): Codex model passthrough, ordinal_tail_shadow telemetry (squashed), OSS SECURITY/COC + CI concurrency. Excluded install/ npm+shell and weave CODEOWNERS. Nearest formal tag remains router-v0.2.44.",
+  "last_synced_tag": "router-v0.2.46",
+  "last_synced_sha": "f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
+  "last_synced_date": "2026-12-15T00:27:46Z",
+  "notes": "Mirrored main@f4b82ebb751f (issue #141 / watermark #166): 19 Solum-relevant tickets (#147–#165 → PRs #167–#185). Excluded npm/install/, Python bench+sidecars, Claude subscription enrollment, Weave Checks CI. Nearest formal tag router-v0.2.46 (npm tag SHA; Solum watermark is head SHA).",
   "mirror_rules": {
     "include": [
       "self-hosted router core (internal/router, strategies, candidates)",

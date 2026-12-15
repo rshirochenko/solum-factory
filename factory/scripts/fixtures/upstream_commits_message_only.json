@@ -3,8 +3,8 @@
   "releases": [],
   "tags": [
     {
-      "name": "router-v0.2.44",
-      "commit": { "sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84" }
+      "name": "router-v0.2.46",
+      "commit": { "sha": "b14d2f72ac1e45c7d0ac4068609148e0a1a353ce" }
     }
   ],
   "commits": [
@@ -33,11 +33,11 @@
       }
     },
     {
-      "sha": "193ce0592d40f043ac84ef1fafd85e1874a80a84",
-      "html_url": "https://github.com/weave-os/router/commit/193ce0592d40f043ac84ef1fafd85e1874a80a84",
+      "sha": "f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
+      "html_url": "https://github.com/weave-os/router/commit/f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
       "commit": {
-        "message": "fix: explain exhausted subscription allowance in funding errors (#3247)",
-        "author": { "date": "2026-12-13T02:54:04Z" }
+        "message": "chore(deps): bump filelock from 4.2.5 to 4.3.0 in /bench (#3293)",
+        "author": { "date": "2026-12-15T00:27:46Z" }
       }
     }
   ]
