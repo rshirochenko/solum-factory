@@ -2435,6 +2435,7 @@ dependencies = [
  "proptest",
  "proptest-state-machine",
  "router-core",
+ "router-providers",
  "router-tla-trace",
  "serde",
  "serde_json",

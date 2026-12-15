@@ -77,7 +77,7 @@ impl OpenAiClient {
 
         if !status.is_success() {
             let body = String::from_utf8_lossy(&bytes).into_owned();
-            return Err(ProviderError::from_status(
+            return Err(ProviderError::from_openai_status(
                 status.as_u16(),
                 body,
                 retry_after,
@@ -123,7 +123,7 @@ impl OpenAiClient {
                 .await
                 .map_err(|err| ProviderError::Network(err.to_string()))?;
             let body = String::from_utf8_lossy(&bytes).into_owned();
-            return Err(ProviderError::from_status(
+            return Err(ProviderError::from_openai_status(
                 status.as_u16(),
                 body,
                 retry_after,
@@ -322,6 +322,71 @@ mod tests {
                 assert_eq!(body, "bad key");
             }
             other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    fn sample_chat_request() -> OpenAiChatRequest {
+        OpenAiChatRequest {
+            model: Some("gpt-4.1-mini".into()),
+            messages: vec![OpenAiChatMessage {
+                role: "user".into(),
+                content: Some(OpenAiMessageContent::Text("hi".into())),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                reasoning_content: None,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_403_policy_maps_to_request_failed() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(403).set_body_string(
+                r#"{"error":{"type":"invalid_request_error","message":"model not allowed for this account"}}"#,
+            ))
+            .mount(&server)
+            .await;
+
+        let client = OpenAiClient::new(server.uri()).unwrap();
+        let err = client
+            .complete_chat(&sample_chat_request(), "sk-test")
+            .await
+            .expect_err("403 policy");
+        match err {
+            ProviderError::RequestFailed { status, body } => {
+                assert_eq!(status, 403);
+                assert!(body.contains("invalid_request_error"));
+            }
+            other => panic!("policy 403 must not be Auth, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_403_permission_maps_to_auth() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(403).set_body_string(
+                r#"{"error":{"type":"permission_error","message":"OAuth not allowed"}}"#,
+            ))
+            .mount(&server)
+            .await;
+
+        let client = OpenAiClient::new(server.uri()).unwrap();
+        let err = client
+            .complete_chat(&sample_chat_request(), "sk-test")
+            .await
+            .expect_err("403 permission");
+        match err {
+            ProviderError::Auth { status, body } => {
+                assert_eq!(status, 403);
+                assert!(body.contains("permission_error"));
+            }
+            other => panic!("permission 403 must stay Auth, got {other:?}"),
         }
     }
 }

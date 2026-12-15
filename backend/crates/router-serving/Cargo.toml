@@ -14,6 +14,7 @@ tla-trace = ["dep:router-tla-trace", "router-tla-trace/enabled"]
 async-trait.workspace = true
 chrono.workspace = true
 router-core = { path = "../router-core" }
+router-providers = { path = "../router-providers" }
 router-tla-trace = { path = "../router-tla-trace", optional = true }
 serde.workspace = true
 serde_json.workspace = true

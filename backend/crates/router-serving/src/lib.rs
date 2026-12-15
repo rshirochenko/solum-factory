@@ -6,6 +6,7 @@
 //! 3. Basic cost gate (prefer/cap cheaper arms + escalation floor)
 //! 4. [`router_core::Strategy::route`] and optional pin persist
 
+pub mod codex_recovery;
 pub mod cost_gate;
 pub mod error;
 pub mod failover;
@@ -18,6 +19,10 @@ pub mod turn;
 pub mod turn_route;
 pub mod types;
 
+pub use codex_recovery::{
+    attempt_is_codex_credential_refusal, is_codex_credential_refusal, is_codex_quota_error_type,
+    CODEX_QUOTA_ERROR_TYPES,
+};
 pub use cost_gate::{apply_cost_gate, CostGateOutcome};
 pub use error::ServingError;
 pub use failover::{
