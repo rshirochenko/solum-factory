@@ -3,9 +3,9 @@
   "upstream_repo": "weave-os/router",
   "default_branch": "main",
   "last_synced_tag": "router-v0.2.46",
-  "last_synced_sha": "f4b82ebb751fe3c35bceb72f1dc3b1bd6f7e4dba",
-  "last_synced_date": "2026-12-15T00:27:46Z",
-  "notes": "Mirrored main@f4b82ebb751f (issue #141 / watermark #166): 19 Solum-relevant tickets (#147–#165 → PRs #167–#185). Excluded npm/install/, Python bench+sidecars, Claude subscription enrollment, Weave Checks CI. Nearest formal tag router-v0.2.46 (npm tag SHA; Solum watermark is head SHA).",
+  "last_synced_sha": "bc8dc817f2772ad75ce7184d27fac79fca2f2855",
+  "last_synced_date": "2026-12-15T18:34:11Z",
+  "notes": "Advanced watermark to main@bc8dc817f277 (issue #204): no Solum-relevant ports. Skipped eda50461ac43 (docs/agent tooling: .agents/skills, scripts/check_docs.py, Makefile) and bc8dc817f277 (CI-only: .github/workflows/weave-checks.yml Weave Checks v1.0.3 pin). Prior mirror main@f4b82ebb751f (#141/#166). Nearest formal tag router-v0.2.46.",
   "mirror_rules": {
     "include": [
       "self-hosted router core (internal/router, strategies, candidates)",
