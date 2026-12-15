@@ -44,7 +44,7 @@ Rust file/function; differential tables keep them honest.
 |---|---|---|---|
 | `backend/crates/router-core/src/catalog.rs` | `usd_to_micros`, `input_cost_micros`, `output_cost_micros` | `Router.Cost` (`usdToMicros_*`, `tokenCostMicros_*`, `Ledger`/`applyOps_preserves`) | `router-core/tests/lean_diff_cost.rs` |
 | `backend/crates/router-serving/src/cost_gate.rs` | budget filter / escalation floor | `Router.Cost.withinBudget_*`, `Router.Routing.meetsEscalationFloor_*` | (cost + routing diffs) |
-| `backend/crates/router-serving/src/failover.rs` | `FailoverPolicy::{new,classify_status}`, executor loop shape | `Router.Failover` (`execute_attempts_bounded`, `no_switch_after_commit`, …) | `router-serving/tests/lean_diff_failover.rs` |
+| `backend/crates/router-serving/src/failover/` | `FailoverPolicy::{new,classify_status}`, executor loop shape | `Router.Failover` (`execute_attempts_bounded`, `no_switch_after_commit`, …) | `router-serving/tests/lean_diff_failover.rs` |
 | `backend/crates/router-hmm/src/selection.rs` | `effective_alpha`, `quality_score` | `Router.Hmm` (`effectiveAlpha_bounds`, …) | `router-hmm/tests/lean_diff_selection.rs` |
 | `backend/crates/router-classifier/src/heuristic.rs` | `confidence_score`, `sensitivities` | `Router.Classifier` (`confidenceScore_*`, `latencySensitivity_le_100`) | `router-classifier/tests/lean_diff_heuristic.rs` |
 | `backend/crates/router-hmm/src/selection.rs` | `target_tier`, `effort_for` | `Router.Routing` | (routing theorems + hmm/classifier diffs) |

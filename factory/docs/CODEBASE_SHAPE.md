@@ -17,7 +17,7 @@ illegal states are hard to represent. Factory codemods and CI gates keep
 | Pattern | Location | Intent |
 |---|---|---|
 | `FreshPin` / `ExpiredPin` (`PinPhase<Fresh\|Expired>`) | `router-core/pin_state.rs` | Sticky session pins cannot be served as fresh after TTL |
-| `PreCommit` / `Committed` + `FailoverGate` | `router-serving/failover.rs` | Failover only before first client-visible byte |
+| `PreCommit` / `Committed` + `FailoverGate` | `router-serving/failover/` | Failover only before first client-visible byte |
 
 ## Codemod toolkit
 

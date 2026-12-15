@@ -43,7 +43,7 @@ match, and `./factory/scripts/kani.sh` is green.
 | `backend/crates/router-core/src/catalog.rs` · `add_cost_micros` | `add_cost_micros_nonneg_when_inputs_nonneg`, contract | `kani::assume(a,b >= 0)`; saturating sum |
 | `backend/crates/router-auth/src/key.rs` · affix indices / `api_token_display_affixes` | `api_token_affix_indices_are_char_boundaries` | Fixed multi-byte token + symbolic `idx`; `#[kani::unwind(16)]` |
 | `backend/crates/router-sse/src/parse.rs` · `sse_field_value` | `sse_field_value_strips_at_most_one_space` | 3 field shapes; `#[kani::unwind(8)]` |
-| `backend/crates/router-serving/src/failover.rs` · `normalize_max_attempts`, `attempt_budget`, `classify_status` | matching proofs + contracts | Pure `usize` / `u16`; no unwind stress |
+| `backend/crates/router-serving/src/failover/` · `normalize_max_attempts`, `attempt_budget`, `classify_status` | matching proofs + contracts | Pure `usize` / `u16`; no unwind stress |
 | `backend/crates/router-hmm/src/selection.rs` · `effective_alpha`, `quality_score` | `effective_alpha_finite_in_band`, `quality_score_discrete_range` | **f64:** `assume(is_finite)`; tiers enumerated |
 | `backend/crates/router-classifier/src/heuristic.rs` · `confidence_score_parts` | `confidence_score_parts_bounded` | Bool/u32 inputs; no prompt strings |
 | `backend/crates/router-telemetry/src/sink.rs` · micros decomposition | `cost_usd_parts_are_well_formed`, `saturating_session_add_stays_nonneg` | Integer-only (avoids `format!` in CBMC) |

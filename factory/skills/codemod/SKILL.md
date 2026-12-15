@@ -42,7 +42,7 @@ Not a workspace member; invoke via manifest path:
 ```bash
 cargo run --manifest-path factory/tools/router-codemod/Cargo.toml -- check-ids
 
-cargo run --manifest-path factory/tools/router-codemod/Cargo.toml -- wrap-ids --path backend/crates/router-serving/src/failover.rs
+cargo run --manifest-path factory/tools/router-codemod/Cargo.toml -- wrap-ids --path backend/crates/router-serving/src/failover/
 cargo run --manifest-path factory/tools/router-codemod/Cargo.toml -- wrap-ids --path PATH --write
 ```
 
