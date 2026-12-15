@@ -5,6 +5,7 @@ use std::sync::Arc;
 use router_analytics::{AnalyticsEmitter, NoopEmitter, PostHogUiConfig};
 use router_auth::{AdminAuth, Encryptor};
 use router_core::{Catalog, StaticCatalog};
+use router_hmm::{roster_from_catalog, Roster};
 use serde::{Deserialize, Serialize};
 
 use crate::store::AdminStore;
@@ -56,6 +57,10 @@ pub struct AdminUiState {
     pub active_strategy: String,
     pub configured_providers: Vec<String>,
     pub catalog_summary: CatalogSummary,
+    /// Live catalog used by routing-distribution projection.
+    pub catalog: Arc<dyn Catalog>,
+    /// In-process HMM roster for distribution preview.
+    pub distribution_roster: Arc<Roster>,
     /// Installation external id used as BYOK encryption AAD.
     pub installation_external_id: String,
     /// Cloudflare Web Analytics token; beacon omitted when `None`.
@@ -76,6 +81,7 @@ impl AdminUiState {
         use router_auth::ADMIN_INSTALLATION_EXTERNAL_ID;
 
         let catalog = StaticCatalog;
+        let roster = roster_from_catalog(&catalog);
         Ok(Self {
             admin_auth: AdminAuth::new(password)?,
             encryptor,
@@ -85,6 +91,8 @@ impl AdminUiState {
             active_strategy: "stub".into(),
             configured_providers: vec!["openai".into(), "anthropic".into()],
             catalog_summary: CatalogSummary::from_catalog(&catalog),
+            catalog: Arc::new(catalog),
+            distribution_roster: Arc::new(roster),
             installation_external_id: ADMIN_INSTALLATION_EXTERNAL_ID.into(),
             cf_web_analytics_token: None,
             posthog: None,

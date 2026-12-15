@@ -10,6 +10,7 @@ description = "Deterministic selection / scoring (port of hmm/selection)"
 async-trait.workspace = true
 router-classifier = { path = "../router-classifier" }
 router-core = { path = "../router-core" }
+serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "time"] }
 tracing.workspace = true

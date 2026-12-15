@@ -14,6 +14,7 @@ router-analytics = { path = "../router-analytics" }
 router-auth = { path = "../router-auth" }
 router-core = { path = "../router-core" }
 router-db = { path = "../router-db" }
+router-hmm = { path = "../router-hmm" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

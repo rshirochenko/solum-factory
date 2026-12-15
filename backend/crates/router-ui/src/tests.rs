@@ -528,6 +528,7 @@ async fn byok_stores_encrypted_and_masks_plaintext() {
     let encryptor: Arc<dyn Encryptor> = Arc::new(Aes256GcmEncryptor::new(&key));
     let memory = Arc::new(MemoryAdminStore::new());
     let catalog = router_core::StaticCatalog;
+    let roster = router_hmm::roster_from_catalog(&catalog);
     let state = AdminUiState {
         admin_auth: router_auth::AdminAuth::new("test-admin-password").unwrap(),
         encryptor: encryptor.clone(),
@@ -537,6 +538,8 @@ async fn byok_stores_encrypted_and_masks_plaintext() {
         active_strategy: "stub".into(),
         configured_providers: vec!["openai".into()],
         catalog_summary: crate::CatalogSummary::from_catalog(&catalog),
+        catalog: Arc::new(catalog),
+        distribution_roster: Arc::new(roster),
         installation_external_id: EXT.into(),
         cf_web_analytics_token: None,
         posthog: None,
@@ -596,4 +599,58 @@ async fn byok_stores_encrypted_and_masks_plaintext() {
         .decrypt(&ct, ADMIN_INSTALLATION_EXTERNAL_ID, "openai")
         .unwrap();
     assert_eq!(pt, plaintext.as_bytes());
+}
+
+#[tokio::test]
+async fn routing_distribution_projects_grid_and_honors_exclusions() {
+    let (app, cookie, status) = login(app(), "test-admin-password").await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = cookie.expect("cookie");
+
+    let ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/routing/distribution?grid=3&strategy=hmm")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    let body = body_json(ok).await;
+    assert_eq!(body["points"].as_array().unwrap().len(), 3);
+    assert!(body["points"][0]["models"].as_array().unwrap().len() >= 1);
+
+    let bad_grid = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/v1/routing/distribution?grid=1")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_grid.status(), StatusCode::BAD_REQUEST);
+
+    // Exclude every self-hosted model → client config error.
+    use router_core::Catalog;
+    let catalog = router_core::StaticCatalog;
+    let all = catalog.model_ids().join(",");
+    let empty = app
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/admin/v1/routing/distribution?grid=2&excluded_models={all}"
+                ))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
 }
