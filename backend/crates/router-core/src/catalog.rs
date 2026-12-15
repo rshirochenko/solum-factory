@@ -540,6 +540,66 @@ mod tests {
     }
 
     #[test]
+    fn routable_bindings_requires_neither_force_nor_overflow() {
+        // Kills `&&` → `||` in routable_bindings: either flag alone must exclude.
+        let model = Model {
+            id: "mixed".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![
+                binding("anthropic", false, false),
+                binding("openai", true, false),
+                binding("openrouter", false, true),
+                binding("fireworks", true, true),
+            ],
+        };
+        let routable: Vec<_> = routable_bindings(&model)
+            .map(|b| b.provider.as_str())
+            .collect();
+        assert_eq!(routable, vec!["anthropic"]);
+        assert!(!routable.iter().any(|p| *p == "openai"));
+        assert!(!routable.iter().any(|p| *p == "openrouter"));
+    }
+
+    #[test]
+    fn binding_for_matches_exact_provider_only() {
+        let model = Model {
+            id: "exact".into(),
+            source: Source::ClosedSource,
+            tier: Tier::Low,
+            context_window: 8_000,
+            max_output_tokens: None,
+            capabilities: Capabilities::default(),
+            providers: vec![
+                binding("anthropic", false, false),
+                binding("openai", false, false),
+            ],
+        };
+        // Local catalog so we exercise binding_for, not StaticCatalog.
+        struct One(Model);
+        impl Catalog for One {
+            fn models(&self) -> &[Model] {
+                std::slice::from_ref(&self.0)
+            }
+        }
+        let catalog = One(model);
+        let hit = binding_for("exact", "openai", &catalog).expect("openai binding");
+        assert_eq!(hit.provider, "openai");
+        assert!(binding_for("exact", "concentrate", &catalog).is_none());
+        // Wrong-provider mutant (`==` → `!=`) would return anthropic here.
+        assert_ne!(
+            binding_for("exact", "openai", &catalog)
+                .unwrap()
+                .provider
+                .as_str(),
+            "anthropic"
+        );
+    }
+
+    #[test]
     fn preferred_provider_binding() {
         let model = Model {
             id: "multi".into(),

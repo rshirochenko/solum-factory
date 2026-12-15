@@ -206,6 +206,58 @@ mod tests {
     }
 
     #[test]
+    fn concentrate_inserts_before_subscription_overflow_tail() {
+        // Kills while-loop mutants that skip walking the overflow tail or walk
+        // the wrong direction — Concentrate must land ahead of overflow-only.
+        let models = vec![Model {
+            id: "claude-haiku-4-5".into(),
+            source: crate::catalog::Source::ClosedSource,
+            tier: crate::catalog::Tier::Low,
+            context_window: 200_000,
+            max_output_tokens: None,
+            capabilities: crate::catalog::Capabilities {
+                supports_images: true,
+                supports_tools: true,
+                ..crate::catalog::Capabilities::default()
+            },
+            providers: vec![
+                ProviderBinding::primary("anthropic", Pricing::new(1.0, 5.0).with_cache_read(0.10)),
+                ProviderBinding {
+                    subscription_overflow_only: true,
+                    ..ProviderBinding::primary(
+                        "openrouter",
+                        Pricing::new(1.0, 5.0).with_cache_read(0.10),
+                    )
+                },
+                ProviderBinding {
+                    subscription_overflow_only: true,
+                    ..ProviderBinding::primary(
+                        "openai_gateway",
+                        Pricing::new(1.0, 5.0).with_cache_read(0.10),
+                    )
+                },
+            ],
+        }];
+        let out = with_concentrate_bindings(models);
+        let providers: Vec<_> = out[0]
+            .providers
+            .iter()
+            .map(|b| (b.provider.as_str(), b.subscription_overflow_only))
+            .collect();
+        assert_eq!(
+            providers,
+            vec![
+                ("anthropic", false),
+                (PROVIDER_CONCENTRATE, false),
+                ("openrouter", true),
+                ("openai_gateway", true),
+            ]
+        );
+        // Concentrate must not become the last binding when an overflow tail exists.
+        assert_ne!(providers.last().map(|p| p.0), Some(PROVIDER_CONCENTRATE));
+    }
+
+    #[test]
     fn concentrate_haiku_5_5_has_long_context_pricing() {
         let binding = binding_for("claude-haiku-5-5", PROVIDER_CONCENTRATE, &StaticCatalog)
             .expect("haiku-5-5 concentrate binding");

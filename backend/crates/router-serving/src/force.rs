@@ -148,6 +148,23 @@ mod tests {
     }
 
     #[test]
+    fn force_rejects_when_raw_alias_is_hard_excluded() {
+        // Canonical id is fine; only the raw alias is hard-excluded. The `||`
+        // check must still refuse (kills `||` → `&&`).
+        use router_core::Candidates;
+        use std::collections::HashSet;
+
+        let mut turn = force_turn("qwen-3.8-flash");
+        turn.request.candidates = Candidates {
+            models: vec!["qwen-3.8-flash".into(), "qwen/qwen3.8-flash".into()],
+            excluded_models: HashSet::from(["qwen-3.8-flash".into()]),
+            ..Candidates::default()
+        };
+        let err = resolve_force_model(&StaticCatalog, &turn).unwrap_err();
+        assert!(matches!(err, ServingError::ForceModelExcluded { .. }));
+    }
+
+    #[test]
     fn force_prefers_concentrate_when_requested() {
         let mut turn = force_turn("qwen/qwen3.8-flash");
         turn.request.preferred_provider = Some("concentrate".into());
