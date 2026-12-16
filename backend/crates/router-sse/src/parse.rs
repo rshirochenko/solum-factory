@@ -177,27 +177,7 @@ pub fn parse_json_event(event: &[u8]) -> ParsedSseEvent {
 /// unchanged.
 #[must_use]
 pub fn encode_data_value(data: &[u8]) -> Vec<u8> {
-    let normalized = if data.contains(&b'\r') {
-        let mut out = Vec::with_capacity(data.len());
-        let mut i = 0;
-        while i < data.len() {
-            if data[i] == b'\r' {
-                if i + 1 < data.len() && data[i + 1] == b'\n' {
-                    out.push(b'\n');
-                    i += 2;
-                } else {
-                    out.push(b'\n');
-                    i += 1;
-                }
-            } else {
-                out.push(data[i]);
-                i += 1;
-            }
-        }
-        out
-    } else {
-        data.to_vec()
-    };
+    let normalized = normalize_cr_to_lf(data);
     if !normalized.contains(&b'\n') {
         return normalized;
     }
@@ -207,6 +187,28 @@ pub fn encode_data_value(data: &[u8]) -> Vec<u8> {
             out.extend_from_slice(b"\ndata: ");
         }
         out.extend_from_slice(chunk);
+    }
+    out
+}
+
+/// Normalize CR / CRLF to LF without index arithmetic (upstream
+/// `bytes.ReplaceAll` pair; keeps cargo-mutants from looping on `+=`→`-=`).
+fn normalize_cr_to_lf(data: &[u8]) -> Vec<u8> {
+    if !data.contains(&b'\r') {
+        return data.to_vec();
+    }
+    let mut out = Vec::with_capacity(data.len());
+    let mut iter = data.iter().copied().peekable();
+    while let Some(byte) = iter.next() {
+        if byte == b'\r' {
+            // Collapse `\r\n` to a single `\n`; bare `\r` also becomes `\n`.
+            if iter.peek() == Some(&b'\n') {
+                let _ = iter.next();
+            }
+            out.push(b'\n');
+        } else {
+            out.push(byte);
+        }
     }
     out
 }
@@ -696,6 +698,39 @@ mod tests {
             std::str::from_utf8(&encode_data_value(b"{\r\"n\":\r\n1\n}")).unwrap(),
             "{\ndata: \"n\":\ndata: 1\ndata: }"
         );
+    }
+
+    #[test]
+    fn encode_data_value_collapses_crlf_to_one_newline() {
+        // `\r\n` must become a single LF (not two). Distinguishes bare-CR vs CRLF.
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"a\r\nb")).unwrap(),
+            "a\ndata: b"
+        );
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"a\rb")).unwrap(),
+            "a\ndata: b"
+        );
+        // CR then CRLF → two newlines.
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"a\r\r\nb")).unwrap(),
+            "a\ndata: \ndata: b"
+        );
+    }
+
+    #[test]
+    fn encode_data_value_trailing_cr_becomes_newline_prefix() {
+        // Trailing bare CR must normalize (kills peek/bound mutants that only
+        // fire when `\r` is the final byte).
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"ok\r")).unwrap(),
+            "ok\ndata: "
+        );
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"ok\r\n")).unwrap(),
+            "ok\ndata: "
+        );
+        assert_eq!(encode_data_value(b"single"), b"single");
     }
 
     #[test]
