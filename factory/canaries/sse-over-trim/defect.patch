@@ -1,8 +1,7 @@
-diff --git a/backend/crates/router-sse/src/parse.rs b/backend/crates/router-sse/src/parse.rs
-index 1b74a62..da489e1 100644
---- a/backend/crates/router-sse/src/parse.rs
-+++ b/backend/crates/router-sse/src/parse.rs
-@@ -156,7 +156,8 @@ fn parse_frame(raw: &[u8]) -> Result<SseFrame, SseError> {
+diff --git a/backend/crates/router-sse/src/parse/json_body.rs b/backend/crates/router-sse/src/parse/json_body.rs
+--- a/backend/crates/router-sse/src/parse/json_body.rs
++++ b/backend/crates/router-sse/src/parse/json_body.rs
+@@ -7,7 +7,8 @@
  /// Using [`str::trim_start`] would drop *all* Unicode whitespace and break
  /// values that intentionally begin with spaces (encode↔parse round-trip).
  pub fn sse_field_value(value: &str) -> &str {
@@ -11,4 +10,4 @@ index 1b74a62..da489e1 100644
 +    value.trim_start()
  }
  
- fn trim_trailing_newlines(buf: &[u8]) -> &[u8] {
+ pub(super) fn trim_trailing_newlines(buf: &[u8]) -> &[u8] {

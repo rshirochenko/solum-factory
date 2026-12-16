@@ -76,7 +76,7 @@ Never weaken a property to silence a real finding.
 
 | Area | Property / fuzz | Files / functions |
 |---|---|---|
-| SSE parse/encode | `router-sse` properties: encode↔parse round-trip, chunk-split equivalence, no-panic push; fuzz `sse_parser` | `backend/crates/router-sse/src/parse.rs` — `SseParser::push/finish`, `encode_frame`, `encode_comment`, `encode_done` |
+| SSE parse/encode | `router-sse` properties: encode↔parse round-trip, chunk-split equivalence, no-panic push; fuzz `sse_parser` | `backend/crates/router-sse/src/parse/` — `SseParser::push/finish`, `encode_frame`, `encode_comment`, `encode_done` |
 | HMM selection | `router-hmm` properties: `effective_alpha` clamp, score axes ∈[0,1], deterministic `select_arm`, exclusions | `backend/crates/router-hmm/src/selection.rs` |
 | Classifier | `router-classifier` properties: domain/sensitivity/confidence bounds, idempotence, token monotonicity; fuzz `classify_prompt` | `backend/crates/router-classifier/src/heuristic.rs`, `client.rs` |
 | Pricing / filter | `router-core` properties: `usd_to_micros`, non-neg costs, filter exclusions, Pricing serde round-trip | `backend/crates/router-core/src/catalog/pricing.rs`, `candidates.rs` |
