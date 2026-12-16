@@ -5,9 +5,16 @@
 //! Responses attempt and before debit / settlement (upstream `85d0be03e074`).
 //! Solum has no credit ledger; this gate still prevents empty bodies from
 //! being treated as successful Responses turns (and remains failover-retryable).
+//!
+//! Upstream `da61f08503d9`: native Responses conversation turns that complete
+//! with empty `output` must settle (no retry) so conversation ledgers do not
+//! double-append input.
+
+use serde_json::Value;
 
 use router_translate::{
-    openai_chat_has_usable_output, validate_buffered_translated_completion, EmptyCompletionError,
+    openai_chat_has_usable_output, validate_buffered_native_completion,
+    validate_buffered_translated_completion, validate_native_responses_event, EmptyCompletionError,
     OpenAiChatResponse,
 };
 
@@ -33,6 +40,35 @@ pub fn validate_responses_settlement_buffered(
         .map_err(attempt_failure_from_empty_completion)
 }
 
+/// Validate a buffered native Responses body before settlement.
+///
+/// When `preserve_conversation_completion` is set, an explicitly `"completed"`
+/// empty terminal with a success-class HTTP status settles without retry.
+pub fn validate_native_responses_settlement_buffered(
+    body: &[u8],
+    status_code: u16,
+    upstream_error_status: Option<u16>,
+    preserve_conversation_completion: bool,
+) -> Result<(), AttemptFailure> {
+    validate_buffered_native_completion(
+        body,
+        status_code,
+        upstream_error_status,
+        preserve_conversation_completion,
+    )
+    .map_err(attempt_failure_from_empty_completion)
+}
+
+/// Validate a native Responses SSE terminal event before settlement / commit.
+pub fn validate_native_responses_settlement_event(
+    event: &Value,
+    has_upstream_output: bool,
+    preserve_conversation_completion: bool,
+) -> Result<(), AttemptFailure> {
+    validate_native_responses_event(event, has_upstream_output, preserve_conversation_completion)
+        .map_err(attempt_failure_from_empty_completion)
+}
+
 /// Reject a typed OpenAI Chat Completions response with no usable assistant output.
 ///
 /// Used by Solum's `/v1/responses` path after upstream decode and before the
@@ -46,6 +82,56 @@ pub fn reject_empty_openai_chat_completion(
     Err(attempt_failure_from_empty_completion(
         EmptyCompletionError::openai(),
     ))
+}
+
+/// Decide whether a native Responses attempt should settle or retry.
+///
+/// Models the Solum-relevant pieces of upstream
+/// `TestProxyOpenAIResponses_ConversationCompletionReplay` without the billing
+/// ledger: conversation + completed empty → settle; incomplete / no preserve →
+/// empty-completion retryable failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeConversationAttemptOutcome {
+    /// Treat the attempt as a successful settlement (no failover retry).
+    Settle,
+    /// Reject as empty completion (failover may retry).
+    RetryEmpty,
+}
+
+/// Classify a native Responses attempt for conversation-aware settlement.
+#[must_use]
+pub fn classify_native_conversation_attempt(
+    body: &[u8],
+    status_code: u16,
+    upstream_error_status: Option<u16>,
+    preserve_conversation_completion: bool,
+    streaming: bool,
+    sse_event: Option<&Value>,
+) -> NativeConversationAttemptOutcome {
+    if let Some(err_status) = upstream_error_status {
+        if err_status >= 400 {
+            // Explicit upstream rejection is not an empty-completion preserve case;
+            // callers should treat this as a normal upstream failure / retry.
+            return NativeConversationAttemptOutcome::RetryEmpty;
+        }
+    }
+    let result = if streaming {
+        let Some(event) = sse_event else {
+            return NativeConversationAttemptOutcome::RetryEmpty;
+        };
+        validate_native_responses_settlement_event(event, false, preserve_conversation_completion)
+    } else {
+        validate_native_responses_settlement_buffered(
+            body,
+            status_code,
+            upstream_error_status,
+            preserve_conversation_completion,
+        )
+    };
+    match result {
+        Ok(()) => NativeConversationAttemptOutcome::Settle,
+        Err(_) => NativeConversationAttemptOutcome::RetryEmpty,
+    }
 }
 
 #[cfg(test)]
@@ -169,5 +255,59 @@ mod tests {
         let err = attempt_failure_from_empty_completion(EmptyCompletionError::openai());
         assert!(FailoverPolicy::default().is_retryable_error(&err.error));
         assert_empty_completion_failure(&err);
+    }
+
+    #[test]
+    fn native_conversation_empty_completed_settles() {
+        let body = br#"{"id":"resp_1","status":"completed","output":[]}"#;
+        assert_eq!(
+            classify_native_conversation_attempt(body, 200, None, true, false, None),
+            NativeConversationAttemptOutcome::Settle
+        );
+        assert!(validate_native_responses_settlement_buffered(body, 200, None, true).is_ok());
+    }
+
+    #[test]
+    fn native_stateless_empty_retries() {
+        let body = br#"{"id":"resp_1","status":"completed","output":[]}"#;
+        assert_eq!(
+            classify_native_conversation_attempt(body, 200, None, false, false, None),
+            NativeConversationAttemptOutcome::RetryEmpty
+        );
+    }
+
+    #[test]
+    fn native_incomplete_retries_with_preserve() {
+        let body = br#"{"id":"resp_1","status":"incomplete","output":[]}"#;
+        assert_eq!(
+            classify_native_conversation_attempt(body, 200, None, true, false, None),
+            NativeConversationAttemptOutcome::RetryEmpty
+        );
+    }
+
+    #[test]
+    fn native_sse_completed_without_status_settles_with_preserve() {
+        use serde_json::json;
+        let event = json!({
+            "type": "response.completed",
+            "response": {"id": "resp_1", "output": []}
+        });
+        assert_eq!(
+            classify_native_conversation_attempt(b"", 200, None, true, true, Some(&event)),
+            NativeConversationAttemptOutcome::Settle
+        );
+        assert_eq!(
+            classify_native_conversation_attempt(b"", 200, None, false, true, Some(&event)),
+            NativeConversationAttemptOutcome::RetryEmpty
+        );
+    }
+
+    #[test]
+    fn native_upstream_rejection_does_not_preserve() {
+        let body = br#"{"id":"resp_1","status":"completed","output":[]}"#;
+        assert_eq!(
+            classify_native_conversation_attempt(body, 200, Some(503), true, false, None),
+            NativeConversationAttemptOutcome::RetryEmpty
+        );
     }
 }

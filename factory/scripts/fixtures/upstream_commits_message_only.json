@@ -33,11 +33,11 @@
       }
     },
     {
-      "sha": "bc8dc817f2772ad75ce7184d27fac79fca2f2855",
-      "html_url": "https://github.com/weave-os/router/commit/bc8dc817f2772ad75ce7184d27fac79fca2f2855",
+      "sha": "da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
+      "html_url": "https://github.com/weave-os/router/commit/da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
       "commit": {
-        "message": "chore(ci): adopt Weave Checks v1.0.3 (#3306)",
-        "author": { "date": "2026-12-15T18:34:11Z" }
+        "message": "fix(responses): preserve completed conversation turns before retry (#3252)",
+        "author": { "date": "2026-12-15T22:24:25Z" }
       }
     }
   ]

@@ -23,6 +23,7 @@ pub mod json_object;
 mod json_span;
 pub mod media_requirements;
 pub mod message_strip;
+pub mod native_responses;
 pub mod notice;
 pub mod openai;
 pub mod request;
@@ -74,6 +75,12 @@ pub use message_strip::{
     strip_feedback_footer_from_gemini_contents, strip_feedback_footer_from_messages,
     strip_routing_marker_from_gemini_contents, strip_routing_marker_from_messages,
 };
+pub use native_responses::{
+    effective_native_http_status, native_responses_has_usable_output,
+    native_responses_is_empty_terminal, responses_body_has_conversation_ref,
+    responses_bytes_have_conversation_ref, validate_buffered_native_completion,
+    validate_native_responses_event, NativeResponsesStatus, ResponsesEventType,
+};
 pub use notice::{
     FIRST_ROUTED_PROMPT_CONFIRMATION, FIRST_ROUTED_PROMPT_END_CONFIRMATION, RESCUE_DETAIL_PREFIX,
     ROUTER_NOTICE_SENTINEL, SLOW_START_PREFIX,
@@ -95,7 +102,7 @@ pub use responses_badge_strip::{
     strip_feedback_footer_from_responses_input, strip_routing_badge_from_responses_input,
     TranslateStripError,
 };
-pub use responses_writer::{ResponsesNoticeState, ResponsesWriterState};
+pub use responses_writer::{NoticeCapabilities, ResponsesNoticeState, ResponsesWriterState};
 pub use schema_inline::{
     inline_schema_defs, inline_schema_defs_with_budget, sanitize_schema_for_gemini,
     sanitize_schema_for_gemini_with_budget, schema_contains_definitions_or_refs, GeminiSchemaError,

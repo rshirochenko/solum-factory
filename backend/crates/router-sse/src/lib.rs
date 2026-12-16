@@ -30,7 +30,9 @@ pub use request_context::{
     LEGACY_RAW_SESSION_ID_LIMIT,
 };
 pub use responses_prelude::{
-    prepare_responses_target_notice, ResponsesPreludeBuffer, ResponsesTargetNoticeAction,
+    enable_native_conversation_completion_preserve,
+    enable_native_conversation_completion_preserve_bytes, prepare_responses_target_notice,
+    ResponsesPreludeBuffer, ResponsesTargetNoticeAction,
 };
 pub use sse_machine::{ClientState, SseEndReason, SseLifecycleMachine, UpstreamState};
 pub use translate::{AnthropicToOpenAiSse, OpenAiToAnthropicSse};
