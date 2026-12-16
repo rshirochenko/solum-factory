@@ -290,10 +290,32 @@ cmd_diff() {
     # pre-/post-layout prefixes. A whole-repo move diff includes SQL/markdown
     # `---` lines that panic cargo-mutants' patch parser; path-filtering only
     # the new prefix also breaks rename detection and looks like full-file adds.
-    local diff_file out_dir
+    #
+    # Module splits (`foo.rs` → `foo/*.rs`) are 1→N moves: default `-M` cannot
+    # rename one source onto many destinations, so every new file looks like a
+    # full add and cargo-mutants re-tests the entire moved surface (OOM / SIGTERM
+    # on large splits). When we detect that pattern, lower the copy threshold and
+    # enable `--find-copies-harder` so shared lines are context; only true edits
+    # stay as `+` hunks. Unrelated PRs keep plain `-M` (unchanged sensitivity).
+    local diff_file out_dir diff_paths diff_opts
     diff_file="$(mktemp)"
-    git diff -M "${base}...${head_ref}" -- \
-      "crates/${pkg}/" "backend/crates/${pkg}/" >"$diff_file" || true
+    diff_paths=("crates/${pkg}/" "backend/crates/${pkg}/")
+    diff_opts=(-M)
+    local deleted_rs split_stem
+    while IFS= read -r deleted_rs; do
+      [[ -n "$deleted_rs" ]] || continue
+      split_stem="${deleted_rs%.rs}"
+      if git diff --diff-filter=A --name-only "${base}...${head_ref}" -- \
+          "${diff_paths[@]}" 2>/dev/null \
+          | grep -F "${split_stem}/" | grep -q '\.rs$'; then
+        diff_opts=(-M05 -C05 --find-copies-harder)
+        log "diff: module-split detected for ${deleted_rs}; using copy-aware -M05 -C05"
+        break
+      fi
+    done < <(git diff --diff-filter=D --name-only "${base}...${head_ref}" -- \
+      "${diff_paths[@]}" 2>/dev/null | grep -E '\.rs$' || true)
+    git diff "${diff_opts[@]}" "${base}...${head_ref}" -- \
+      "${diff_paths[@]}" >"$diff_file" || true
     if [[ ! -s "$diff_file" ]]; then
       log "diff: skip $pkg (no package path changes)"
       rm -f "$diff_file"
