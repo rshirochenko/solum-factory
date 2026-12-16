@@ -127,10 +127,12 @@ jobs:
         run: |
           set -euo pipefail
           # Deny issue-filing actions (validate_factory also enforces this).
-          # Pattern split so the workflow file itself is not a false positive.
+          # Pattern split so definition lines never contain a contiguous deny
+          # needle (avoids the guard matching its own denyN='…' assignments).
           deny1='gh issue'$' ''create'
-          deny2='actions/github-script'
-          if grep -nE "${deny1}|${deny2}" \
+          deny2='actions/github-'$'script'
+          deny3='github.rest.issues.'$'create'
+          if grep -nE "${deny1}|${deny2}|${deny3}" \
             .github/workflows/refactor-signals.yml factory/scripts/refactor_signals.sh; then
             echo "error: refactor-signals must not open issues" >&2
             exit 1
