@@ -13,8 +13,8 @@ mod types;
 
 pub use errors::ResponsesError;
 pub use types::{
-    ResponsesContentPart, ResponsesInput, ResponsesOutputItem, ResponsesRequest, ResponsesResponse,
-    ResponsesUsage,
+    ResponsesContentPart, ResponsesIncompleteDetails, ResponsesInput, ResponsesOutputItem,
+    ResponsesRequest, ResponsesResponse, ResponsesUsage,
 };
 
 use axum::extract::State;
@@ -30,15 +30,19 @@ use router_serving::{
 };
 use router_telemetry::{emit_request_completed, RequestLog};
 use router_translate::{
-    anthropic_to_openai_response, openai_to_anthropic_request, AnthropicMessagesResponse,
-    OpenAiChatRequest, OpenAiChatResponse, OpenAiToAnthropicOptions,
+    anthropic_to_openai_response, openai_to_anthropic_request,
+    previous_response_id_requires_native, AnthropicMessagesResponse, OpenAiChatRequest,
+    OpenAiChatResponse, OpenAiToAnthropicOptions,
 };
 use std::time::Instant;
 
 use convert::{
-    build_responses_body, extract_openai_text, responses_to_chat_request,
-    route_fields_from_responses, usage_from_openai, UpstreamCompletion,
+    build_responses_body, completion_from_openai_chat, native_responses_request_body,
+    responses_to_chat_request, route_fields_from_responses, UpstreamCompletion,
 };
+#[cfg(test)]
+#[allow(unused_imports)]
+use convert::usage_from_openai;
 use errors::map_provider_error;
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -97,16 +101,30 @@ pub async fn create_response(
         })
         .filter(|m| !m.is_empty());
 
-    let plan = build_failover_plan(
+    let native_previous =
+        previous_response_id_requires_native(body.previous_response_id.as_deref());
+    let mut plan = build_failover_plan(
         state.routing.route_ctx.catalog.as_ref(),
         primary,
         &candidate_models,
         preferred.as_deref(),
         rescue_model.as_deref(),
     );
+    if native_previous {
+        // Prior turns exist only on OpenAI Responses — never answer from a
+        // translated provider that only sees the new input (#3117).
+        plan = filter_plan_openai_only(plan).ok_or_else(|| {
+            ResponsesError::BadRequest(TRANSLATION_COMPATIBLE_PROVIDER_UNAVAILABLE.into())
+        })?;
+    }
 
     let byok = byok_from_headers(&headers);
-    let chat_request = responses_to_chat_request(&body)?;
+    let chat_request = if native_previous {
+        None
+    } else {
+        Some(responses_to_chat_request(&body)?)
+    };
+    let native_request = native_previous.then(|| body.clone());
     let metadata = body.metadata.clone();
     let providers = state.providers.clone();
 
@@ -114,9 +132,19 @@ pub async fn create_response(
     let (built, trace) = executor
         .execute(&plan, |decision, _rescued| {
             let providers = providers.clone();
-            let mut chat_request = chat_request.clone();
+            let chat_request = chat_request.clone();
+            let native_request = native_request.clone();
             async move {
-                dispatch_responses_upstream(&providers, &decision, &mut chat_request, byok).await
+                if let Some(req) = native_request.as_ref() {
+                    dispatch_native_previous_response(&providers, &decision, req, byok).await
+                } else if let Some(mut chat_request) = chat_request {
+                    dispatch_responses_upstream(&providers, &decision, &mut chat_request, byok)
+                        .await
+                } else {
+                    Err(AttemptFailure::new(AttemptError::Other(
+                        "chat request required without previous_response_id".into(),
+                    )))
+                }
             }
         })
         .await
@@ -169,6 +197,87 @@ pub async fn create_response(
     ))
 }
 
+/// Error when only a translated provider is available for a native-only turn.
+pub const TRANSLATION_COMPATIBLE_PROVIDER_UNAVAILABLE: &str =
+    "translation-compatible provider unavailable for previous_response_id";
+
+fn filter_plan_openai_only(
+    plan: router_serving::FailoverPlan,
+) -> Option<router_serving::FailoverPlan> {
+    let is_openai = |d: &Decision| d.provider.as_str() == "openai";
+    let primary = if is_openai(&plan.primary) {
+        plan.primary.clone()
+    } else {
+        plan.fallbacks
+            .iter()
+            .chain(plan.rescue.iter())
+            .find(|d| is_openai(d))
+            .cloned()?
+    };
+    let fallbacks: Vec<_> = plan
+        .fallbacks
+        .into_iter()
+        .filter(|d| is_openai(d) && (d.provider != primary.provider || d.model != primary.model))
+        .collect();
+    let rescue = plan.rescue.filter(|d| is_openai(d));
+    Some(
+        router_serving::FailoverPlan::new(primary)
+            .with_fallbacks(fallbacks)
+            .with_rescue(rescue),
+    )
+}
+
+async fn dispatch_native_previous_response(
+    providers: &router_providers::ProviderRegistry,
+    decision: &Decision,
+    body: &ResponsesRequest,
+    byok: Option<&str>,
+) -> Result<UpstreamCompletion, AttemptFailure> {
+    if decision.provider.as_str() != "openai" {
+        return Err(AttemptFailure::new(AttemptError::Other(
+            TRANSLATION_COMPATIBLE_PROVIDER_UNAVAILABLE.into(),
+        )));
+    }
+    let native = native_responses_request_body(body, decision.model.as_str());
+    let bytes = serde_json::to_vec(&native)
+        .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;
+    let upstream = providers
+        .complete_responses_raw("openai", &bytes, decision.model.as_str(), byok)
+        .await
+        .map_err(map_provider_error)?;
+    let value: serde_json::Value = upstream
+        .body_json()
+        .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;
+    let usage = value.get("usage").map(|u| {
+        let input = u
+            .get("input_tokens")
+            .or_else(|| u.get("prompt_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let output = u
+            .get("output_tokens")
+            .or_else(|| u.get("completion_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let total = u
+            .get("total_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(input.saturating_add(output));
+        types::ResponsesUsage {
+            input_tokens: input,
+            output_tokens: output,
+            total_tokens: total,
+        }
+    });
+    Ok(UpstreamCompletion {
+        text: String::new(),
+        usage,
+        incomplete_reason: None,
+        reasoning: None,
+        native_body: Some(value),
+    })
+}
+
 async fn dispatch_responses_upstream(
     providers: &router_providers::ProviderRegistry,
     decision: &Decision,
@@ -189,11 +298,9 @@ async fn dispatch_responses_upstream(
                 .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;
             // Reject empty buffered translations before Responses settlement
             // (upstream ValidateBufferedTranslatedCompletion / 85d0be03e074).
+            // Length caps settle as incomplete (#3311).
             reject_empty_openai_chat_completion(&chat)?;
-            Ok(UpstreamCompletion {
-                text: extract_openai_text(&chat),
-                usage: chat.usage.map(usage_from_openai),
-            })
+            Ok(completion_from_openai_chat(chat))
         }
         "anthropic" => {
             let translated = openai_to_anthropic_request(
@@ -224,10 +331,7 @@ async fn dispatch_responses_upstream(
             let openai = anthropic_to_openai_response(&anthropic, Some(decision.model.as_str()))
                 .map_err(|err| AttemptFailure::new(AttemptError::Other(err.to_string())))?;
             reject_empty_openai_chat_completion(&openai)?;
-            Ok(UpstreamCompletion {
-                text: extract_openai_text(&openai),
-                usage: openai.usage.map(usage_from_openai),
-            })
+            Ok(completion_from_openai_chat(openai))
         }
         other => Err(AttemptFailure::new(AttemptError::Other(format!(
             "unsupported provider '{other}' for /v1/responses"

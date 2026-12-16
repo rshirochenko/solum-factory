@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use router_sse::{parse_json_event, split_next_event};
+use router_sse::{parse_json_event, split_next_event, starts_json_body};
 
 /// Provider family used to select usage JSON shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +83,14 @@ impl UsageExtractor {
 
     fn scan_buffer(&mut self) {
         let buf = std::mem::take(&mut self.leftover);
+        // Upstream #3313: a native JSON body (no SSE framing) must account
+        // before settlement — prefer JSON extraction when the leftover opens
+        // with `{` / `[` after ASCII whitespace.
+        if starts_json_body(&buf) {
+            self.leftover = buf;
+            self.try_extract_from_json();
+            return;
+        }
         // Advance by re-slicing (not `offset += consumed`) so `+=`→`*=` cannot
         // hang the scanner when cargo-mutants rewrites arithmetic.
         let mut rest = buf.as_slice();
@@ -273,5 +281,16 @@ data: {"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details"
         extractor.consume(b"\ndata: {\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n");
         assert!(extractor.present());
         assert_eq!(extractor.tokens(), (9, 2));
+    }
+
+    #[test]
+    fn leading_whitespace_json_body_accounts_before_sse_scan() {
+        // Upstream #3313 StartsJSONBody early path.
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(
+            b"\n\n{\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":7,\"total_tokens\":19}}",
+        );
+        assert!(extractor.present());
+        assert_eq!(extractor.tokens(), (12, 7));
     }
 }

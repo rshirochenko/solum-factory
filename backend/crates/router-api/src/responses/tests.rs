@@ -358,6 +358,126 @@ async fn responses_empty_openai_completion_does_not_settle_as_completed() {
     );
 }
 
+#[tokio::test]
+async fn previous_response_id_stays_on_native_openai() {
+    let env = test_env().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "resp_next",
+            "object": "response",
+            "status": "completed",
+            "model": "gpt-4.1-nano",
+            "output": [{
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Tests added"}],
+                "status": "completed"
+            }],
+            "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
+        })))
+        .mount(&env.openai_mock)
+        .await;
+
+    let response = env
+        .app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/responses")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {}", env.key))
+                .body(Body::from(
+                    r#"{"model":"gpt-4.1-nano","previous_response_id":"resp_prior","input":"now add tests"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(&X_ROUTER_PROVIDER)
+            .and_then(|v| v.to_str().ok()),
+        Some("openai")
+    );
+    let body = body_json(response).await;
+    assert_eq!(body["id"], "resp_next");
+    assert_eq!(body["status"], "completed");
+    assert_eq!(body["output"][0]["content"][0]["text"], "Tests added");
+}
+
+#[test]
+fn filter_plan_openai_only_rejects_translated_only_plans() {
+    use router_core::Decision;
+    use router_serving::FailoverPlan;
+
+    let anthropic = Decision::new("anthropic", "claude-haiku-4-5", "test");
+    let plan = FailoverPlan::new(anthropic);
+    assert!(
+        filter_plan_openai_only(plan).is_none(),
+        "translated-only plans must be unavailable for previous_response_id"
+    );
+
+    let openai = Decision::new("openai", "gpt-4.1-nano", "test");
+    let mixed = FailoverPlan::new(Decision::new("anthropic", "claude-haiku-4-5", "test"))
+        .with_fallbacks(vec![openai]);
+    let filtered = filter_plan_openai_only(mixed).expect("openai fallback");
+    assert_eq!(filtered.primary.provider.as_str(), "openai");
+    assert_eq!(filtered.primary.model.as_str(), "gpt-4.1-nano");
+}
+
+#[tokio::test]
+async fn length_capped_reasoning_settles_incomplete_once() {
+    let env = test_env().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "msg_cap",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-haiku-4-5",
+            "content": [{"type": "thinking", "thinking": "thinking"}],
+            "stop_reason": "max_tokens",
+            "usage": {"input_tokens": 12, "output_tokens": 7}
+        })))
+        .mount(&env.anthropic_mock)
+        .await;
+
+    let response = env
+        .app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/responses")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {}", env.key))
+                .body(Body::from(r#"{"model":"auto","input":"think hard"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Anthropic max_tokens maps to finish_reason length via translation; settle once.
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(&X_ROUTER_FAILOVER_ATTEMPTS)
+            .and_then(|v| v.to_str().ok()),
+        Some("1")
+    );
+    let body = body_json(response).await;
+    assert_eq!(body["status"], "incomplete");
+    assert_eq!(body["incomplete_details"]["reason"], "max_output_tokens");
+    assert_eq!(body["usage"]["output_tokens"], 7);
+}
+
 #[test]
 fn byok_from_headers_trims_and_rejects_blank() {
     let mut headers = HeaderMap::new();
@@ -418,6 +538,7 @@ fn responses_to_chat_request_rejects_empty_and_drops_empty_tools() {
         max_output_tokens: None,
         tools: Some(vec![json!({"not":"a-tool"})]),
         metadata: None,
+        previous_response_id: None,
         strategy: None,
         rescue_model: None,
     };
@@ -434,6 +555,7 @@ fn responses_to_chat_request_rejects_empty_and_drops_empty_tools() {
         max_output_tokens: None,
         tools: None,
         metadata: None,
+        previous_response_id: None,
         strategy: None,
         rescue_model: None,
     };
@@ -450,6 +572,7 @@ fn responses_to_chat_request_rejects_empty_and_drops_empty_tools() {
         max_output_tokens: Some(16),
         tools: Some(vec![json!({"not":"a-tool"})]),
         metadata: None,
+        previous_response_id: None,
         strategy: None,
         rescue_model: None,
     };

@@ -45,6 +45,55 @@ impl OpenAiClient {
         &self.base_url
     }
 
+    /// Native OpenAI Responses (`POST /v1/responses`) with a raw JSON body.
+    ///
+    /// Used when `previous_response_id` forces native-only serving (#3117).
+    pub async fn complete_responses_raw(
+        &self,
+        body: &[u8],
+        model: &str,
+        api_key: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        crate::prepared::validate_prepared_model_key(body, "openai", model)
+            .map_err(|err| ProviderError::InvalidResponse(err.to_string()))?;
+        let url = format!("{}/v1/responses", self.base_url);
+        let response = self
+            .http
+            .post(&url)
+            .header("authorization", format!("Bearer {api_key}"))
+            .header("content-type", "application/json")
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(map_reqwest_error)?;
+
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let headers = copy_headers(response.headers());
+        let retry_after = parse_retry_after(&headers);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+
+        if !status.is_success() {
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+            return Err(ProviderError::from_openai_status(
+                status.as_u16(),
+                body,
+                retry_after,
+            ));
+        }
+
+        let usage = extract_openai_usage(&bytes).or_else(|| extract_responses_usage(&bytes));
+        Ok(ProviderResponse {
+            status,
+            headers,
+            body: bytes,
+            usage,
+        })
+    }
+
     async fn post_chat(
         &self,
         request: &OpenAiChatRequest,
@@ -206,6 +255,33 @@ fn extract_openai_usage(body: &Bytes) -> Option<TokenUsage> {
         } else {
             usage.prompt_tokens.saturating_add(usage.completion_tokens)
         },
+    })
+}
+
+fn extract_responses_usage(body: &Bytes) -> Option<TokenUsage> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let usage = value.get("usage")?;
+    let input = usage
+        .get("input_tokens")
+        .or_else(|| usage.get("prompt_tokens"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let output = usage
+        .get("output_tokens")
+        .or_else(|| usage.get("completion_tokens"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total = usage
+        .get("total_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| input.saturating_add(output));
+    if input == 0 && output == 0 && total == 0 {
+        return None;
+    }
+    Some(TokenUsage {
+        input_tokens: input,
+        output_tokens: output,
+        total_tokens: total,
     })
 }
 

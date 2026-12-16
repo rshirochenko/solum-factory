@@ -21,6 +21,16 @@ pub const UPSTREAM_EMPTY_COMPLETION_MESSAGE: &str = "Upstream returned no assist
 /// Sentinel cause string matching upstream `ErrUpstreamEmptyCompletion`.
 pub const UPSTREAM_EMPTY_COMPLETION_CAUSE: &str = "upstream returned an empty completion";
 
+/// Chat Completions `finish_reason` for a max-tokens / length cap.
+pub const CHAT_FINISH_LENGTH: &str = "length";
+
+/// True when the turn has usable output **or** hit a length cap (settle without
+/// visible output). Mirrors upstream `responsesHasOutputOrCap` (#3311).
+#[must_use]
+pub fn responses_has_output_or_cap(has_output: bool, finish_reason: Option<&str>) -> bool {
+    has_output || finish_reason == Some(CHAT_FINISH_LENGTH)
+}
+
 /// Empty buffered / terminal completion rejected before Responses settlement.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{message}")]
@@ -132,7 +142,12 @@ pub fn classify_buffered_chat_completion(body: &[u8]) -> BufferedChatCompletion 
             empty_err: None,
         };
     };
-    let empty_err = if chat_message_has_usable_output(root.pointer("/choices/0/message")) {
+    let choice = root.pointer("/choices/0");
+    let has_output = chat_message_has_usable_output(choice.and_then(|c| c.get("message")));
+    let finish_reason = choice
+        .and_then(|c| c.get("finish_reason"))
+        .and_then(Value::as_str);
+    let empty_err = if responses_has_output_or_cap(has_output, finish_reason) {
         None
     } else {
         Some(EmptyCompletionError::openai())
@@ -328,6 +343,27 @@ pub fn openai_chat_has_usable_output(resp: &OpenAiChatResponse) -> bool {
     message_has_usable_output(&choice.message)
 }
 
+/// Settlement-eligible check including length-capped empty turns (#3311).
+#[must_use]
+pub fn openai_chat_settles_responses(resp: &OpenAiChatResponse) -> bool {
+    let Some(choice) = resp.choices.first() else {
+        return false;
+    };
+    responses_has_output_or_cap(
+        message_has_usable_output(&choice.message),
+        choice.finish_reason.as_deref(),
+    )
+}
+
+/// True when the first choice finished due to a length / max_tokens cap.
+#[must_use]
+pub fn openai_chat_finish_is_length(resp: &OpenAiChatResponse) -> bool {
+    resp.choices
+        .first()
+        .and_then(|c| c.finish_reason.as_deref())
+        == Some(CHAT_FINISH_LENGTH)
+}
+
 fn message_has_usable_output(message: &OpenAiChatMessage) -> bool {
     if chat_message_content_has_text(message.content.as_ref()) {
         return true;
@@ -424,6 +460,26 @@ mod tests {
     fn reasoning_only_is_not_usable() {
         let body = br#"{"choices":[{"message":{"role":"assistant","reasoning_content":"internal"},"finish_reason":"stop"}]}"#;
         assert!(!chat_completion_has_usable_output(body));
+    }
+
+    #[test]
+    fn length_cap_without_visible_output_settles() {
+        let body = br#"{"choices":[{"message":{"content":null},"finish_reason":"length"}]}"#;
+        assert!(!chat_completion_has_usable_output(body));
+        let classified = classify_buffered_chat_completion(body);
+        assert!(classified.empty_error().is_none());
+        let mut buf = BufferedTranslatedCompletion::new();
+        buf.set_status_code(200);
+        buf.set_body(body.to_vec());
+        assert!(buf.validate().is_ok());
+        assert!(buf.finalize_check().is_ok());
+    }
+
+    #[test]
+    fn reasoning_only_with_length_cap_settles() {
+        let body = br#"{"choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"thinking"},"finish_reason":"length"}]}"#;
+        let classified = classify_buffered_chat_completion(body);
+        assert!(classified.empty_error().is_none());
     }
 
     #[test]

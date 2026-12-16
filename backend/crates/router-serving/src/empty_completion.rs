@@ -13,7 +13,7 @@
 use serde_json::Value;
 
 use router_translate::{
-    openai_chat_has_usable_output, validate_buffered_native_completion,
+    openai_chat_settles_responses, validate_buffered_native_completion,
     validate_buffered_translated_completion, validate_native_responses_event, EmptyCompletionError,
     OpenAiChatResponse,
 };
@@ -71,12 +71,13 @@ pub fn validate_native_responses_settlement_event(
 
 /// Reject a typed OpenAI Chat Completions response with no usable assistant output.
 ///
-/// Used by Solum's `/v1/responses` path after upstream decode and before the
-/// success body / telemetry settlement.
+/// Length-capped turns (`finish_reason == "length"`) settle even without
+/// visible text/tool output (upstream #3311). Used by Solum's `/v1/responses`
+/// path after upstream decode and before the success body / telemetry settlement.
 pub fn reject_empty_openai_chat_completion(
     resp: &OpenAiChatResponse,
 ) -> Result<(), AttemptFailure> {
-    if openai_chat_has_usable_output(resp) {
+    if openai_chat_settles_responses(resp) {
         return Ok(());
     }
     Err(attempt_failure_from_empty_completion(
@@ -219,6 +220,19 @@ mod tests {
         let resp = chat_with_content(None);
         let err = reject_empty_openai_chat_completion(&resp).expect_err("null content");
         assert_empty_completion_failure(&err);
+    }
+
+    #[test]
+    fn typed_length_cap_without_visible_output_settles() {
+        let mut resp = chat_with_content(None);
+        resp.choices[0].finish_reason = Some("length".into());
+        assert!(reject_empty_openai_chat_completion(&resp).is_ok());
+    }
+
+    #[test]
+    fn buffered_length_cap_settles_before_settlement() {
+        let body = br#"{"choices":[{"message":{"content":null,"reasoning_content":"thinking"},"finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}"#;
+        assert!(validate_responses_settlement_buffered(body, 200, false, false).is_ok());
     }
 
     #[test]
