@@ -36,13 +36,13 @@ use router_translate::{
 };
 use std::time::Instant;
 
+#[cfg(test)]
+#[allow(unused_imports)]
+use convert::usage_from_openai;
 use convert::{
     build_responses_body, completion_from_openai_chat, native_responses_request_body,
     responses_to_chat_request, route_fields_from_responses, UpstreamCompletion,
 };
-#[cfg(test)]
-#[allow(unused_imports)]
-use convert::usage_from_openai;
 use errors::map_provider_error;
 #[cfg(test)]
 #[allow(unused_imports)]
