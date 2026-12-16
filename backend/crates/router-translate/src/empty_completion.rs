@@ -1,9 +1,9 @@
 //! Empty upstream completion detection for Responses translation.
 //!
-//! Mirrors `internal/translate/empty_completion.go` (upstream `85d0be03e074`):
-//! buffered translated Chat Completions must carry usable assistant output
-//! (text or named tool call) before Responses settlement. Reasoning-only
-//! bodies are treated as empty.
+//! Mirrors `internal/translate/empty_completion.go` (upstream `85d0be03e074`)
+//! and the shared buffered classification cache from upstream `2da9e18bb5c6`
+//! (#3295): one parse/empty classification is shared across settlement validate
+//! and finalize rendering. Reasoning-only bodies are treated as empty.
 
 use serde_json::Value;
 use thiserror::Error;
@@ -56,16 +56,106 @@ impl EmptyCompletionError {
     }
 }
 
+/// Finalize-time failure for buffered translated completions.
+///
+/// Upstream `Finalize` returns either a parse/`translation failed` path (502
+/// api_error) or the empty-completion error. Validate only surfaces the empty
+/// path; invalid JSON skips validate and fails here.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum BufferedFinalizeError {
+    /// Body was not valid JSON (upstream `invalid JSON` → 502 translation failed).
+    #[error("invalid JSON")]
+    InvalidJson,
+    /// Usable-output check failed.
+    #[error(transparent)]
+    Empty(#[from] EmptyCompletionError),
+}
+
+impl BufferedFinalizeError {
+    /// HTTP status to surface (502 for both parse and empty paths).
+    #[must_use]
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::InvalidJson => 502,
+            Self::Empty(err) => err.status,
+        }
+    }
+
+    /// OpenAI-shaped error body for the client.
+    #[must_use]
+    pub fn body(&self) -> String {
+        match self {
+            Self::InvalidJson => openai_error_body("api_error", "translation failed"),
+            Self::Empty(err) => err.body.clone(),
+        }
+    }
+}
+
+/// Cached classification of a buffered Chat Completions body.
+///
+/// Mirrors upstream `bufferedChatCompletion`: one parse + empty check reused by
+/// validate and finalize.
+#[derive(Debug, Clone)]
+pub struct BufferedChatCompletion {
+    root: Option<Value>,
+    parse_err: bool,
+    empty_err: Option<EmptyCompletionError>,
+}
+
+impl BufferedChatCompletion {
+    /// Parsed JSON root when the body was valid JSON.
+    #[must_use]
+    pub fn root(&self) -> Option<&Value> {
+        self.root.as_ref()
+    }
+
+    /// True when the body was not valid JSON.
+    #[must_use]
+    pub fn has_parse_error(&self) -> bool {
+        self.parse_err
+    }
+
+    /// Empty-completion error when the body has no usable assistant output.
+    #[must_use]
+    pub fn empty_error(&self) -> Option<&EmptyCompletionError> {
+        self.empty_err.as_ref()
+    }
+}
+
+/// Classify a buffered Chat Completions body (upstream `classifyBufferedChatCompletion`).
+#[must_use]
+pub fn classify_buffered_chat_completion(body: &[u8]) -> BufferedChatCompletion {
+    let Ok(root) = serde_json::from_slice::<Value>(body) else {
+        return BufferedChatCompletion {
+            root: None,
+            parse_err: true,
+            empty_err: None,
+        };
+    };
+    let empty_err = if chat_message_has_usable_output(root.pointer("/choices/0/message")) {
+        None
+    } else {
+        Some(EmptyCompletionError::openai())
+    };
+    BufferedChatCompletion {
+        root: Some(root),
+        parse_err: false,
+        empty_err,
+    }
+}
+
 /// Buffered translated Chat Completions body awaiting Responses settlement.
 ///
 /// Solum MVP stand-in for upstream `ResponsesWriter` buffer fields used by
-/// [`ValidateBufferedTranslatedCompletion`](BufferedTranslatedCompletion::validate).
+/// [`ValidateBufferedTranslatedCompletion`](BufferedTranslatedCompletion::validate),
+/// including the shared classification cache from upstream #3295.
 #[derive(Debug, Clone, Default)]
 pub struct BufferedTranslatedCompletion {
     body: Vec<u8>,
     status_code: u16,
     passthrough: bool,
     streaming: bool,
+    completion: Option<BufferedChatCompletion>,
 }
 
 impl BufferedTranslatedCompletion {
@@ -78,26 +168,38 @@ impl BufferedTranslatedCompletion {
     /// Record the upstream HTTP status (0 means WriteHeader was never called).
     pub fn set_status_code(&mut self, status_code: u16) {
         self.status_code = status_code;
+        self.completion = None;
     }
 
     /// Mark native / passthrough Responses (skip translated-chat validation).
     pub fn set_passthrough(&mut self, passthrough: bool) {
         self.passthrough = passthrough;
+        self.completion = None;
     }
 
     /// Mark streaming mode (skip buffered non-stream validation).
     pub fn set_streaming(&mut self, streaming: bool) {
         self.streaming = streaming;
+        self.completion = None;
     }
 
     /// Replace the buffered upstream (translated chat) body bytes.
     pub fn set_body(&mut self, body: impl Into<Vec<u8>>) {
         self.body = body.into();
+        self.completion = None;
     }
 
-    /// Append bytes to the buffer (Write analogue).
+    /// Append bytes to the buffer (Write analogue). Invalidates classification.
     pub fn write_all(&mut self, data: &[u8]) {
+        self.completion = None;
         self.body.extend_from_slice(data);
+    }
+
+    /// Clear attempt-scoped buffer + classification (upstream `ResetAttempt`).
+    pub fn reset_attempt(&mut self) {
+        self.body.clear();
+        self.status_code = 0;
+        self.completion = None;
     }
 
     /// Current HTTP status code.
@@ -112,19 +214,52 @@ impl BufferedTranslatedCompletion {
         &self.body
     }
 
+    /// Shared classification for success-class buffered translated bodies.
+    ///
+    /// Returns `None` when validation/finalize should pass through the raw
+    /// buffer (passthrough, streaming, or HTTP ≥ 400).
+    pub fn buffered_translated_completion(&mut self) -> Option<&BufferedChatCompletion> {
+        if self.passthrough || self.streaming || self.status_code >= 400 {
+            return None;
+        }
+        if self.completion.is_none() {
+            self.completion = Some(classify_buffered_chat_completion(&self.body));
+        }
+        self.completion.as_ref()
+    }
+
     /// Mirrors upstream `ResponsesWriter.ValidateBufferedTranslatedCompletion`.
     ///
     /// Returns `Ok(())` when validation is skipped (passthrough, streaming,
-    /// HTTP ≥ 400, or invalid JSON) or when the body has usable output.
+    /// HTTP ≥ 400) or when classification has no empty error (including invalid
+    /// JSON — parse failures surface only at [`Self::finalize_check`]).
     /// Returns [`EmptyCompletionError`] when a success-class buffered body has
     /// no assistant text and no named tool call.
-    pub fn validate(&self) -> Result<(), EmptyCompletionError> {
-        validate_buffered_translated_completion(
-            &self.body,
-            self.status_code,
-            self.streaming,
-            self.passthrough,
-        )
+    pub fn validate(&mut self) -> Result<(), EmptyCompletionError> {
+        match self.buffered_translated_completion() {
+            Some(completion) => match completion.empty_error() {
+                Some(err) => Err(err.clone()),
+                None => Ok(()),
+            },
+            None => Ok(()),
+        }
+    }
+
+    /// Finalize-time check shared with rendering (upstream finalize path).
+    ///
+    /// Invalid JSON → [`BufferedFinalizeError::InvalidJson`]; empty usable
+    /// output → [`BufferedFinalizeError::Empty`]. Skipped modes return `Ok`.
+    pub fn finalize_check(&mut self) -> Result<(), BufferedFinalizeError> {
+        let Some(completion) = self.buffered_translated_completion() else {
+            return Ok(());
+        };
+        if completion.has_parse_error() {
+            return Err(BufferedFinalizeError::InvalidJson);
+        }
+        if let Some(err) = completion.empty_error() {
+            return Err(BufferedFinalizeError::Empty(err.clone()));
+        }
+        Ok(())
     }
 }
 
@@ -135,13 +270,14 @@ pub fn validate_buffered_translated_completion(
     streaming: bool,
     passthrough: bool,
 ) -> Result<(), EmptyCompletionError> {
-    if passthrough || streaming || status_code >= 400 || !json_valid(body) {
-        return Ok(());
-    }
-    if !chat_completion_has_usable_output(body) {
-        return Err(EmptyCompletionError::openai());
-    }
-    Ok(())
+    let mut buf = BufferedTranslatedCompletion {
+        body: body.to_vec(),
+        status_code,
+        passthrough,
+        streaming,
+        completion: None,
+    };
+    buf.validate()
 }
 
 /// True when a Chat Completions JSON body has usable assistant output.
@@ -150,10 +286,21 @@ pub fn chat_completion_has_usable_output(body: &[u8]) -> bool {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return false;
     };
-    let Some(choice) = value.pointer("/choices/0/message") else {
-        return serde_json::from_slice::<OpenAiChatResponse>(body)
-            .ok()
-            .is_some_and(|r| openai_chat_has_usable_output(&r));
+    if chat_message_has_usable_output(value.pointer("/choices/0/message")) {
+        return true;
+    }
+    serde_json::from_slice::<OpenAiChatResponse>(body)
+        .ok()
+        .is_some_and(|r| openai_chat_has_usable_output(&r))
+}
+
+/// True when a Chat Completions `choices[0].message` JSON node is usable.
+///
+/// Upstream `chatMessageHasUsableOutput` (shared by settlement + rendering).
+#[must_use]
+pub fn chat_message_has_usable_output(choice: Option<&Value>) -> bool {
+    let Some(choice) = choice else {
+        return false;
     };
     if chat_content_has_text(choice.get("content")) {
         return true;
@@ -229,10 +376,6 @@ fn chat_content_text(content: Option<&Value>) -> String {
         }
         _ => String::new(),
     }
-}
-
-fn json_valid(body: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(body).is_ok()
 }
 
 fn openai_error_body(err_type: &str, msg: &str) -> String {
@@ -312,5 +455,41 @@ mod tests {
         assert!(validate_buffered_translated_completion(empty, 200, true, false).is_ok());
         assert!(validate_buffered_translated_completion(empty, 200, false, true).is_ok());
         assert!(validate_buffered_translated_completion(b"not-json", 200, false, false).is_ok());
+    }
+
+    #[test]
+    fn buffered_invalid_json_fails_only_at_finalize() {
+        let mut buf = BufferedTranslatedCompletion::new();
+        buf.set_status_code(200);
+        buf.write_all(br#"{"choices":["#);
+        assert!(buf.validate().is_ok());
+        let err = buf.finalize_check().expect_err("invalid JSON");
+        assert_eq!(err, BufferedFinalizeError::InvalidJson);
+        assert_eq!(err.status(), 502);
+        assert!(err.body().contains("translation failed"));
+        assert!(err.body().contains("api_error"));
+    }
+
+    #[test]
+    fn buffered_classification_tracks_writes_and_reset() {
+        let mut buf = BufferedTranslatedCompletion::new();
+        buf.set_status_code(200);
+        buf.write_all(br#"{"choices":["#);
+        assert!(buf.validate().is_ok());
+
+        buf.write_all(br#"{"message":{"content":null}}]}"#);
+        let err = buf.validate().expect_err("empty after complete JSON");
+        assert!(err.is_upstream_empty_completion());
+
+        buf.reset_attempt();
+        assert!(buf.validate().is_ok());
+        buf.set_status_code(201);
+        buf.write_all(br#"{"choices":[{"message":{"content":"retry answer"}}]}"#);
+        assert!(buf.validate().is_ok());
+        assert!(buf.finalize_check().is_ok());
+        assert!(std::str::from_utf8(buf.body())
+            .unwrap()
+            .contains("retry answer"));
+        assert_eq!(buf.status_code(), 201);
     }
 }

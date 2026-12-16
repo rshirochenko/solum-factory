@@ -33,11 +33,11 @@
       }
     },
     {
-      "sha": "da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
-      "html_url": "https://github.com/weave-os/router/commit/da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
+      "sha": "c412abb32411cc54357aaf74aa1b9ac5feb53d73",
+      "html_url": "https://github.com/weave-os/router/commit/c412abb32411cc54357aaf74aa1b9ac5feb53d73",
       "commit": {
-        "message": "fix(responses): preserve completed conversation turns before retry (#3252)",
-        "author": { "date": "2026-12-15T22:24:25Z" }
+        "message": "test(smoke): prove native Responses retry and cut behavior in Docker (#3297)",
+        "author": { "date": "2026-12-16T00:42:09Z" }
       }
     }
   ]

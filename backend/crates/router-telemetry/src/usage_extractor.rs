@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use router_sse::{parse_event_with_multiline_data, split_next_event};
+use router_sse::{parse_json_event, split_next_event};
 
 /// Provider family used to select usage JSON shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +88,9 @@ impl UsageExtractor {
         let mut rest = buf.as_slice();
         while let Some((event, consumed)) = split_next_event(rest) {
             debug_assert!(consumed > 0, "split_next_event must make progress");
-            let parsed = parse_event_with_multiline_data(event);
+            // Join multiline / bare `data` fields then TrimSpace (upstream
+            // ParseJSONEvent / #3296) so usage JSON spanning data: lines accounts.
+            let parsed = parse_json_event(event);
             rest = &rest[consumed..];
             let Some(payload) = parsed.data else {
                 continue;

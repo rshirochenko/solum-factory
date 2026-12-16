@@ -1,8 +1,12 @@
 //! Chunk-boundary-safe SSE frame parser.
 //!
-//! Also exposes Go-parity helpers [`parse_event`] (first `data:` line only) and
-//! [`parse_event_with_multiline_data`] (join all `data:` lines) for telemetry
-//! usage accounting (upstream `7c5cbf644207` / #3214).
+//! Also exposes Go-parity helpers:
+//! - [`parse_event`] — first `data:` line only (legacy / single-line callers)
+//! - [`parse_event_with_multiline_data`] — join all `data:` / bare `data` fields
+//! - [`parse_json_event`] — multiline join + ASCII TrimSpace (upstream
+//!   `ParseJSONEvent`, #3296) for JSON stream consumers and rewrites
+//! - [`encode_data_value`] / [`replace_json_data`] — frame rewritten JSON while
+//!   preserving non-data lines (upstream `EncodeDataValue` / `ReplaceJSONData`)
 
 use bytes::Bytes;
 
@@ -21,10 +25,11 @@ pub struct SseFrame {
     pub raw: Bytes,
 }
 
-/// Result of [`parse_event`] / [`parse_event_with_multiline_data`].
+/// Result of [`parse_event`] / [`parse_event_with_multiline_data`] /
+/// [`parse_json_event`].
 ///
-/// Mirrors upstream Go `ParseEvent` return values: empty `event_type` when no
-/// `event:` field; `data == None` when no `data:` field was present.
+/// Mirrors upstream Go SSE parse return values: empty `event_type` when no
+/// `event:` field; `data == None` when no `data` / `data:` field was present.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ParsedSseEvent {
     pub event_type: String,
@@ -137,19 +142,148 @@ fn split_next(buf: &[u8]) -> Option<(usize, usize)> {
 
 /// Parse a single SSE event, keeping only the first `data:` line (TrimSpace).
 ///
-/// Upstream providers normally emit single-line JSON; this matches Go
-/// `sse.ParseEvent` for those callers. Does not mutate `event`.
+/// Legacy helper retained for single-line callers. JSON stream consumers should
+/// prefer [`parse_json_event`] (upstream #3296). Does not mutate `event`.
 pub fn parse_event(event: &[u8]) -> ParsedSseEvent {
     parse_event_inner(event, false)
 }
 
-/// Parse a single SSE event, joining every `data:` line with `\n`.
+/// Parse a single SSE event, joining every `data:` / bare `data` field with `\n`.
 ///
 /// Strips at most one leading U+0020 per `data:` value (SSE field rule). Used
-/// by usage telemetry so multiline usage JSON is accounted for (upstream
-/// #3214). Does not mutate `event`.
+/// by usage telemetry and as the base for [`parse_json_event`] (upstream #3214 /
+/// #3296). Does not mutate `event`.
 pub fn parse_event_with_multiline_data(event: &[u8]) -> ParsedSseEvent {
     parse_event_inner(event, true)
+}
+
+/// Parse a provider JSON SSE event: join multiline `data:` fields, then
+/// ASCII-TrimSpace the payload (upstream `sse.ParseJSONEvent`).
+///
+/// Does not mutate `event`.
+pub fn parse_json_event(event: &[u8]) -> ParsedSseEvent {
+    let mut parsed = parse_event_with_multiline_data(event);
+    if let Some(data) = parsed.data.as_mut() {
+        let trimmed = trim_ascii_space(data.as_bytes());
+        *data = String::from_utf8_lossy(trimmed).into_owned();
+    }
+    parsed
+}
+
+/// Encode a JSON / text payload as SSE `data:` field value(s).
+///
+/// Normalizes `\r\n` / `\r` to `\n`, then prefixes every interior newline with
+/// `data: ` (upstream `sse.EncodeDataValue`). Single-line payloads are returned
+/// unchanged.
+#[must_use]
+pub fn encode_data_value(data: &[u8]) -> Vec<u8> {
+    let normalized = normalize_cr_to_lf(data);
+    if !normalized.contains(&b'\n') {
+        return normalized;
+    }
+    let mut out = Vec::with_capacity(normalized.len() + 16);
+    for (idx, chunk) in normalized.split(|&b| b == b'\n').enumerate() {
+        if idx > 0 {
+            out.extend_from_slice(b"\ndata: ");
+        }
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+/// Normalize CR / CRLF to LF without index arithmetic (upstream
+/// `bytes.ReplaceAll` pair; keeps cargo-mutants from looping on `+=`→`-=`).
+fn normalize_cr_to_lf(data: &[u8]) -> Vec<u8> {
+    if !data.contains(&b'\r') {
+        return data.to_vec();
+    }
+    let mut out = Vec::with_capacity(data.len());
+    let mut iter = data.iter().copied().peekable();
+    while let Some(byte) = iter.next() {
+        if byte == b'\r' {
+            // Collapse `\r\n` to a single `\n`; bare `\r` also becomes `\n`.
+            if iter.peek() == Some(&b'\n') {
+                let _ = iter.next();
+            }
+            out.push(b'\n');
+        } else {
+            out.push(byte);
+        }
+    }
+    out
+}
+
+/// Replace all `data:` / bare `data` fields in an SSE event with `replacement`.
+///
+/// Keeps non-data lines (comments, `id:`, `event:`, …) and rewrites the data
+/// payload via [`encode_data_value`], preserving the last data line's EOL style
+/// (upstream `sse.ReplaceJSONData`). Earlier data lines are dropped (joined
+/// rewrite lands on the final data field prefix).
+///
+/// Line walking uses [`slice::split_inclusive`] so cargo-mutants cannot turn
+/// `idx + 1` / `pending +=` into an infinite loop.
+#[must_use]
+pub fn replace_json_data(event: &[u8], replacement: &[u8]) -> Vec<u8> {
+    let lines: Vec<&[u8]> = event.split_inclusive(|&b| b == b'\n').collect();
+    let mut last_data_idx = None;
+    for (idx, line) in lines.iter().enumerate() {
+        if data_field_value(line_content(line)).is_some() {
+            last_data_idx = Some(idx);
+        }
+    }
+    let Some(last_idx) = last_data_idx else {
+        return event.to_vec();
+    };
+
+    let mut out = Vec::with_capacity(event.len().saturating_add(replacement.len()));
+    for (idx, line) in lines.iter().enumerate() {
+        let content = line_content(line);
+        if data_field_value(content).is_some() {
+            if idx != last_idx {
+                continue;
+            }
+            let eol = &line[content.len()..];
+            if content == b"data" {
+                out.extend_from_slice(b"data: ");
+            } else {
+                let after_colon = &content[b"data:".len()..];
+                let value = trim_left_space_tab(after_colon);
+                // Prefix is `data:` plus any leading spaces/tabs before the value.
+                let prefix = content.strip_suffix(value).unwrap_or(b"data: ");
+                out.extend_from_slice(prefix);
+            }
+            out.extend_from_slice(&encode_data_value(replacement));
+            out.extend_from_slice(eol);
+        } else {
+            out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
+fn line_content(line: &[u8]) -> &[u8] {
+    let without_lf = line.strip_suffix(b"\n").unwrap_or(line);
+    trim_right_cr(without_lf)
+}
+
+fn trim_left_space_tab(value: &[u8]) -> &[u8] {
+    let start = value
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .unwrap_or(value.len());
+    &value[start..]
+}
+
+/// Extract the SSE data-field value from a line, if it is a data field.
+///
+/// Accepts bare `data` (empty value) and `data:` with at most one leading
+/// U+0020 stripped (upstream `dataValue`).
+fn data_field_value(line: &[u8]) -> Option<&[u8]> {
+    if line == b"data" {
+        return Some(b"");
+    }
+    let value = line.strip_prefix(b"data:")?;
+    Some(value.strip_prefix(b" ").unwrap_or(value))
 }
 
 fn parse_event_inner(event: &[u8], multiline_data: bool) -> ParsedSseEvent {
@@ -165,11 +299,10 @@ fn parse_event_inner(event: &[u8], multiline_data: bool) -> ParsedSseEvent {
             event_type = String::from_utf8_lossy(trim_ascii_space(value)).into_owned();
             continue;
         }
-        let Some(value) = line.strip_prefix(b"data:") else {
+        let Some(value) = data_field_value(line) else {
             continue;
         };
         if multiline_data {
-            let value = value.strip_prefix(b" ").unwrap_or(value);
             match &mut data {
                 None => data = Some(value.to_vec()),
                 Some(existing) => {
@@ -178,6 +311,7 @@ fn parse_event_inner(event: &[u8], multiline_data: bool) -> ParsedSseEvent {
                 }
             }
         } else if data.is_none() {
+            // First-line-only path still TrimSpaces the value (legacy ParseEvent).
             data = Some(trim_ascii_space(value).to_vec());
         }
     }
@@ -469,24 +603,37 @@ mod tests {
     }
 
     #[test]
-    fn parse_event_extracts_event_type_and_data() {
-        let parsed = parse_event(b"event: content_block_delta\ndata: {\"type\":\"text\"}");
+    fn parse_json_event_extracts_event_type_and_data() {
+        let parsed = parse_json_event(b"event: content_block_delta\ndata: {\"type\":\"text\"}");
         assert_eq!(parsed.event_type, "content_block_delta");
         assert_eq!(parsed.data.as_deref(), Some("{\"type\":\"text\"}"));
     }
 
     #[test]
-    fn parse_event_no_event_line_leaves_event_type_empty() {
-        let parsed = parse_event(b"data: {\"ok\":true}");
+    fn parse_json_event_no_event_line_leaves_event_type_empty() {
+        let parsed = parse_json_event(b"data: {\"ok\":true}");
         assert!(parsed.event_type.is_empty());
         assert_eq!(parsed.data.as_deref(), Some("{\"ok\":true}"));
     }
 
     #[test]
     fn parse_event_multiline_data_returns_only_first_line() {
+        // Legacy first-line-only helper still pins the documented behavior.
         let parsed = parse_event(b"event: message\ndata: first-line\ndata: second-line");
         assert_eq!(parsed.event_type, "message");
         assert_eq!(parsed.data.as_deref(), Some("first-line"));
+    }
+
+    #[test]
+    fn parse_json_event_joins_multiline_data_and_trims() {
+        let parsed = parse_json_event(
+            b"event: message\r\ndata: {\"type\":\"message\",\r\ndata: \"index\":1}",
+        );
+        assert_eq!(parsed.event_type, "message");
+        assert_eq!(
+            parsed.data.as_deref(),
+            Some("{\"type\":\"message\",\n\"index\":1}")
+        );
     }
 
     #[test]
@@ -500,17 +647,80 @@ mod tests {
     }
 
     #[test]
-    fn parse_event_ignores_carriage_return_at_line_end() {
-        let parsed = parse_event(b"event: message\r\ndata: {}\r");
+    fn parse_event_with_multiline_data_accepts_bare_data_field() {
+        const RAW: &str = "data: first\ndata\ndata: last";
+        let parsed = parse_event_with_multiline_data(RAW.as_bytes());
+        assert_eq!(parsed.data.as_deref(), Some("first\n\nlast"));
+    }
+
+    #[test]
+    fn parse_json_event_ignores_carriage_return_at_line_end() {
+        let parsed = parse_json_event(b"event: message\r\ndata: {}\r");
         assert_eq!(parsed.event_type, "message");
         assert_eq!(parsed.data.as_deref(), Some("{}"));
     }
 
     #[test]
-    fn parse_event_empty_event_returns_empty_values() {
-        let parsed = parse_event(&[]);
+    fn parse_json_event_empty_event_returns_empty_values() {
+        let parsed = parse_json_event(&[]);
         assert!(parsed.event_type.is_empty());
         assert!(parsed.data.is_none());
+    }
+
+    #[test]
+    fn replace_json_data_rewrites_joined_fields() {
+        const RAW: &str = ": data: ignored\r\ndata: old\r\nid: 2\r\ndata\r\nevent: end\r\n\r\n";
+        const REPLACEMENT: &str = "{\n  \"ok\":true}";
+        let got = replace_json_data(RAW.as_bytes(), REPLACEMENT.as_bytes());
+        assert_eq!(
+            std::str::from_utf8(&got).unwrap(),
+            ": data: ignored\r\nid: 2\r\ndata: {\ndata:   \"ok\":true}\r\nevent: end\r\n\r\n"
+        );
+        assert_eq!(
+            std::str::from_utf8(&replace_json_data(b"data:\t old\n\n", b"new")).unwrap(),
+            "data:\t new\n\n"
+        );
+    }
+
+    #[test]
+    fn encode_data_value_prefixes_every_line_ending() {
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"{\r\"n\":\r\n1\n}")).unwrap(),
+            "{\ndata: \"n\":\ndata: 1\ndata: }"
+        );
+    }
+
+    #[test]
+    fn encode_data_value_collapses_crlf_to_one_newline() {
+        // `\r\n` must become a single LF (not two). Distinguishes bare-CR vs CRLF.
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"a\r\nb")).unwrap(),
+            "a\ndata: b"
+        );
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"a\rb")).unwrap(),
+            "a\ndata: b"
+        );
+        // CR then CRLF → two newlines.
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"a\r\r\nb")).unwrap(),
+            "a\ndata: \ndata: b"
+        );
+    }
+
+    #[test]
+    fn encode_data_value_trailing_cr_becomes_newline_prefix() {
+        // Trailing bare CR must normalize (kills peek/bound mutants that only
+        // fire when `\r` is the final byte).
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"ok\r")).unwrap(),
+            "ok\ndata: "
+        );
+        assert_eq!(
+            std::str::from_utf8(&encode_data_value(b"ok\r\n")).unwrap(),
+            "ok\ndata: "
+        );
+        assert_eq!(encode_data_value(b"single"), b"single");
     }
 
     #[test]

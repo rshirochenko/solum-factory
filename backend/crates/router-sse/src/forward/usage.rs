@@ -15,7 +15,7 @@ pub struct StreamUsage {
 
 pub(crate) fn extract_usage_from_frame(frame: &SseFrame) -> Option<StreamUsage> {
     // `SseParser` already joins multiline `data:` fields; UsageExtractor uses
-    // `parse_event_with_multiline_data` for the same accounting on raw buffers.
+    // `parse_json_event` (join + TrimSpace) for the same accounting on raw buffers.
     if frame.data.trim().is_empty() || frame.is_done() {
         return None;
     }
