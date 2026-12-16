@@ -9,6 +9,7 @@ use crate::openai::{
     OpenAiStop, OpenAiToolCall, OpenAiToolCallFunction,
 };
 use crate::tool_choice::{anthropic_to_openai_tool_choice, openai_to_anthropic_tool_choice};
+use crate::tool_result_order::{reorder_tool_result_blocks, AnthropicCalls};
 use crate::tools::{anthropic_tools_to_openai, openai_tools_to_anthropic, OpenAiToolEmitOptions};
 use router_core::{lookup_model_spec, ModelSpec};
 use serde_json::{json, Value};
@@ -51,10 +52,17 @@ pub fn anthropic_to_openai_request(
         }
     }
 
+    // Track tool_use call positions so parallel tool_result blocks emit in
+    // call order (upstream #3310), not completion order.
+    let mut calls = AnthropicCalls::default();
     for msg in &req.messages {
+        calls.begin_message(&msg.role);
         match msg.role.as_str() {
-            "assistant" => messages.push(translate_assistant_from_anthropic(msg)?),
-            _ => messages.extend(translate_user_from_anthropic(msg)?),
+            "assistant" => {
+                calls.add_from_assistant(msg);
+                messages.push(translate_assistant_from_anthropic(msg)?);
+            }
+            _ => messages.extend(translate_user_from_anthropic(msg, &mut calls)?),
         }
     }
 
@@ -260,6 +268,7 @@ fn translate_assistant_from_anthropic(
 
 fn translate_user_from_anthropic(
     msg: &AnthropicMessage,
+    calls: &mut AnthropicCalls,
 ) -> Result<Vec<OpenAiChatMessage>, TranslateError> {
     match &msg.content {
         AnthropicMessageContent::Text(text) => Ok(vec![OpenAiChatMessage {
@@ -271,6 +280,14 @@ fn translate_user_from_anthropic(
             reasoning_content: None,
         }]),
         AnthropicMessageContent::Blocks(blocks) => {
+            let owned_blocks;
+            let blocks = match reorder_tool_result_blocks(blocks, calls) {
+                Some(reordered) => {
+                    owned_blocks = reordered;
+                    owned_blocks.as_slice()
+                }
+                None => blocks.as_slice(),
+            };
             let mut out = Vec::new();
             let mut user_parts = Vec::new();
             for block in blocks {

@@ -358,6 +358,285 @@ async fn responses_empty_openai_completion_does_not_settle_as_completed() {
     );
 }
 
+#[tokio::test]
+async fn previous_response_id_stays_on_native_openai() {
+    let env = test_env().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "resp_next",
+            "object": "response",
+            "status": "completed",
+            "model": "gpt-4.1-nano",
+            "output": [{
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Tests added"}],
+                "status": "completed"
+            }],
+            "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
+        })))
+        .mount(&env.openai_mock)
+        .await;
+
+    let response = env
+        .app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/responses")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {}", env.key))
+                .body(Body::from(
+                    r#"{"model":"gpt-4.1-nano","previous_response_id":"resp_prior","input":"now add tests"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(&X_ROUTER_PROVIDER)
+            .and_then(|v| v.to_str().ok()),
+        Some("openai")
+    );
+    let body = body_json(response).await;
+    assert_eq!(body["id"], "resp_next");
+    assert_eq!(body["status"], "completed");
+    assert_eq!(body["output"][0]["content"][0]["text"], "Tests added");
+}
+
+#[test]
+fn filter_plan_openai_only_rejects_translated_only_plans() {
+    use router_core::Decision;
+    use router_serving::FailoverPlan;
+
+    let anthropic = Decision::new("anthropic", "claude-haiku-4-5", "test");
+    let plan = FailoverPlan::new(anthropic);
+    assert!(
+        filter_plan_openai_only(plan).is_none(),
+        "translated-only plans must be unavailable for previous_response_id"
+    );
+
+    let openai = Decision::new("openai", "gpt-4.1-nano", "test");
+    let mixed = FailoverPlan::new(Decision::new("anthropic", "claude-haiku-4-5", "test"))
+        .with_fallbacks(vec![openai]);
+    let filtered = filter_plan_openai_only(mixed).expect("openai fallback");
+    assert_eq!(filtered.primary.provider.as_str(), "openai");
+    assert_eq!(filtered.primary.model.as_str(), "gpt-4.1-nano");
+}
+
+#[test]
+fn filter_plan_openai_only_dedupes_primary_and_keeps_other_openai() {
+    use router_core::Decision;
+    use router_serving::FailoverPlan;
+
+    // Primary openai + same-model duplicate + different openai + anthropic.
+    // Kills &&/||/!= mutants on the fallback filter (line that drops primary dupes).
+    let primary = Decision::new("openai", "gpt-4.1-nano", "primary");
+    let same = Decision::new("openai", "gpt-4.1-nano", "dupe");
+    let other = Decision::new("openai", "gpt-4.1-mini", "other");
+    let anthropic = Decision::new("anthropic", "claude-haiku-4-5", "skip");
+    let plan = FailoverPlan::new(primary)
+        .with_fallbacks(vec![same, other, anthropic])
+        .with_rescue(Some(Decision::new("openai", "gpt-4.1-mini", "rescue")));
+    let filtered = filter_plan_openai_only(plan).expect("openai plan");
+    assert_eq!(filtered.primary.model.as_str(), "gpt-4.1-nano");
+    assert_eq!(filtered.fallbacks.len(), 1);
+    assert_eq!(filtered.fallbacks[0].model.as_str(), "gpt-4.1-mini");
+    assert!(filtered
+        .fallbacks
+        .iter()
+        .all(|d| d.provider.as_str() == "openai"));
+    assert_eq!(
+        filtered.rescue.as_ref().map(|d| d.model.as_str()),
+        Some("gpt-4.1-mini")
+    );
+}
+
+#[test]
+fn build_responses_body_length_cap_skips_empty_message_keeps_reasoning() {
+    let body = build_responses_body(
+        UpstreamCompletion {
+            text: String::new(),
+            usage: Some(ResponsesUsage {
+                input_tokens: 12,
+                output_tokens: 7,
+                total_tokens: 19,
+            }),
+            incomplete_reason: Some("max_output_tokens".into()),
+            reasoning: Some("  thinking  ".into()),
+            native_body: None,
+        },
+        "gpt-test",
+        None,
+    );
+    assert_eq!(body.status, "incomplete");
+    assert_eq!(
+        body.incomplete_details.as_ref().map(|d| d.reason.as_str()),
+        Some("max_output_tokens")
+    );
+    assert_eq!(body.output.len(), 1);
+    assert_eq!(body.output[0].item_type, "reasoning");
+    assert_eq!(body.output[0].content[0].text, "thinking");
+    // Empty incomplete must not invent a blank message item (kills !text / || mutants).
+    assert!(!body.output.iter().any(|o| o.item_type == "message"));
+}
+
+#[test]
+fn build_responses_body_completed_always_emits_message() {
+    let body = build_responses_body(
+        UpstreamCompletion {
+            text: String::new(),
+            usage: None,
+            incomplete_reason: None,
+            reasoning: Some("".into()),
+            native_body: None,
+        },
+        "gpt-test",
+        None,
+    );
+    assert_eq!(body.status, "completed");
+    assert!(body.incomplete_details.is_none());
+    // Empty reasoning filtered out; completed still gets a message shell.
+    assert_eq!(body.output.len(), 1);
+    assert_eq!(body.output[0].item_type, "message");
+}
+
+#[test]
+fn native_responses_request_body_preserves_previous_id_and_skips_blank() {
+    let with_prev = ResponsesRequest {
+        model: Some("gpt-4.1-nano".into()),
+        input: ResponsesInput::Text("now add tests".into()),
+        instructions: Some("be brief".into()),
+        max_output_tokens: Some(32),
+        tools: None,
+        metadata: Some(json!({"k": "v"})),
+        previous_response_id: Some("  resp_prior  ".into()),
+        strategy: None,
+        rescue_model: None,
+    };
+    let value = native_responses_request_body(&with_prev, "gpt-4.1-nano");
+    assert_eq!(value["model"], "gpt-4.1-nano");
+    assert_eq!(value["input"], "now add tests");
+    assert_eq!(value["previous_response_id"], "resp_prior");
+    assert_eq!(value["stream"], false);
+    assert_eq!(value["instructions"], "be brief");
+    assert_eq!(value["max_output_tokens"], 32);
+
+    let blank = ResponsesRequest {
+        previous_response_id: Some("   ".into()),
+        ..with_prev.clone()
+    };
+    let value = native_responses_request_body(&blank, "gpt-4.1-nano");
+    assert!(
+        value.get("previous_response_id").is_none(),
+        "whitespace-only previous_response_id must be omitted"
+    );
+}
+
+#[test]
+fn extract_openai_reasoning_filters_empty() {
+    use router_translate::{OpenAiChatMessage, OpenAiChatResponse, OpenAiChoice};
+
+    let with = OpenAiChatResponse {
+        id: "c".into(),
+        object: "chat.completion".into(),
+        created: None,
+        model: "m".into(),
+        choices: vec![OpenAiChoice {
+            index: 0,
+            message: OpenAiChatMessage {
+                role: "assistant".into(),
+                content: None,
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                reasoning_content: Some("think".into()),
+            },
+            finish_reason: Some("length".into()),
+        }],
+        usage: None,
+    };
+    assert_eq!(extract_openai_reasoning(&with).as_deref(), Some("think"));
+
+    let empty = OpenAiChatResponse {
+        choices: vec![OpenAiChoice {
+            message: OpenAiChatMessage {
+                reasoning_content: Some(String::new()),
+                ..with.choices[0].message.clone()
+            },
+            ..with.choices[0].clone()
+        }],
+        ..with.clone()
+    };
+    assert!(extract_openai_reasoning(&empty).is_none());
+
+    let missing = OpenAiChatResponse {
+        choices: vec![OpenAiChoice {
+            message: OpenAiChatMessage {
+                reasoning_content: None,
+                ..with.choices[0].message.clone()
+            },
+            ..with.choices[0].clone()
+        }],
+        ..with
+    };
+    assert!(extract_openai_reasoning(&missing).is_none());
+}
+
+#[tokio::test]
+async fn length_capped_reasoning_settles_incomplete_once() {
+    let env = test_env().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "msg_cap",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-haiku-4-5",
+            "content": [{"type": "thinking", "thinking": "thinking"}],
+            "stop_reason": "max_tokens",
+            "usage": {"input_tokens": 12, "output_tokens": 7}
+        })))
+        .mount(&env.anthropic_mock)
+        .await;
+
+    let response = env
+        .app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/responses")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {}", env.key))
+                .body(Body::from(r#"{"model":"auto","input":"think hard"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Anthropic max_tokens maps to finish_reason length via translation; settle once.
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(&X_ROUTER_FAILOVER_ATTEMPTS)
+            .and_then(|v| v.to_str().ok()),
+        Some("1")
+    );
+    let body = body_json(response).await;
+    assert_eq!(body["status"], "incomplete");
+    assert_eq!(body["incomplete_details"]["reason"], "max_output_tokens");
+    assert_eq!(body["usage"]["output_tokens"], 7);
+}
+
 #[test]
 fn byok_from_headers_trims_and_rejects_blank() {
     let mut headers = HeaderMap::new();
@@ -418,6 +697,7 @@ fn responses_to_chat_request_rejects_empty_and_drops_empty_tools() {
         max_output_tokens: None,
         tools: Some(vec![json!({"not":"a-tool"})]),
         metadata: None,
+        previous_response_id: None,
         strategy: None,
         rescue_model: None,
     };
@@ -434,6 +714,7 @@ fn responses_to_chat_request_rejects_empty_and_drops_empty_tools() {
         max_output_tokens: None,
         tools: None,
         metadata: None,
+        previous_response_id: None,
         strategy: None,
         rescue_model: None,
     };
@@ -450,6 +731,7 @@ fn responses_to_chat_request_rejects_empty_and_drops_empty_tools() {
         max_output_tokens: Some(16),
         tools: Some(vec![json!({"not":"a-tool"})]),
         metadata: None,
+        previous_response_id: None,
         strategy: None,
         rescue_model: None,
     };

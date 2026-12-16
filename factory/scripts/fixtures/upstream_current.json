@@ -1,5 +1,5 @@
 {
-  "head_sha": "c412abb32411cc54357aaf74aa1b9ac5feb53d73",
+  "head_sha": "eae5583bad4223e46105d4256f29fce365bd7974",
   "releases": [
     {
       "tag_name": "hmm-model-v1",
@@ -18,19 +18,16 @@
   ],
   "commits": [
     {
-      "sha": "c412abb32411cc54357aaf74aa1b9ac5feb53d73",
-      "html_url": "https://github.com/weave-os/router/commit/c412abb32411cc54357aaf74aa1b9ac5feb53d73",
+      "sha": "eae5583bad4223e46105d4256f29fce365bd7974",
+      "html_url": "https://github.com/weave-os/router/commit/eae5583bad4223e46105d4256f29fce365bd7974",
       "commit": {
-        "message": "test(smoke): prove native Responses retry and cut behavior in Docker (#3297)",
-        "author": { "date": "2026-12-16T00:42:09Z" }
+        "message": "fix(billing): recover failed inference debits exactly once across retries and restarts (#3312)",
+        "author": { "date": "2026-12-16T02:39:07Z" }
       },
       "files": [
-        { "filename": "scripts/agent_checks.py" },
-        { "filename": "scripts/smoke/responses_cut.py" },
-        { "filename": "scripts/smoke/runner.py" },
-        { "filename": "scripts/smoke/test_responses_cut.py" },
-        { "filename": "smoke/mitmproxy/proxy.go" },
-        { "filename": "smoke/mitmproxy/responses_cut.go" }
+        { "filename": "internal/billing/debit_recovery.go" },
+        { "filename": "internal/proxy/billing_debit.go" },
+        { "filename": "db/migrations/0182_billing-debit-idempotency.up.sql" }
       ]
     }
   ]

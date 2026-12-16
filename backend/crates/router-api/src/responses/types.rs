@@ -17,6 +17,9 @@ pub struct ResponsesRequest {
     pub tools: Option<Vec<Value>>,
     #[serde(default)]
     pub metadata: Option<Value>,
+    /// Continue a stored OpenAI Responses turn (native-only when non-empty).
+    #[serde(default)]
+    pub previous_response_id: Option<String>,
     /// Optional strategy override (also accepted via `x-router-strategy`).
     #[serde(default)]
     pub strategy: Option<String>,
@@ -42,9 +45,17 @@ pub struct ResponsesResponse {
     pub model: String,
     pub output: Vec<ResponsesOutputItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub incomplete_details: Option<ResponsesIncompleteDetails>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<ResponsesUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
+}
+
+/// Details when `status` is `"incomplete"` (e.g. max output tokens).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResponsesIncompleteDetails {
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

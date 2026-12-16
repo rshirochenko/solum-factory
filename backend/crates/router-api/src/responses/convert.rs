@@ -1,22 +1,28 @@
 //! Responses ↔ Chat Completions conversion helpers.
 
 use router_translate::{
-    OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse, OpenAiMessageContent, OpenAiTool,
-    OpenAiUsage,
+    openai_chat_finish_is_length, OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse,
+    OpenAiMessageContent, OpenAiTool, OpenAiUsage,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::errors::ResponsesError;
 use super::types::{
-    ResponsesContentPart, ResponsesInput, ResponsesOutputItem, ResponsesRequest, ResponsesResponse,
-    ResponsesUsage,
+    ResponsesContentPart, ResponsesIncompleteDetails, ResponsesInput, ResponsesOutputItem,
+    ResponsesRequest, ResponsesResponse, ResponsesUsage,
 };
 use crate::route::RouteHttpRequest;
 
 pub(super) struct UpstreamCompletion {
     pub(super) text: String,
     pub(super) usage: Option<ResponsesUsage>,
+    /// When set, Responses status is `incomplete` with this reason (length cap).
+    pub(super) incomplete_reason: Option<String>,
+    /// Optional reasoning text preserved on length-capped settles.
+    pub(super) reasoning: Option<String>,
+    /// Native OpenAI Responses passthrough body (previous_response_id path).
+    pub(super) native_body: Option<Value>,
 }
 
 pub(super) fn responses_to_chat_request(
@@ -158,13 +164,51 @@ pub(super) fn build_responses_body(
     model: &str,
     metadata: Option<Value>,
 ) -> ResponsesResponse {
-    let message_id = format!("msg_{}", Uuid::new_v4().simple());
-    ResponsesResponse {
-        id: format!("resp_{}", Uuid::new_v4().simple()),
-        object: "response".into(),
-        status: "completed".into(),
-        model: model.to_string(),
-        output: vec![ResponsesOutputItem {
+    if let Some(native) = completion.native_body {
+        if let Ok(mut mapped) = serde_json::from_value::<ResponsesResponse>(native.clone()) {
+            if mapped.metadata.is_none() {
+                mapped.metadata = metadata;
+            }
+            return mapped;
+        }
+        // Fall through to MVP shaping when native JSON is not MVP-shaped.
+        let _ = native;
+    }
+
+    let incomplete =
+        completion
+            .incomplete_reason
+            .as_ref()
+            .map(|reason| ResponsesIncompleteDetails {
+                reason: reason.clone(),
+            });
+    let status = if incomplete.is_some() {
+        "incomplete"
+    } else {
+        "completed"
+    };
+
+    let mut output = Vec::new();
+    if let Some(reasoning) = completion
+        .reasoning
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        output.push(ResponsesOutputItem {
+            item_type: "reasoning".into(),
+            id: format!("rs_{}", Uuid::new_v4().simple()),
+            role: "assistant".into(),
+            content: vec![ResponsesContentPart {
+                part_type: "reasoning_text".into(),
+                text: reasoning.to_string(),
+            }],
+            status: Some(status.into()),
+        });
+    }
+    if !completion.text.is_empty() || incomplete.is_none() {
+        let message_id = format!("msg_{}", Uuid::new_v4().simple());
+        output.push(ResponsesOutputItem {
             item_type: "message".into(),
             id: message_id,
             role: "assistant".into(),
@@ -172,11 +216,59 @@ pub(super) fn build_responses_body(
                 part_type: "output_text".into(),
                 text: completion.text,
             }],
-            status: Some("completed".into()),
-        }],
+            status: Some(status.into()),
+        });
+    }
+
+    ResponsesResponse {
+        id: format!("resp_{}", Uuid::new_v4().simple()),
+        object: "response".into(),
+        status: status.into(),
+        model: model.to_string(),
+        output,
+        incomplete_details: incomplete,
         usage: completion.usage,
         metadata,
     }
+}
+
+/// Build a native OpenAI Responses JSON body from the typed request.
+pub(super) fn native_responses_request_body(body: &ResponsesRequest, model: &str) -> Value {
+    let mut value = serde_json::Map::new();
+    value.insert("model".into(), Value::String(model.to_string()));
+    match &body.input {
+        ResponsesInput::Text(text) => {
+            value.insert("input".into(), Value::String(text.clone()));
+        }
+        ResponsesInput::Items(items) => {
+            value.insert("input".into(), Value::Array(items.clone()));
+        }
+    }
+    if let Some(instructions) = &body.instructions {
+        value.insert("instructions".into(), Value::String(instructions.clone()));
+    }
+    if let Some(max) = body.max_output_tokens {
+        value.insert("max_output_tokens".into(), json!(max));
+    }
+    if let Some(tools) = &body.tools {
+        value.insert("tools".into(), Value::Array(tools.clone()));
+    }
+    if let Some(metadata) = &body.metadata {
+        value.insert("metadata".into(), metadata.clone());
+    }
+    if let Some(prev) = body
+        .previous_response_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        value.insert(
+            "previous_response_id".into(),
+            Value::String(prev.to_string()),
+        );
+    }
+    value.insert("stream".into(), Value::Bool(false));
+    Value::Object(value)
 }
 
 pub(super) fn extract_openai_text(chat: &OpenAiChatResponse) -> String {
@@ -197,6 +289,26 @@ pub(super) fn extract_openai_text(chat: &OpenAiChatResponse) -> String {
                 .join(""),
         })
         .unwrap_or_default()
+}
+
+pub(super) fn extract_openai_reasoning(chat: &OpenAiChatResponse) -> Option<String> {
+    chat.choices
+        .first()
+        .and_then(|c| c.message.reasoning_content.clone())
+        .filter(|s| !s.is_empty())
+}
+
+pub(super) fn completion_from_openai_chat(chat: OpenAiChatResponse) -> UpstreamCompletion {
+    let incomplete_reason = openai_chat_finish_is_length(&chat).then(|| "max_output_tokens".into());
+    let text = extract_openai_text(&chat);
+    let reasoning = extract_openai_reasoning(&chat);
+    UpstreamCompletion {
+        text,
+        usage: chat.usage.map(usage_from_openai),
+        incomplete_reason,
+        reasoning,
+        native_body: None,
+    }
 }
 
 pub(super) fn usage_from_openai(usage: OpenAiUsage) -> ResponsesUsage {

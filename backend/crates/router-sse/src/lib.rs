@@ -22,9 +22,9 @@ pub use forward::{
     DEFAULT_SSE_IDLE_TIMEOUT,
 };
 pub use parse::{
-    encode_comment, encode_data_value, encode_done, encode_frame, parse_event,
-    parse_event_with_multiline_data, parse_json_event, replace_json_data, split_next_event,
-    sse_field_value, ParsedSseEvent, SseFrame, SseParser,
+    encode_comment, encode_data_value, encode_done, encode_frame, missing_tail_delimiter,
+    parse_event, parse_event_with_multiline_data, parse_json_event, replace_json_data,
+    split_next_event, sse_field_value, starts_json_body, ParsedSseEvent, SseFrame, SseParser,
 };
 pub use request_context::{
     body_session_id, clip_legacy_raw_session_id, metadata_session_id, ConversationSurface,

@@ -401,6 +401,56 @@ fn looks_complete_json(s: &str) -> bool {
     (s.starts_with('{') && s.ends_with('}')) || (s.starts_with('[') && s.ends_with(']'))
 }
 
+/// True when `body` looks like a JSON value after ASCII leading whitespace.
+///
+/// Mirrors upstream `sse.StartsJSONBody` (`weave-os/router@1e124eb3e6c7` /
+/// #3313): used to stop SSE scanning / keepalives when a native JSON body
+/// begins, and to prefer JSON usage extraction over SSE framing.
+#[must_use]
+pub fn starts_json_body(body: &[u8]) -> bool {
+    let trimmed = trim_ascii_left(body);
+    matches!(trimmed.first(), Some(b'{' | b'['))
+}
+
+fn trim_ascii_left(body: &[u8]) -> &[u8] {
+    let start = body
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .unwrap_or(body.len());
+    &body[start..]
+}
+
+/// Missing SSE record delimiter to append for a complete trailing payload.
+///
+/// Upstream `StreamTerminalObserver.acceptTail` delivers only the delimiter
+/// the client still needs (`\n\n`, `\n`, or `\r\n` completion). Returns `None`
+/// when the buffer is empty or the tail is not a complete payload.
+#[must_use]
+pub fn missing_tail_delimiter(rest: &[u8]) -> Option<&'static [u8]> {
+    if rest.is_empty() {
+        return None;
+    }
+    let trimmed = trim_trailing_newlines(rest);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let Ok(frame) = parse_frame(trimmed) else {
+        return None;
+    };
+    if !(frame.is_done() || looks_complete_json(frame.data.trim())) {
+        return None;
+    }
+    if rest.ends_with(b"\r\n") {
+        Some(b"\r\n")
+    } else if rest.ends_with(b"\n") {
+        Some(b"\n")
+    } else if rest.ends_with(b"\r") {
+        Some(b"\n\r\n")
+    } else {
+        Some(b"\n\n")
+    }
+}
+
 /// Encode an SSE frame (`event` + `data`) with `\n\n` terminator.
 pub fn encode_frame(event: Option<&str>, data: &str) -> Bytes {
     let mut out = String::new();
@@ -746,6 +796,38 @@ mod tests {
         let parsed = parse_event_with_multiline_data(event);
         assert_eq!(parsed.event_type, "usage");
         assert_eq!(parsed.data.as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn starts_json_body_trims_ascii_whitespace() {
+        assert!(starts_json_body(b"{\"a\":1}"));
+        assert!(starts_json_body(b"\n\t [1]"));
+        assert!(!starts_json_body(b""));
+        assert!(!starts_json_body(b"data: {}"));
+        assert!(!starts_json_body(b": keepalive\n"));
+    }
+
+    #[test]
+    fn missing_tail_delimiter_for_complete_records() {
+        assert_eq!(missing_tail_delimiter(b"data: [DONE]"), Some(&b"\n\n"[..]));
+        assert_eq!(missing_tail_delimiter(b"data: [DONE]\n"), Some(&b"\n"[..]));
+        assert_eq!(
+            missing_tail_delimiter(b"data: [DONE]\r\n"),
+            Some(&b"\r\n"[..])
+        );
+        // Already ends with `\n` (even `\n\n`) → upstream still returns `\n`.
+        assert_eq!(
+            missing_tail_delimiter(b"data: [DONE]\n\n"),
+            Some(&b"\n"[..])
+        );
+        assert!(missing_tail_delimiter(b"data: {\"partial\"").is_none());
+        assert!(missing_tail_delimiter(b"").is_none());
+        // Complete JSON that is not `[DONE]` — kills `||`→`&&` on
+        // `is_done() || looks_complete_json(...)` (needs either arm).
+        assert_eq!(
+            missing_tail_delimiter(b"data: {\"type\":\"message_stop\"}"),
+            Some(&b"\n\n"[..])
+        );
     }
 }
 

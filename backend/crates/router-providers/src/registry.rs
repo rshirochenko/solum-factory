@@ -133,6 +133,29 @@ impl ProviderRegistry {
             })
     }
 
+    /// Native OpenAI Responses request (`POST /v1/responses`) with raw JSON.
+    pub async fn complete_responses_raw(
+        &self,
+        provider: &str,
+        body: &[u8],
+        model: &str,
+        byok_override: Option<&str>,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let api_key = self.resolve_api_key(provider, byok_override)?;
+        match normalize_provider(provider) {
+            "openai" => {
+                let client = self
+                    .openai
+                    .as_ref()
+                    .ok_or_else(|| ProviderError::NotConfigured("openai client".into()))?;
+                client.complete_responses_raw(body, model, &api_key).await
+            }
+            other => Err(ProviderError::Unsupported(format!(
+                "native Responses requires openai; got '{other}'"
+            ))),
+        }
+    }
+
     /// Dispatch a chat completions request to `provider` (`openai` only for now).
     pub async fn complete_chat(
         &self,

@@ -29,11 +29,13 @@ pub mod openai;
 pub mod request;
 pub mod response;
 pub mod responses_badge_strip;
+pub mod responses_previous_response;
 pub mod responses_writer;
 pub mod schema_inline;
 pub mod stream;
 pub mod strictify;
 pub mod tool_choice;
+pub mod tool_result_order;
 pub mod tools;
 pub mod tools_cache;
 pub mod user_prompt_text;
@@ -53,10 +55,12 @@ pub use custom_tool_input::{
 };
 pub use empty_completion::{
     chat_completion_has_usable_output, chat_message_has_usable_output,
-    classify_buffered_chat_completion, openai_chat_has_usable_output,
+    classify_buffered_chat_completion, openai_chat_finish_is_length, openai_chat_has_usable_output,
+    openai_chat_settles_responses, responses_has_output_or_cap,
     validate_buffered_translated_completion, BufferedChatCompletion, BufferedFinalizeError,
-    BufferedTranslatedCompletion, EmptyCompletionError, UPSTREAM_EMPTY_COMPLETION_CAUSE,
-    UPSTREAM_EMPTY_COMPLETION_MESSAGE, UPSTREAM_EMPTY_COMPLETION_TYPE,
+    BufferedTranslatedCompletion, EmptyCompletionError, CHAT_FINISH_LENGTH,
+    UPSTREAM_EMPTY_COMPLETION_CAUSE, UPSTREAM_EMPTY_COMPLETION_MESSAGE,
+    UPSTREAM_EMPTY_COMPLETION_TYPE,
 };
 pub use error::TranslateError;
 pub use gemini::{
@@ -103,6 +107,10 @@ pub use responses_badge_strip::{
     strip_feedback_footer_from_responses_input, strip_routing_badge_from_responses_input,
     TranslateStripError,
 };
+pub use responses_previous_response::{
+    previous_response_id_requires_native, responses_body_has_previous_response_id,
+    responses_bytes_have_previous_response_id, RESPONSES_PREVIOUS_RESPONSE_NATIVE_ONLY,
+};
 pub use responses_writer::{NoticeCapabilities, ResponsesNoticeState, ResponsesWriterState};
 pub use schema_inline::{
     inline_schema_defs, inline_schema_defs_with_budget, sanitize_schema_for_gemini,
@@ -117,6 +125,9 @@ pub use strictify::{close_openai_schema_objects, strictify_openai_schema};
 pub use tool_choice::{
     anthropic_to_openai_tool_choice, openai_to_anthropic_tool_choice, parse_anthropic_tool_choice,
     parse_openai_tool_choice, ToolChoiceKind,
+};
+pub use tool_result_order::{
+    positioned_tool_results, reorder_tool_result_blocks, AnthropicCall, AnthropicCalls,
 };
 pub use tools::{
     anthropic_tools_to_openai, openai_tools_to_anthropic, AnthropicTool, OpenAiFunction,
