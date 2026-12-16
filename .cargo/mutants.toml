@@ -24,7 +24,7 @@ skip_calls = [
 exclude_globs = [
   "backend/crates/router-bin/**/*.rs",
   "backend/crates/router-core/src/bin/**/*.rs",
-  "backend/crates/router-worker/src/worker_main.rs",
+  "backend/crates/router-worker/src/worker_main/**/*.rs",
   "backend/crates/router-ui/src/ui/**/*.rs",
   "backend/crates/router-ui/src/tests.rs",
   "backend/crates/router-telemetry/src/tracing_init.rs",
