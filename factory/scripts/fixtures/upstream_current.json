@@ -1,5 +1,5 @@
 {
-  "head_sha": "da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
+  "head_sha": "c412abb32411cc54357aaf74aa1b9ac5feb53d73",
   "releases": [
     {
       "tag_name": "hmm-model-v1",
@@ -18,22 +18,19 @@
   ],
   "commits": [
     {
-      "sha": "da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
-      "html_url": "https://github.com/weave-os/router/commit/da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
+      "sha": "c412abb32411cc54357aaf74aa1b9ac5feb53d73",
+      "html_url": "https://github.com/weave-os/router/commit/c412abb32411cc54357aaf74aa1b9ac5feb53d73",
       "commit": {
-        "message": "fix(responses): preserve completed conversation turns before retry (#3252)",
-        "author": { "date": "2026-12-15T22:24:25Z" }
+        "message": "test(smoke): prove native Responses retry and cut behavior in Docker (#3297)",
+        "author": { "date": "2026-12-16T00:42:09Z" }
       },
       "files": [
-        { "filename": "internal/proxy/chat_responses_prelude.go" },
-        { "filename": "internal/proxy/responses_conversation_replay_internal_test.go" },
-        { "filename": "internal/proxy/responses_conversation_wire_test.go" },
-        { "filename": "internal/proxy/routing_prelude.go" },
-        { "filename": "internal/translate/notice.go" },
-        { "filename": "internal/translate/notice_sink.go" },
-        { "filename": "internal/translate/responses.go" },
-        { "filename": "internal/translate/responses_conversation_completion_test.go" },
-        { "filename": "internal/translate/responses_native_stream.go" }
+        { "filename": "scripts/agent_checks.py" },
+        { "filename": "scripts/smoke/responses_cut.py" },
+        { "filename": "scripts/smoke/runner.py" },
+        { "filename": "scripts/smoke/test_responses_cut.py" },
+        { "filename": "smoke/mitmproxy/proxy.go" },
+        { "filename": "smoke/mitmproxy/responses_cut.go" }
       ]
     }
   ]

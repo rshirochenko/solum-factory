@@ -52,10 +52,11 @@ pub use custom_tool_input::{
     ToolCallTruncatedError, TruncationAwareError,
 };
 pub use empty_completion::{
-    chat_completion_has_usable_output, openai_chat_has_usable_output,
-    validate_buffered_translated_completion, BufferedTranslatedCompletion, EmptyCompletionError,
-    UPSTREAM_EMPTY_COMPLETION_CAUSE, UPSTREAM_EMPTY_COMPLETION_MESSAGE,
-    UPSTREAM_EMPTY_COMPLETION_TYPE,
+    chat_completion_has_usable_output, chat_message_has_usable_output,
+    classify_buffered_chat_completion, openai_chat_has_usable_output,
+    validate_buffered_translated_completion, BufferedChatCompletion, BufferedFinalizeError,
+    BufferedTranslatedCompletion, EmptyCompletionError, UPSTREAM_EMPTY_COMPLETION_CAUSE,
+    UPSTREAM_EMPTY_COMPLETION_MESSAGE, UPSTREAM_EMPTY_COMPLETION_TYPE,
 };
 pub use error::TranslateError;
 pub use gemini::{

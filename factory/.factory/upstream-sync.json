@@ -3,9 +3,9 @@
   "upstream_repo": "weave-os/router",
   "default_branch": "main",
   "last_synced_tag": "router-v0.2.46",
-  "last_synced_sha": "da61f08503d9257e0d4ac1338c36e0b7e952ffb1",
-  "last_synced_date": "2026-12-15T22:24:25Z",
-  "notes": "Advanced watermark to main@da61f08503d9 (issue #212): mirrored fix(responses) preserve completed conversation turns before retry into router-serving / router-translate / router-sse. Nearest formal tag router-v0.2.46.",
+  "last_synced_sha": "c412abb32411cc54357aaf74aa1b9ac5feb53d73",
+  "last_synced_date": "2026-12-16T00:42:09Z",
+  "notes": "Advanced watermark to main@c412abb32411 (issue #218): mirrored buffered Responses classification (#3295), SSE join/replace JSON data (#3296 pure-Rust subset), and Responses retry/cut proof as Rust tests (#3297). Nearest formal tag router-v0.2.46.",
   "mirror_rules": {
     "include": [
       "self-hosted router core (internal/router, strategies, candidates)",
