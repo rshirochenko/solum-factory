@@ -219,61 +219,51 @@ fn normalize_cr_to_lf(data: &[u8]) -> Vec<u8> {
 /// payload via [`encode_data_value`], preserving the last data line's EOL style
 /// (upstream `sse.ReplaceJSONData`). Earlier data lines are dropped (joined
 /// rewrite lands on the final data field prefix).
+///
+/// Line walking uses [`slice::split_inclusive`] so cargo-mutants cannot turn
+/// `idx + 1` / `pending +=` into an infinite loop.
 #[must_use]
 pub fn replace_json_data(event: &[u8], replacement: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(event.len().saturating_add(replacement.len()));
-    let mut cursor = event;
-    let mut pending = 0usize;
-    let mut last_data_line: Option<Vec<u8>> = None;
-
-    // Walk lines including trailing EOL (parity with Go `bytes.Lines`).
-    let mut scan = event;
-    while !scan.is_empty() {
-        let line_len = match scan.iter().position(|&b| b == b'\n') {
-            Some(idx) => idx + 1,
-            None => scan.len(),
-        };
-        let line = &scan[..line_len];
-        let content = {
-            let without_lf = line.strip_suffix(b"\n").unwrap_or(line);
-            trim_right_cr(without_lf)
-        };
-
-        if data_field_value(content).is_some() {
-            out.extend_from_slice(&cursor[..pending]);
-            cursor = &cursor[pending + line_len..];
-            pending = 0;
-            last_data_line = Some(line.to_vec());
-        } else {
-            pending += line_len;
+    let lines: Vec<&[u8]> = event.split_inclusive(|&b| b == b'\n').collect();
+    let mut last_data_idx = None;
+    for (idx, line) in lines.iter().enumerate() {
+        if data_field_value(line_content(line)).is_some() {
+            last_data_idx = Some(idx);
         }
-        scan = &scan[line_len..];
     }
-
-    let Some(last_data_line) = last_data_line else {
+    let Some(last_idx) = last_data_idx else {
         return event.to_vec();
     };
 
-    let content = {
-        let without_lf = last_data_line
-            .strip_suffix(b"\n")
-            .unwrap_or(last_data_line.as_slice());
-        trim_right_cr(without_lf)
-    };
-    let eol = &last_data_line[content.len()..];
-
-    if content == b"data" {
-        out.extend_from_slice(b"data: ");
-    } else {
-        let after_colon = &content[b"data:".len()..];
-        let value = trim_left_space_tab(after_colon);
-        let prefix_len = content.len() - value.len();
-        out.extend_from_slice(&content[..prefix_len]);
+    let mut out = Vec::with_capacity(event.len().saturating_add(replacement.len()));
+    for (idx, line) in lines.iter().enumerate() {
+        let content = line_content(line);
+        if data_field_value(content).is_some() {
+            if idx != last_idx {
+                continue;
+            }
+            let eol = &line[content.len()..];
+            if content == b"data" {
+                out.extend_from_slice(b"data: ");
+            } else {
+                let after_colon = &content[b"data:".len()..];
+                let value = trim_left_space_tab(after_colon);
+                // Prefix is `data:` plus any leading spaces/tabs before the value.
+                let prefix = content.strip_suffix(value).unwrap_or(b"data: ");
+                out.extend_from_slice(prefix);
+            }
+            out.extend_from_slice(&encode_data_value(replacement));
+            out.extend_from_slice(eol);
+        } else {
+            out.extend_from_slice(line);
+        }
     }
-    out.extend_from_slice(&encode_data_value(replacement));
-    out.extend_from_slice(eol);
-    out.extend_from_slice(cursor);
     out
+}
+
+fn line_content(line: &[u8]) -> &[u8] {
+    let without_lf = line.strip_suffix(b"\n").unwrap_or(line);
+    trim_right_cr(without_lf)
 }
 
 fn trim_left_space_tab(value: &[u8]) -> &[u8] {
