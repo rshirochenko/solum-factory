@@ -822,6 +822,12 @@ mod tests {
         );
         assert!(missing_tail_delimiter(b"data: {\"partial\"").is_none());
         assert!(missing_tail_delimiter(b"").is_none());
+        // Complete JSON that is not `[DONE]` — kills `||`→`&&` on
+        // `is_done() || looks_complete_json(...)` (needs either arm).
+        assert_eq!(
+            missing_tail_delimiter(b"data: {\"type\":\"message_stop\"}"),
+            Some(&b"\n\n"[..])
+        );
     }
 }
 

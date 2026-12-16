@@ -38,6 +38,9 @@ use std::time::Instant;
 
 #[cfg(test)]
 #[allow(unused_imports)]
+use convert::extract_openai_reasoning;
+#[cfg(test)]
+#[allow(unused_imports)]
 use convert::usage_from_openai;
 use convert::{
     build_responses_body, completion_from_openai_chat, native_responses_request_body,
