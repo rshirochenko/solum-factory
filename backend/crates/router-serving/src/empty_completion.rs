@@ -309,5 +309,25 @@ mod tests {
             classify_native_conversation_attempt(body, 200, Some(503), true, false, None),
             NativeConversationAttemptOutcome::RetryEmpty
         );
+        // Exactly 400 is an upstream rejection boundary (>= 400).
+        assert_eq!(
+            classify_native_conversation_attempt(body, 200, Some(400), true, false, None),
+            NativeConversationAttemptOutcome::RetryEmpty
+        );
+    }
+
+    #[test]
+    fn native_non_error_upstream_status_still_settles_with_preserve() {
+        // Only HTTP statuses >= 400 force retry. A non-error upstream status
+        // must fall through to buffered validation (kills >=↔< mutants).
+        let body = br#"{"id":"resp_1","status":"completed","output":[]}"#;
+        assert_eq!(
+            classify_native_conversation_attempt(body, 200, Some(399), true, false, None),
+            NativeConversationAttemptOutcome::Settle
+        );
+        assert_eq!(
+            classify_native_conversation_attempt(body, 200, Some(200), true, false, None),
+            NativeConversationAttemptOutcome::Settle
+        );
     }
 }
