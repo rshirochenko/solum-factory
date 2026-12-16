@@ -4,6 +4,17 @@
 //! prelude / badge state when a Responses attempt is discarded before commit
 //! (e.g. failover retry) so the retried stream can emit `response.created`
 //! again. Subscription-pool defer-eager paths are not implemented here.
+//!
+//! Upstream `da61f08503d9` adds `PreserveNativeConversationCompletion`: when a
+//! Responses request carries a conversation ref, completed empty terminals must
+//! not be rejected as `upstream_empty_completion` (avoids retry / double-append).
+
+use serde_json::Value;
+
+use crate::empty_completion::EmptyCompletionError;
+use crate::native_responses::{
+    validate_buffered_native_completion, validate_native_responses_event,
+};
 
 /// Mutable state for an in-flight native Responses SSE translation.
 ///
@@ -33,12 +44,48 @@ pub struct ResponsesWriterState {
     pub native_notice_items: usize,
     /// True after an attempt-scoped notice / badge was staged for this try.
     pub attempt_staged: bool,
+    /// True when usable upstream output was observed on this attempt.
+    pub has_upstream_output: bool,
+    /// Preserve completed conversation turns with empty `output` (upstream
+    /// `preserveConversationCompletion` / `PreserveNativeConversationCompletion`).
+    pub preserve_conversation_completion: bool,
 }
 
 impl ResponsesWriterState {
+    /// Enable preserve-on-completed for conversation-scoped Responses turns.
+    pub fn preserve_native_conversation_completion(&mut self) {
+        self.preserve_conversation_completion = true;
+    }
+
+    /// Validate a native Responses SSE event (empty-terminal / preserve).
+    pub fn validate_native_event(&self, event: &Value) -> Result<(), EmptyCompletionError> {
+        validate_native_responses_event(
+            event,
+            self.has_upstream_output,
+            self.preserve_conversation_completion,
+        )
+    }
+
+    /// Validate a buffered native Responses JSON body before flush.
+    pub fn validate_buffered_native(
+        &self,
+        body: &[u8],
+        upstream_error_status: Option<u16>,
+    ) -> Result<(), EmptyCompletionError> {
+        validate_buffered_native_completion(
+            body,
+            self.status_code,
+            upstream_error_status,
+            self.preserve_conversation_completion,
+        )
+    }
+
     /// Reset uncommitted Responses prelude / badge state (upstream `ResetUncommitted`).
     ///
     /// No-op once the writer has finalized a completed stream.
+    ///
+    /// Note: `preserve_conversation_completion` is request-scoped and retained
+    /// across attempt resets (set once from the Responses body conversation ref).
     pub fn reset_uncommitted(&mut self) {
         if self.finalized {
             return;
@@ -68,6 +115,7 @@ impl ResponsesWriterState {
     /// Clear attempt-scoped staging without touching finalized lifecycle.
     pub fn reset_attempt(&mut self) {
         self.attempt_staged = false;
+        self.has_upstream_output = false;
     }
 }
 
@@ -77,9 +125,17 @@ pub struct ResponsesNoticeState {
     pub last_notice_text: String,
     pub model_shown: bool,
     pub delivery_ready: bool,
+    /// Propagated into notice-sink Responses writers (upstream
+    /// `preserveNativeConversationCompletion`).
+    pub preserve_native_conversation_completion: bool,
 }
 
 impl ResponsesNoticeState {
+    /// Enable preserve-on-completed for conversation-scoped Responses turns.
+    pub fn preserve_native_conversation_completion(&mut self) {
+        self.preserve_native_conversation_completion = true;
+    }
+
     /// Discard uncommitted notices when the prelude has not been sent
     /// (upstream `discardUncommitted`).
     pub fn discard_uncommitted(&mut self, prelude_sent: bool) {
@@ -105,6 +161,27 @@ impl ResponsesNoticeState {
         }
         self.last_notice_text = notice_text.to_string();
         self.model_shown = true;
+    }
+}
+
+/// Notice delivery capabilities (Solum subset of upstream `NoticeCapabilities`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NoticeCapabilities {
+    pub streaming: bool,
+    pub eager: bool,
+    /// When true, Responses notice sinks preserve completed conversation turns.
+    pub preserve_native_conversation_completion: bool,
+}
+
+impl NoticeCapabilities {
+    /// Build capabilities from a notice stream's preserve flag.
+    #[must_use]
+    pub fn for_responses_notice(streaming: bool, preserve: bool) -> Self {
+        Self {
+            streaming,
+            eager: false,
+            preserve_native_conversation_completion: preserve,
+        }
     }
 }
 
@@ -163,6 +240,7 @@ mod tests {
             delivery_ready: true,
             last_notice_text: "✦ **Weave Router** → opus".into(),
             model_shown: true,
+            ..ResponsesNoticeState::default()
         };
         notices.discard_uncommitted(false);
         assert!(notices.last_notice_text.is_empty());
@@ -182,5 +260,34 @@ mod tests {
         notices.prepare_reset(false, "");
         assert!(notices.last_notice_text.is_empty());
         assert!(!notices.model_shown);
+    }
+
+    #[test]
+    fn preserve_flag_survives_reset_uncommitted() {
+        let mut state = ResponsesWriterState::default();
+        state.preserve_native_conversation_completion();
+        state.has_upstream_output = true;
+        state.reset_uncommitted();
+        assert!(state.preserve_conversation_completion);
+        assert!(!state.has_upstream_output);
+    }
+
+    #[test]
+    fn writer_validate_sse_completed_without_status() {
+        use serde_json::json;
+        let mut state = ResponsesWriterState::default();
+        state.preserve_native_conversation_completion();
+        let event = json!({
+            "type": "response.completed",
+            "response": {"id": "resp_native", "output": []}
+        });
+        assert!(state.validate_native_event(&event).is_ok());
+    }
+
+    #[test]
+    fn notice_capabilities_carry_preserve() {
+        let caps = NoticeCapabilities::for_responses_notice(true, true);
+        assert!(caps.preserve_native_conversation_completion);
+        assert!(caps.streaming);
     }
 }

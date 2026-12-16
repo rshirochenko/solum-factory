@@ -7,9 +7,17 @@
 //! - reset staged Responses notices when a same-model continuation suppresses
 //!   the target marker (`target_marker == ""`)
 //!
+//! Upstream `da61f08503d9`: when the Responses body carries a conversation ref,
+//! enable `PreserveNativeConversationCompletion` on the notice stream + writer
+//! so completed empty turns are not rejected / retried.
+//!
 //! Managed subscription-pool defer-eager / account-retry paths are out of scope.
 
-use router_translate::{ResponsesNoticeState, ResponsesWriterState};
+use router_translate::{
+    responses_body_has_conversation_ref, responses_bytes_have_conversation_ref, NoticeCapabilities,
+    ResponsesNoticeState, ResponsesWriterState,
+};
+use serde_json::Value;
 
 /// Buffer that holds Responses prelude bytes until the attempt commits.
 #[derive(Debug, Default)]
@@ -113,6 +121,40 @@ pub fn prepare_responses_target_notice(
     ResponsesTargetNoticeAction::Prepared
 }
 
+/// Apply conversation-ref preserve flags (upstream `wrapResponsesNotice`).
+///
+/// When the Responses body carries a conversation string or `{id}`, set
+/// preserve on both the notice stream and the Responses writer, and return
+/// notice capabilities that protocol sinks should honor.
+pub fn enable_native_conversation_completion_preserve(
+    responses_body: &Value,
+    notices: &mut ResponsesNoticeState,
+    writer: &mut ResponsesWriterState,
+    streaming: bool,
+) -> NoticeCapabilities {
+    let preserve = responses_body_has_conversation_ref(responses_body);
+    if preserve {
+        notices.preserve_native_conversation_completion();
+        writer.preserve_native_conversation_completion();
+    }
+    NoticeCapabilities::for_responses_notice(streaming, preserve)
+}
+
+/// Byte-slice form of [`enable_native_conversation_completion_preserve`].
+pub fn enable_native_conversation_completion_preserve_bytes(
+    responses_body: &[u8],
+    notices: &mut ResponsesNoticeState,
+    writer: &mut ResponsesWriterState,
+    streaming: bool,
+) -> NoticeCapabilities {
+    let preserve = responses_bytes_have_conversation_ref(responses_body);
+    if preserve {
+        notices.preserve_native_conversation_completion();
+        writer.preserve_native_conversation_completion();
+    }
+    NoticeCapabilities::for_responses_notice(streaming, preserve)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +166,7 @@ mod tests {
             delivery_ready: true,
             last_notice_text: "marker".into(),
             model_shown: true,
+            ..ResponsesNoticeState::default()
         };
         let mut writer = ResponsesWriterState {
             native_prelude_created: true,
@@ -145,6 +188,7 @@ mod tests {
             delivery_ready: true,
             last_notice_text: "marker".into(),
             model_shown: true,
+            ..ResponsesNoticeState::default()
         };
         let mut writer = ResponsesWriterState {
             native_prelude_created: true,
@@ -181,6 +225,7 @@ mod tests {
             delivery_ready: true,
             last_notice_text: "kept".into(),
             model_shown: true,
+            ..ResponsesNoticeState::default()
         };
         let action =
             prepare_responses_target_notice(true, false, "", "", Some(&mut prelude), &mut notices);
@@ -226,5 +271,51 @@ mod tests {
         prelude.discard(&mut notices, &mut writer);
         assert!(prelude.discarded());
         assert!(!prelude.committed());
+    }
+
+    #[test]
+    fn conversation_ref_enables_preserve_on_notice_and_writer() {
+        use serde_json::json;
+        let mut notices = ResponsesNoticeState::default();
+        let mut writer = ResponsesWriterState::default();
+        let caps = enable_native_conversation_completion_preserve(
+            &json!({"model":"gpt-test","conversation":"conv_fixture"}),
+            &mut notices,
+            &mut writer,
+            true,
+        );
+        assert!(caps.preserve_native_conversation_completion);
+        assert!(notices.preserve_native_conversation_completion);
+        assert!(writer.preserve_conversation_completion);
+    }
+
+    #[test]
+    fn null_conversation_does_not_enable_preserve() {
+        use serde_json::json;
+        let mut notices = ResponsesNoticeState::default();
+        let mut writer = ResponsesWriterState::default();
+        let caps = enable_native_conversation_completion_preserve(
+            &json!({"model":"gpt-test","conversation":null}),
+            &mut notices,
+            &mut writer,
+            false,
+        );
+        assert!(!caps.preserve_native_conversation_completion);
+        assert!(!writer.preserve_conversation_completion);
+    }
+
+    #[test]
+    fn conversation_object_id_enables_preserve_from_bytes() {
+        let mut notices = ResponsesNoticeState::default();
+        let mut writer = ResponsesWriterState::default();
+        let body = br#"{"input":"hello","conversation":{"id":"conv_fixture"}}"#;
+        let caps = enable_native_conversation_completion_preserve_bytes(
+            body,
+            &mut notices,
+            &mut writer,
+            false,
+        );
+        assert!(caps.preserve_native_conversation_completion);
+        assert!(writer.preserve_conversation_completion);
     }
 }
