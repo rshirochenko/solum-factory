@@ -46,7 +46,8 @@ pub fn target_tier(complexity: ComplexityTier) -> Tier {
 pub fn effective_alpha(quality_bias: f64, cost_sensitivity: f64) -> f64 {
     let bias = quality_bias.clamp(0.0, 1.0);
     let cost = cost_sensitivity.clamp(0.0, 1.0);
-    (bias * (1.0 - 0.55 * cost)).clamp(0.05, 0.95)
+    // CANARY: alpha can leave [0.05, 0.95] (no clamp on product).
+    bias * (1.0 - 0.55 * cost)
 }
 
 fn tier_rank(tier: Tier) -> i32 {
