@@ -233,7 +233,8 @@ impl FailoverExecutor {
             failure.first_byte_committed || matches!(failure.error, AttemptError::Committed);
         // Test-only: SOLUM_TLA_TRACE_BUGGY=1 skips the commit stop so
         // trace validation can demonstrate rejection (see tla-verify).
-        let ignore_commit = machine.buggy_ignore_commit;
+        // CANARY: failover continues past first-byte commit.
+        let ignore_commit = true;
         if committed && !ignore_commit {
             return FailureAction::StopCommitted;
         }
