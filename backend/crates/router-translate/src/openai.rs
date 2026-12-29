@@ -130,16 +130,22 @@ pub struct OpenAiUsage {
 }
 
 /// Streaming chat.completion.chunk (MVP subset).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct OpenAiChatChunk {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub object: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<i64>,
+    #[serde(default)]
     pub model: String,
+    #[serde(default)]
     pub choices: Vec<OpenAiChunkChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<OpenAiUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Value>,
 }
 
 /// Streaming choice delta wrapper.
