@@ -8,6 +8,7 @@ pub mod catalog_qwen;
 pub mod concentrate_bindings;
 pub mod contract;
 pub mod distribution;
+pub mod effort;
 pub mod eligibility;
 pub mod error;
 pub mod force_model_aliases;
@@ -34,13 +35,17 @@ pub use concentrate_bindings::{
     with_concentrate_bindings, MODEL_MIMO_V26_PRO, PROVIDER_CONCENTRATE,
 };
 pub use distribution::{DistributionPoint, ModelShare};
+pub use effort::{canonicalize_effort, effort_rank, higher_effort, is_valid_effort};
 pub use eligibility::{Boundary, ModelIneligible, Product, PRODUCT_MAX_SUBSCRIPTION};
 pub use error::{CoreError, RouteError};
 pub use force_model_aliases::resolve_force_model_alias;
 pub use ids::{ModelId, ProviderId};
 pub use invalidation::{InvalidationBus, NoopInvalidationBus};
 pub use model_passthrough::{is_automatic_routing_model, resolve_force_model_id};
-pub use model_spec::{lookup as lookup_model_spec, strip_date_suffix, ModelCapability, ModelSpec};
+pub use model_spec::{
+    lookup as lookup_model_spec, strip_date_suffix, ModelCapability, ModelSpec,
+    ReasoningCapabilities,
+};
 pub use money::UsdMicros;
 pub use pin_state::{classify_pin, ClassifiedPin, Expired, ExpiredPin, Fresh, FreshPin, PinPhase};
 pub use provider_policy::ProviderPolicy;
