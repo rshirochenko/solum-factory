@@ -22,9 +22,9 @@ use router_core::Decision;
 use router_serving::shadow_json_for_decision;
 use router_translate::{
     anthropic_to_openai_request, anthropic_to_openai_response, apply_anthropic_sampling_for_model,
-    openai_to_anthropic_request, openai_to_anthropic_response, AnthropicMessagesRequest,
-    AnthropicMessagesResponse, AnthropicToOpenAiOptions, OpenAiChatRequest, OpenAiChatResponse,
-    OpenAiToAnthropicOptions,
+    fit_anthropic_request_images, openai_to_anthropic_request, openai_to_anthropic_response,
+    AnthropicMessagesRequest, AnthropicMessagesResponse, AnthropicToOpenAiOptions,
+    OpenAiChatRequest, OpenAiChatResponse, OpenAiToAnthropicOptions,
 };
 
 use crate::health::AppState;
@@ -158,6 +158,8 @@ pub async fn chat_completions(
                 translated.max_tokens = Some(4096);
             }
             translated.stream = Some(false);
+            apply_anthropic_sampling_for_model(&mut translated, decision.model.as_str());
+            fit_anthropic_request_images(&mut translated, decision.provider.as_str());
             let upstream_resp = state
                 .providers
                 .complete_messages("anthropic", &translated, byok)
@@ -260,6 +262,7 @@ pub async fn messages(
             }
             upstream.stream = Some(false);
             apply_anthropic_sampling_for_model(&mut upstream, decision.model.as_str());
+            fit_anthropic_request_images(&mut upstream, decision.provider.as_str());
             let upstream_resp = state
                 .providers
                 .complete_messages("anthropic", &upstream, byok)

@@ -34,10 +34,22 @@ pub enum ModelCapability {
     Reasoning,
 }
 
+/// Discrete reasoning-effort support for a model (upstream `ReasoningCapabilities`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReasoningCapabilities {
+    /// Offered effort levels, lowest first (`low`, `medium`, `high`, …).
+    pub levels: Vec<&'static str>,
+    /// Model accepts an explicit thinking-token budget.
+    pub supports_budget: bool,
+    /// Reasoning cannot be disabled; the lowest offered level is the floor.
+    pub always_on: bool,
+}
+
 /// Spec for one model id (capability set + optional reasoning metadata).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelSpec {
     capabilities: HashSet<ModelCapability>,
+    reasoning: ReasoningCapabilities,
 }
 
 impl ModelSpec {
@@ -45,12 +57,29 @@ impl ModelSpec {
     pub fn new(caps: impl IntoIterator<Item = ModelCapability>) -> Self {
         Self {
             capabilities: caps.into_iter().collect(),
+            reasoning: ReasoningCapabilities::default(),
+        }
+    }
+
+    /// Build a spec with reasoning metadata (upstream `NewSpecWithReasoning`).
+    pub fn with_reasoning(
+        reasoning: ReasoningCapabilities,
+        caps: impl IntoIterator<Item = ModelCapability>,
+    ) -> Self {
+        Self {
+            capabilities: caps.into_iter().collect(),
+            reasoning,
         }
     }
 
     /// True when this model advertises `cap`.
     pub fn supports(&self, cap: ModelCapability) -> bool {
         self.capabilities.contains(&cap)
+    }
+
+    /// Reasoning-effort metadata for this model (empty when unsupported).
+    pub fn reasoning(&self) -> ReasoningCapabilities {
+        self.reasoning.clone()
     }
 }
 
@@ -160,6 +189,40 @@ fn build_registry() -> std::collections::HashMap<&'static str, ModelSpec> {
     ]);
     let anthropic_extended =
         ModelSpec::new([ExtendedThinking, AssistantPrefill, TemperatureOrTopP]);
+
+    // OpenAI / Gemini specs needed by minimal-effort clamping (upstream model.go).
+    let openai_reasoning = ModelSpec::with_reasoning(
+        ReasoningCapabilities {
+            levels: vec!["low", "medium", "high"],
+            supports_budget: true,
+            always_on: false,
+        },
+        [Reasoning, RejectsStopSequences],
+    );
+    let openai6 = ModelSpec::with_reasoning(
+        ReasoningCapabilities {
+            levels: vec!["low", "medium", "high", "xhigh", "max"],
+            supports_budget: true,
+            always_on: false,
+        },
+        [Reasoning, RejectsStopSequences, XhighEffort],
+    );
+    let gpt_54_pro = ModelSpec::with_reasoning(
+        ReasoningCapabilities {
+            levels: vec!["medium", "high", "xhigh"],
+            supports_budget: false,
+            always_on: true,
+        },
+        [Reasoning, RejectsStopSequences, XhighEffort],
+    );
+    let google3_base = ModelSpec::with_reasoning(
+        ReasoningCapabilities {
+            levels: vec!["low", "medium", "high"],
+            supports_budget: false,
+            always_on: true,
+        },
+        [],
+    );
     let anthropic_fable5 = ModelSpec::new([
         AdaptiveThinking,
         ExtendedContext,
@@ -228,6 +291,11 @@ fn build_registry() -> std::collections::HashMap<&'static str, ModelSpec> {
     // OpenAI-compatible open models (upstream `openAICompatBase` / eb256eef).
     map.insert("qwen/qwen3.8-flash", ModelSpec::default());
     map.insert("qwen/qwen3.8-max", ModelSpec::default());
+
+    map.insert("gpt-6-sol", openai6);
+    map.insert("gpt-5.5", openai_reasoning);
+    map.insert("gpt-5.4-pro", gpt_54_pro);
+    map.insert("gemini-3.1-pro-preview", google3_base);
 
     map
 }
@@ -322,5 +390,23 @@ mod tests {
         assert!(spec.supports(ModelCapability::TemperatureOrTopP));
         assert!(!spec.supports(ModelCapability::SamplingParamsUnsupported));
         assert_ne!(spec, ModelSpec::default());
+    }
+
+    #[test]
+    fn lookup_openai_gemini_reasoning_levels() {
+        assert_eq!(
+            lookup("gpt-6-sol").reasoning().levels,
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(
+            lookup("gpt-5.5").reasoning().levels,
+            vec!["low", "medium", "high"]
+        );
+        let pro = lookup("gpt-5.4-pro").reasoning();
+        assert_eq!(pro.levels, vec!["medium", "high", "xhigh"]);
+        assert!(pro.always_on);
+        let gemini = lookup("gemini-3.1-pro-preview").reasoning();
+        assert_eq!(gemini.levels, vec!["low", "medium", "high"]);
+        assert!(gemini.always_on);
     }
 }

@@ -18,9 +18,9 @@ use router_sse::{
 };
 use router_telemetry::{emit_request_completed, RequestLog};
 use router_translate::{
-    anthropic_to_openai_request, apply_anthropic_sampling_for_model, openai_to_anthropic_request,
-    AnthropicMessagesRequest, AnthropicToOpenAiOptions, OpenAiChatRequest,
-    OpenAiToAnthropicOptions,
+    anthropic_to_openai_request, apply_anthropic_sampling_for_model, fit_anthropic_request_images,
+    openai_to_anthropic_request, AnthropicMessagesRequest, AnthropicToOpenAiOptions,
+    OpenAiChatRequest, OpenAiToAnthropicOptions,
 };
 
 use crate::health::AppState;
@@ -96,6 +96,8 @@ pub(super) async fn stream_chat_completions(
                 translated.max_tokens = Some(4096);
             }
             translated.stream = Some(true);
+            apply_anthropic_sampling_for_model(&mut translated, model);
+            fit_anthropic_request_images(&mut translated, provider);
             let upstream = state
                 .providers
                 .stream_messages("anthropic", &translated, byok)
@@ -179,6 +181,7 @@ pub(super) async fn stream_messages(
             }
             upstream_req.stream = Some(true);
             apply_anthropic_sampling_for_model(&mut upstream_req, model);
+            fit_anthropic_request_images(&mut upstream_req, provider);
             let upstream = state
                 .providers
                 .stream_messages("anthropic", &upstream_req, byok)

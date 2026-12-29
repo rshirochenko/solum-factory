@@ -4,7 +4,9 @@ use axum::http::{header::HeaderValue, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use router_telemetry::{emit_request_completed, RequestLog};
-use router_translate::{AnthropicMessagesRequest, OpenAiChatRequest};
+use router_translate::{
+    claude_code_route_structural_body, AnthropicMessagesRequest, OpenAiChatRequest,
+};
 use serde_json::Value;
 
 use crate::route::{RouteHttpRequest, X_ROUTER_MODEL, X_ROUTER_STRATEGY};
@@ -51,13 +53,15 @@ pub(super) fn route_fields_from_openai(body: &OpenAiChatRequest) -> RouteHttpReq
 }
 
 pub(super) fn route_fields_from_anthropic(body: &AnthropicMessagesRequest) -> RouteHttpRequest {
+    let routing = compact_anthropic_for_routing(body);
     let messages = Some(
-        body.messages
+        routing
+            .messages
             .iter()
             .filter_map(|m| serde_json::to_value(m).ok())
             .collect(),
     );
-    let tools = body.tools.as_ref().map(|tools| {
+    let tools = routing.tools.as_ref().map(|tools| {
         tools
             .iter()
             .filter_map(|t| serde_json::to_value(t).ok())
@@ -65,10 +69,19 @@ pub(super) fn route_fields_from_anthropic(body: &AnthropicMessagesRequest) -> Ro
     });
     RouteHttpRequest {
         messages,
-        model: body.model.clone(),
+        model: routing.model.clone(),
         tools,
         ..Default::default()
     }
+}
+
+/// Compact oversized Claude Code tool payloads on a clone used only for routing.
+fn compact_anthropic_for_routing(body: &AnthropicMessagesRequest) -> AnthropicMessagesRequest {
+    let Ok(raw) = serde_json::to_vec(body) else {
+        return body.clone();
+    };
+    let compacted = claude_code_route_structural_body(&raw);
+    serde_json::from_slice(&compacted).unwrap_or_else(|_| body.clone())
 }
 
 #[allow(clippy::too_many_arguments)]

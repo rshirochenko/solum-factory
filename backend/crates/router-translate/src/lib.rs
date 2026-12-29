@@ -13,7 +13,9 @@
 //! Ingress JSON hardening + `$ref` expansion budgets: upstream `91ca3231ecfd`.
 
 pub mod anthropic;
+pub mod anthropic_images;
 pub mod anthropic_sampling;
+pub mod claude_route;
 pub mod client_injected;
 pub mod custom_tool_input;
 pub mod empty_completion;
@@ -27,6 +29,7 @@ pub mod native_responses;
 pub mod notice;
 pub mod openai;
 pub mod openai_stream_error;
+pub mod reasoning;
 pub mod request;
 pub mod response;
 pub mod responses_badge_strip;
@@ -45,9 +48,16 @@ pub use anthropic::{
     AnthropicContentBlock, AnthropicMessage, AnthropicMessageContent, AnthropicMessagesRequest,
     AnthropicMessagesResponse, AnthropicSystem, AnthropicUsage, ToolResultContent,
 };
+pub use anthropic_images::{
+    build_anthropic_image_block, fit_anthropic_images, fit_anthropic_images_for_provider,
+    fit_anthropic_request_images, MAX_REQUEST_BODY_BYTES,
+};
 pub use anthropic_sampling::{
     apply_anthropic_sampling, apply_anthropic_sampling_for_model, rejected_sampling_params,
     ANTHROPIC_SAMPLING_PARAMS,
+};
+pub use claude_route::{
+    claude_code_route_structural_body, MIN_ROUTE_SCAN_BYTES, MIN_TOOL_PAYLOAD_BYTES,
 };
 pub use client_injected::{is_claude_code_injected_block, without_leading_client_injected_text};
 pub use custom_tool_input::{
@@ -99,6 +109,10 @@ pub use openai::{
 pub use openai_stream_error::{
     anthropic_error_type_for_status, anthropic_sse_error_data, openai_chat_stream_failure,
     openai_stream_error_status, OpenAiStreamFailure, OPENAI_CHAT_STREAM_FAILURE_MESSAGE,
+};
+pub use reasoning::{
+    apply_reasoning_intent, nearest_reasoning_level, parse_reasoning_effort,
+    parse_reasoning_intent, ReasoningIncompatible, ReasoningIntent, ReasoningIntentKind,
 };
 pub use request::{
     anthropic_to_openai_request, openai_to_anthropic_request, AnthropicToOpenAiOptions,

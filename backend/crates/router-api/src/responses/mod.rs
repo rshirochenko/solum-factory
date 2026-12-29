@@ -30,9 +30,9 @@ use router_serving::{
 };
 use router_telemetry::{emit_request_completed, RequestLog};
 use router_translate::{
-    anthropic_to_openai_response, openai_to_anthropic_request,
-    previous_response_id_requires_native, AnthropicMessagesResponse, OpenAiChatRequest,
-    OpenAiChatResponse, OpenAiToAnthropicOptions,
+    anthropic_to_openai_response, apply_anthropic_sampling_for_model, fit_anthropic_request_images,
+    openai_to_anthropic_request, previous_response_id_requires_native, AnthropicMessagesResponse,
+    OpenAiChatRequest, OpenAiChatResponse, OpenAiToAnthropicOptions,
 };
 use std::time::Instant;
 
@@ -324,6 +324,8 @@ async fn dispatch_responses_upstream(
                 );
             }
             translated.stream = Some(false);
+            apply_anthropic_sampling_for_model(&mut translated, decision.model.as_str());
+            fit_anthropic_request_images(&mut translated, decision.provider.as_str());
             let upstream = providers
                 .complete_messages("anthropic", &translated, byok)
                 .await
