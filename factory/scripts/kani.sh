@@ -81,7 +81,7 @@ ensure_kani() {
   else
     echo "kani.sh: cargo-kani not found; installing kani-verifier $KANI_VERSION" >&2
   fi
-  cargo install --locked kani-verifier --version "$KANI_VERSION"
+  cargo install --locked --force kani-verifier --version "$KANI_VERSION"
   cargo kani setup
 }
 

@@ -45,6 +45,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Hermetic pins — keep aligned with ci.yml / rust-toolchain.toml.
+  RUST_TOOLCHAIN: "1.101.0"
   KANI_VERSION: "0.68.0"
 
 jobs:
@@ -81,8 +83,10 @@ jobs:
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
           echo "Selected canary: ${NAME}"
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2.9.3
@@ -96,15 +100,42 @@ jobs:
             ~/.kani
             ~/.cargo/bin/kani
             ~/.cargo/bin/cargo-kani
-          key: kani-verifier-${{ env.KANI_VERSION }}-${{ runner.os }}
+          # Include RUST_TOOLCHAIN so a rustc bump does not reuse stale bins
+          # that fail against the new toolchain (see ci.yml kani job).
+          key: kani-verifier-${{ env.KANI_VERSION }}-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}
 
       - name: Install pinned Kani if needed
         run: |
           set -euo pipefail
-          if ! cargo kani --version 2>/dev/null | grep -q "${KANI_VERSION}"; then
-            cargo install --locked kani-verifier --version "${KANI_VERSION}"
+          # Warm caches may restore cargo-kani that fails --version (broken vs
+          # current toolchain) or reports the wrong pin. Surface that error
+          # instead of hiding stderr, then --force overwrite existing bins.
+          NEED_INSTALL=0
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            echo "cargo-kani not found; installing kani-verifier ${KANI_VERSION}"
+            NEED_INSTALL=1
+          else
+            set +e
+            VERSION_OUT="$(cargo kani --version 2>&1)"
+            VERSION_RC=$?
+            set -e
+            if [ "${VERSION_RC}" -ne 0 ]; then
+              echo "cargo kani --version failed (exit ${VERSION_RC}): ${VERSION_OUT}" >&2
+              NEED_INSTALL=1
+            elif ! grep -q "${KANI_VERSION}" <<<"${VERSION_OUT}"; then
+              echo "kani version mismatch: got '${VERSION_OUT}', want ${KANI_VERSION}; reinstalling" >&2
+              NEED_INSTALL=1
+            else
+              echo "Using cached kani: ${VERSION_OUT}"
+            fi
+          fi
+          if [ "${NEED_INSTALL}" -eq 1 ]; then
+            cargo install --locked --force kani-verifier --version "${KANI_VERSION}"
           fi
           cargo kani setup
+          FINAL="$(cargo kani --version)"
+          echo "Pinned kani ready: ${FINAL}"
+          grep -q "${KANI_VERSION}" <<<"${FINAL}"
 
       - name: Run planted-defect canary
         id: run
