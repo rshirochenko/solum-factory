@@ -280,7 +280,7 @@ x-pstack:
     agentEvalsTests: scripts/test_agent_evals.py
     agentEvalsWorkflow: .github/workflows/agent-evals.yml
     workflow: .github/workflows/ci.yml
-    rustToolchainChannel: "1.100.1"
+    rustToolchainChannel: "1.101.0"
     nextestShards: 2
     fuzzSmokeParallel: true
     fuzzSmokeSecs: 60
