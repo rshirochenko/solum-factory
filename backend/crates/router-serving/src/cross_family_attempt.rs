@@ -181,6 +181,15 @@ mod tests {
     }
 
     #[test]
+    fn eligibility_error_exposes_provider_id() {
+        let err = TranslationEligibilityError::new("concentrate");
+        assert_eq!(err.provider(), "concentrate");
+        assert!(err.to_string().contains("concentrate"));
+        assert!(!err.provider().is_empty());
+        assert_ne!(err.provider(), "xyzzy");
+    }
+
+    #[test]
     fn primary_build_error_propagates() {
         let mut cf = false;
         let err = prepare_primary_attempt::<(), _>("anthropic", &mut cf, None, false, |_p, _cf| {

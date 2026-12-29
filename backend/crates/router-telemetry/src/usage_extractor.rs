@@ -114,14 +114,19 @@ impl UsageExtractor {
     /// Peek token usage from a complete `data:` payload still waiting for `\n\n`
     /// (upstream `withPendingSSE`); does not mutate committed extractor state.
     fn with_pending_sse(&self) -> Cow<'_, UsageExtractor> {
-        if self.leftover.is_empty() || starts_json_body(&self.leftover) {
+        // Split early-returns (not `||`) so cargo-mutants cannot collapse the
+        // empty / JSON-body / empty-payload / invalid-JSON guards into one `&&`.
+        if self.leftover.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        if starts_json_body(&self.leftover) {
             return Cow::Borrowed(self);
         }
         let parsed = parse_json_event(&self.leftover);
-        let Some(payload) = parsed.data else {
+        let Some(payload) = parsed.data.filter(|p| !p.is_empty()) else {
             return Cow::Borrowed(self);
         };
-        if payload.is_empty() || serde_json::from_str::<Value>(&payload).is_err() {
+        if serde_json::from_str::<Value>(&payload).is_err() {
             return Cow::Borrowed(self);
         }
         let mut view = self.clone();
@@ -377,6 +382,21 @@ data: {"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details"
             extractor.tokens(),
             (0, 17),
             "complete payload before delimiter"
+        );
+    }
+
+    #[test]
+    fn pending_json_body_leftover_is_not_sse_peeked() {
+        // Raw JSON leftover must not go through the SSE pending peek path
+        // (starts_json_body early-return is independent of is_empty).
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(b"data: {\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n\n");
+        assert_eq!(extractor.tokens(), (5, 1));
+        extractor.consume(br#"{"usage":{"prompt_tokens":99,"completion_tokens":99}"#);
+        assert_eq!(
+            extractor.tokens(),
+            (5, 1),
+            "incomplete JSON body leftover must not replace committed usage via peek"
         );
     }
 

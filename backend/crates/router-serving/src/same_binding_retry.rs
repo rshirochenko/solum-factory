@@ -30,7 +30,8 @@ pub fn retry_expired(same_binding_retry: u32, now: Instant, deadline: Instant) -
 #[must_use]
 pub fn accept_retry_delay(delay: Duration, now: Instant, deadline: Instant) -> bool {
     let remaining = deadline.saturating_duration_since(now);
-    remaining > Duration::ZERO && delay < remaining
+    // Strict: delay must leave a positive gap before the deadline (delay == remaining is rejected).
+    !remaining.is_zero() && delay < remaining
 }
 
 /// Whether a sleep of `delay` may begin without already exceeding the budget.
@@ -111,5 +112,19 @@ mod tests {
         ));
         let early = start + Duration::from_secs(3);
         assert!(accept_retry_delay(Duration::from_secs(4), early, deadline));
+    }
+
+    #[test]
+    fn delay_equal_to_remaining_is_rejected() {
+        let start = Instant::now();
+        let deadline = retry_deadline(start);
+        // remaining == 100ms; delay == 100ms must not start (strict <).
+        let now = deadline - Duration::from_millis(100);
+        assert!(!accept_retry_delay(
+            Duration::from_millis(100),
+            now,
+            deadline
+        ));
+        assert!(!accept_retry_delay(Duration::ZERO, deadline, deadline));
     }
 }
