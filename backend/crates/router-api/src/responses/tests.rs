@@ -460,6 +460,42 @@ fn filter_plan_openai_only_dedupes_primary_and_keeps_other_openai() {
 }
 
 #[test]
+fn completion_from_openai_chat_content_filter_incomplete() {
+    use router_translate::{OpenAiChatMessage, OpenAiChatResponse, OpenAiChoice};
+
+    let chat = OpenAiChatResponse {
+        id: "c".into(),
+        object: "chat.completion".into(),
+        created: None,
+        model: "m".into(),
+        choices: vec![OpenAiChoice {
+            index: 0,
+            message: OpenAiChatMessage {
+                role: "assistant".into(),
+                content: Some(router_translate::OpenAiMessageContent::Text("answer".into())),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                reasoning_content: None,
+            },
+            finish_reason: Some("content_filter".into()),
+        }],
+        usage: None,
+    };
+    let completion = completion_from_openai_chat(chat);
+    assert_eq!(
+        completion.incomplete_reason.as_deref(),
+        Some("content_filter")
+    );
+    let body = build_responses_body(completion, "gpt-test", None);
+    assert_eq!(body.status, "incomplete");
+    assert_eq!(
+        body.incomplete_details.as_ref().map(|d| d.reason.as_str()),
+        Some("content_filter")
+    );
+}
+
+#[test]
 fn build_responses_body_length_cap_skips_empty_message_keeps_reasoning() {
     let body = build_responses_body(
         UpstreamCompletion {
