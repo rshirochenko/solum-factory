@@ -17,6 +17,14 @@ on:
     - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "smoke (parallel PR smoke) or nightly (10m matrix + fuzz-finding issues)"
+        required: false
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - nightly
       secs:
         description: "Seconds per fuzz target"
         required: false
@@ -36,7 +44,7 @@ jobs:
   # coverage as before; wall-clock ≈ slowest target). Avoids matrix fan-out / billing.
   fuzz-smoke:
     name: Fuzz smoke
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.mode || 'smoke') == 'smoke')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -98,7 +106,7 @@ jobs:
 
   fuzz-nightly:
     name: Fuzz nightly
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'nightly')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

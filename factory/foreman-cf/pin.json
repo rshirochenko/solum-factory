@@ -1,0 +1,9 @@
+{
+  "repository": "rshirochenko/foreman-cf",
+  "url": "https://github.com/rshirochenko/foreman-cf.git",
+  "ref": "08afb8151ed2552c2da9f98af6a4535d12b4c7c5",
+  "spec_version": "0.2.0",
+  "wasm_bindgen_version": "0.2.105",
+  "wasm_bindgen_linux_x86_64_sha256": "b391448c4926ac4b11425a6752484d85164e72489d97804461d5e868c643b88a",
+  "max_schedules": 10
+}

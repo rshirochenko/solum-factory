@@ -1,0 +1,6 @@
+schemaVersion: "0.2.0"
+name: Solum factory maintenance scheduler
+description: Scheduled maintenance workflow dispatcher for rshirochenko/solum-factory via foreman-cf.
+repositories: []
+workerDefaults:
+  model: github-workflow-dispatch

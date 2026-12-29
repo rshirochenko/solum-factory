@@ -1988,6 +1988,42 @@ def main() -> int:
                 + (proc.stderr or proc.stdout or "(no output)")
             )
 
+    # foreman-cf maintenance scheduler integration (pin, v0.2.0 factory, parity, wrangler, deploy).
+    foreman_gate_path = ROOT / "scripts" / "foreman_cf_gate.py"
+    if foreman_gate_path.is_file():
+        import importlib.util
+
+        fg_spec = importlib.util.spec_from_file_location(
+            "foreman_cf_gate", foreman_gate_path
+        )
+        if fg_spec is not None and fg_spec.loader is not None:
+            fg_mod = importlib.util.module_from_spec(fg_spec)
+            fg_spec.loader.exec_module(fg_mod)
+            errors.extend(
+                fg_mod.validate_foreman_cf(
+                    factory, factory_root=ROOT, repo_root=REPO_ROOT
+                )
+            )
+    else:
+        errors.append("scripts/foreman_cf_gate.py: missing")
+
+    test_foreman = ROOT / "scripts" / "test_foreman_cf.py"
+    if test_foreman.is_file():
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "scripts/test_foreman_cf.py"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            errors.append(
+                "scripts/test_foreman_cf.py failed:\n"
+                + (proc.stderr or proc.stdout or "(no output)")
+            )
+
     if errors:
         print(f"FAIL ({len(errors)} issue(s))")
         for line in errors:

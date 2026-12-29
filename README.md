@@ -16,6 +16,7 @@ Repository: `https://github.com/rshirochenko/solum-factory`
 | [`factory/docs/SECURITY_SCANNING.md`](factory/docs/SECURITY_SCANNING.md) | cargo-deny + cargo-audit + Dependabot; `security-finding` issues |
 | [`factory/docs/DEPS_REFRESH.md`](factory/docs/DEPS_REFRESH.md) | Weekly crates/toolchain/Actions/Wrangler/upstream freshness; `deps-refresh` issues |
 | [`factory/docs/PROOF_REPORT.md`](factory/docs/PROOF_REPORT.md) | Per-PR sticky proof report (TLA / Lean / Kani / fuzz / mutants) |
+| [`factory/docs/FOREMAN_CF.md`](factory/docs/FOREMAN_CF.md) | Cloudflare Workers + Workflows scheduler for maintenance workflows via pinned `foreman-cf` |
 | [`factory/docs/specs/weave-router-rust-port.md`](factory/docs/specs/weave-router-rust-port.md) | Stage 1 port spec (Gate-approved) |
 | [`NOTICE`](NOTICE) | Apache-2.0 attribution for upstream [`weave-os/router`](https://github.com/weave-os/router) |
 | [`LICENSE`](LICENSE) | Apache License 2.0 |

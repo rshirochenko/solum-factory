@@ -8,6 +8,12 @@ on:
     # Daily advisory scan (UTC).
     - cron: "20 6 * * *"
   workflow_dispatch:
+    inputs:
+      open_issues:
+        description: "Open/update security-finding issues on failure (scheduled mode)"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -50,11 +56,11 @@ jobs:
 
       - name: cargo deny check
         id: deny
-        continue-on-error: ${{ github.event_name == 'schedule' }}
+        continue-on-error: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.open_issues == true) }}
         run: cargo deny check advisories bans licenses sources
 
       - name: Open/update security-finding issues (schedule)
-        if: github.event_name == 'schedule' && steps.deny.outcome == 'failure'
+        if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.open_issues == true)) && steps.deny.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -215,11 +221,11 @@ jobs:
 
       - name: cargo audit
         id: audit
-        continue-on-error: ${{ github.event_name == 'schedule' }}
+        continue-on-error: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.open_issues == true) }}
         run: cargo audit
 
       - name: Open/update security-finding issues (schedule)
-        if: github.event_name == 'schedule' && steps.audit.outcome == 'failure'
+        if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.open_issues == true)) && steps.audit.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

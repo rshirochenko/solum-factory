@@ -1,0 +1,32 @@
+/**
+ * Private Cloudflare service Worker for foreman-cf maintenance workflow dispatch.
+ *
+ * No public workers.dev route or preview URLs (workers_dev=false, preview_urls=false).
+ * Only reachable by the solum-foreman coordinator via its RUNNER service binding.
+ *
+ * Runtime secret (encrypted — never put in vars):
+ *   wrangler secret put GITHUB_DISPATCH_TOKEN -c factory/foreman-cf/wrangler.dispatcher.jsonc
+ *   (Fine-grained PAT scoped to rshirochenko/solum-factory with Actions: Read and write)
+ */
+{
+  "name": "solum-foreman-dispatcher",
+  "main": "dispatcher.js",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "vars": {
+    "DISPATCH_MODE": "live"
+  }
+}
