@@ -75,6 +75,9 @@ exclude_re = [
   # Covers both FailoverPolicy::classify_status and the free-function extract.
   "delete match arm 400 \\| 401 \\| 403 in .*classify_status",
   "delete match arm 402 \\| 404",
+  # higher_effort: equal ranks always canonicalize to the same level string, so
+  # `>` vs `>=` is observationally equivalent (both sides map to one canonical).
+  "replace > with >= in higher_effort",
   # Kani harnesses live under #[cfg(kani)] and are never compiled by cargo test;
   # cargo-mutants therefore always "misses" them. Verified by the Kani CI job.
   # Match both in-module `kani_proofs::fn` and split-file `failover/kani_proofs.rs:…: fn`.
