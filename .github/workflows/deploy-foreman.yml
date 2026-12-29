@@ -1,0 +1,129 @@
+# Deploy Solum foreman-cf maintenance scheduler (Cloudflare Workers + Workflows).
+#
+# Security posture (matches deploy-cloudflare.yml):
+# - Triggers: push to main (path-filtered) + workflow_dispatch only (never PR / PR_target / workflow_run).
+# - Deploy job uses GitHub Environment `production` (owner-restricted to main).
+# - CLOUDFLARE_API_TOKEN is an environment secret (scoped Workers Scripts:Edit + Workflows:Edit).
+# - Deploy waits for Rust tests, TLA+/Lean/Kani, Proof report, cargo-deny, cargo-audit (`needs:`).
+# - Minimal permissions on the deploy job (`contents: read`).
+# - Skips cleanly when the production environment secrets are missing.
+# - Checks out pinned rshirochenko/foreman-cf SHA from factory/foreman-cf/pin.json.
+# - Zero Node in product CI: uses cloudflare/wrangler-action@v4 only inside this deploy workflow.
+name: Deploy Foreman Scheduler
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run_only:
+        description: "Run wrangler deploy --dry-run without modifying live Cloudflare Workers"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches: [main]
+    paths:
+      - "factory/foreman-cf/**"
+      - "factory/scripts/foreman_cf_build.sh"
+      - "factory/scripts/deploy_cloudflare_gates.sh"
+      - ".github/workflows/deploy-foreman.yml"
+
+concurrency:
+  group: deploy-foreman-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: Required gates
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Wait for CI / proof / security gates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_GATES_COMMIT: ${{ github.sha }}
+        run: bash factory/scripts/deploy_cloudflare_gates.sh
+
+  deploy:
+    name: Build + deploy foreman-cf Workers
+    needs: [gates]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+    env:
+      RUST_TOOLCHAIN: "1.100.1"
+      DRY_RUN_ONLY: ${{ github.event.inputs.dry_run_only || 'false' }}
+    steps:
+      - name: Check production environment secrets
+        id: secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID unset in GitHub Environment 'production' — skipping foreman-cf deploy (not a failure). See factory/docs/FOREMAN_CF.md."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip notice
+        if: steps.secrets.outputs.configured != 'true'
+        run: |
+          echo "Skipping foreman-cf Cloudflare deploy; configure production environment secrets to enable."
+          echo "Docs: factory/docs/FOREMAN_CF.md"
+
+      - name: Checkout
+        if: steps.secrets.outputs.configured == 'true'
+        uses: actions/checkout@v7.0.1
+
+      - name: Install Rust toolchain (pinned)
+        if: steps.secrets.outputs.configured == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+
+      - name: Install pinned wasm-bindgen CLI
+        if: steps.secrets.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          VER="$(python3 -c 'import json; print(json.load(open("factory/foreman-cf/pin.json"))["wasm_bindgen_version"])')"
+          SHA="$(python3 -c 'import json; print(json.load(open("factory/foreman-cf/pin.json"))["wasm_bindgen_linux_x86_64_sha256"])')"
+          asset="wasm-bindgen-${VER}-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/bindgen.tar.gz" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${VER}/${asset}.tar.gz"
+          echo "${SHA}  $RUNNER_TEMP/bindgen.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$asset" >> "$GITHUB_PATH"
+
+      - name: Build pinned foreman-cf coordinator Wasm + manifest
+        if: steps.secrets.outputs.configured == 'true'
+        run: bash factory/scripts/foreman_cf_build.sh build
+
+      - name: Deploy private dispatcher service Worker
+        if: steps.secrets.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4"
+          command: ${{ env.DRY_RUN_ONLY == 'true' && 'deploy --dry-run -c factory/foreman-cf/wrangler.dispatcher.jsonc' || 'deploy -c factory/foreman-cf/wrangler.dispatcher.jsonc' }}
+
+      - name: Deploy foreman-cf coordinator Worker + Workflow
+        if: steps.secrets.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4"
+          command: ${{ env.DRY_RUN_ONLY == 'true' && 'deploy --dry-run -c factory/foreman-cf/wrangler.coordinator.jsonc' || 'deploy -c factory/foreman-cf/wrangler.coordinator.jsonc' }}

@@ -517,6 +517,67 @@ x-pstack:
       description: cargo-machete unused dependency detection (workspace + factory/fuzz).
       command: ./factory/scripts/static_analysis.sh machete
       workflow: .github/workflows/ci.yml
+    - id: foreman-cf-scheduler
+      description: >
+        Pinned rshirochenko/foreman-cf v0.2.0 schedule factory, workflow-cron
+        parity, dispatcher allowlist, Wrangler hardening, and gated deploy workflow.
+      command: python3 -m unittest factory/scripts/test_foreman_cf.py -v
+      workflow: .github/workflows/deploy-foreman.yml
+  # Cloudflare Workers + Workflows cron scheduler via pinned rshirochenko/foreman-cf.
+  foremanCf:
+    docs: docs/FOREMAN_CF.md
+    pin: foreman-cf/pin.json
+    factoriesRoot: foreman-cf/factories
+    factoryName: solum-factory
+    dispatcher: foreman-cf/dispatcher.js
+    dispatcherTests: foreman-cf/dispatcher.test.mjs
+    coordinatorWrangler: foreman-cf/wrangler.coordinator.jsonc
+    dispatcherWrangler: foreman-cf/wrangler.dispatcher.jsonc
+    buildScript: scripts/foreman_cf_build.sh
+    tests: scripts/test_foreman_cf.py
+    workflow: .github/workflows/deploy-foreman.yml
+    maxSchedules: 10
+    schedules:
+      - automation: upstream-sync
+        schedule: daily
+        cron: "0 2 * * *"
+        workflow: .github/workflows/upstream-sync.yml
+      - automation: canary
+        schedule: daily
+        cron: "30 5 * * *"
+        workflow: .github/workflows/canary.yml
+      - automation: canary
+        schedule: weekly-e2e
+        cron: "0 9 * * 1"
+        workflow: .github/workflows/canary.yml
+      - automation: live-worker-smoke
+        schedule: daily
+        cron: "15 6 * * *"
+        workflow: .github/workflows/live-worker-smoke.yml
+      - automation: mutants
+        schedule: weekly
+        cron: "15 6 * * 1"
+        workflow: .github/workflows/mutants.yml
+      - automation: fuzz
+        schedule: nightly
+        cron: "17 6 * * *"
+        workflow: .github/workflows/fuzz.yml
+      - automation: security
+        schedule: daily
+        cron: "20 6 * * *"
+        workflow: .github/workflows/security.yml
+      - automation: refactor-signals
+        schedule: weekly
+        cron: "0 7 * * 1"
+        workflow: .github/workflows/refactor-signals.yml
+      - automation: agent-evals
+        schedule: weekly
+        cron: "0 7 * * 1"
+        workflow: .github/workflows/agent-evals.yml
+      - automation: deps-refresh
+        schedule: weekly
+        cron: "0 8 * * 1"
+        workflow: .github/workflows/deps-refresh.yml
   # Self-directed refactoring: foreman reads cheap signals and may file one `refactor` issue.
   refactoringPolicy:
     docs: docs/refactoring.md

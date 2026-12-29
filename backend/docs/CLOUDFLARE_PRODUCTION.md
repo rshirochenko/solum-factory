@@ -4,6 +4,7 @@ Hardens Worker deploys so CI never uses a global Cloudflare API key, and so
 deploys only run from `main` after verification gates.
 
 Related workflow: [`.github/workflows/deploy-cloudflare.yml`](../../.github/workflows/deploy-cloudflare.yml).
+Foreman scheduler deploy workflow: [`.github/workflows/deploy-foreman.yml`](../../.github/workflows/deploy-foreman.yml) (see [`factory/docs/FOREMAN_CF.md`](../../factory/docs/FOREMAN_CF.md); also needs **Workflows → Edit** on the scoped token when deploying `solum-foreman`).
 General Workers Free guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 Protect `/ui` + admin with Access: [`CLOUDFLARE_ACCESS.md`](CLOUDFLARE_ACCESS.md).
 
