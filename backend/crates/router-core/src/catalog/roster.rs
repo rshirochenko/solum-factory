@@ -39,9 +39,13 @@ pub(super) fn build_self_hosted_models() -> Vec<Model> {
     // blocks). Do not flatten via concat / sequential multi-extend.
     let qwen_models = crate::catalog_qwen::qwen_models();
     let open_roster_models = crate::catalog_open_roster::open_roster_models();
+    let force_only_models = crate::catalog_force_only::force_only_models();
     let models = append_models(
         anthropic_openai_models(),
-        append_models(qwen_models, open_roster_models),
+        append_models(
+            qwen_models,
+            append_models(open_roster_models, force_only_models),
+        ),
     );
     crate::concentrate_bindings::with_concentrate_bindings(models)
 }

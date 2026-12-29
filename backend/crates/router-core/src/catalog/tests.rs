@@ -69,17 +69,34 @@ fn nested_append_preserves_named_family_block_order() {
         qwen_first < open_first,
         "open-roster block must follow qwen (qwen_first={qwen_first}, open_first={open_first})"
     );
-    // Contiguous qwen block: no open-roster id between first and last qwen.
-    let qwen_last = ids
+    let force_first = ids
+        .iter()
+        .position(|id| *id == "meta/muse-ember-1.1" || *id == "qwen/qwen3.8-flash-next")
+        .expect("force-only family present");
+    let open_last = ids
+        .iter()
+        .rposition(|id| {
+            *id == "deepseek/deepseek-v4.1-flash-1017"
+                || *id == "stepfun/step-5"
+                || *id == "moonshotai/kimi-k3.1"
+        })
+        .expect("open-roster family present");
+    assert!(
+        open_last < force_first,
+        "force-only block must follow open-roster (open_last={open_last}, force_first={force_first})"
+    );
+    // Contiguous qwen block (catalog_qwen only): no open-roster id before open_first.
+    let qwen_last = ids[..open_first]
         .iter()
         .rposition(|id| id.starts_with("qwen/"))
         .expect("qwen family present");
     assert!(
-        ids[qwen_first..=qwen_last]
+        ids[qwen_first..open_first]
             .iter()
             .all(|id| id.starts_with("qwen/")),
         "qwen family must stay contiguous under nested append"
     );
+    assert_eq!(qwen_last, open_first - 1);
 }
 
 #[test]
@@ -383,4 +400,120 @@ fn routable_bindings_skips_force_and_overflow() {
     assert_eq!(routable.len(), 1);
     assert_eq!(routable[0].provider, "anthropic");
     assert!(!routable[0].force_model_only);
+}
+
+/// Upstream `TestRosterModelPrices` — roster + force-only tool models from #3319.
+#[test]
+fn roster_model_prices_match_catalog_spec() {
+    struct Case {
+        id: &'static str,
+        roster_eligible: bool,
+        input: f64,
+        output: f64,
+        cache_mult: f64,
+        openrouter_only: bool,
+    }
+
+    let cases = [
+        Case {
+            id: "deepseek/deepseek-v4.1-flash-1214",
+            roster_eligible: true,
+            input: 0.150,
+            output: 0.600,
+            cache_mult: 0.003 / 0.150,
+            openrouter_only: false,
+        },
+        Case {
+            id: "qwen/qwen4-35b-a3b",
+            roster_eligible: true,
+            input: 0.060,
+            output: 0.360,
+            cache_mult: 0.003 / 0.060,
+            openrouter_only: false,
+        },
+        Case {
+            id: "stepfun/step-5",
+            roster_eligible: true,
+            input: 1.000,
+            output: 2.700,
+            cache_mult: 0.10,
+            openrouter_only: false,
+        },
+        Case {
+            id: "meta/muse-ember-1.1",
+            roster_eligible: false,
+            input: 0.07,
+            output: 0.35,
+            cache_mult: 0.002 / 0.07,
+            openrouter_only: true,
+        },
+        Case {
+            id: "inclusionai/ling-3.2-air",
+            roster_eligible: false,
+            input: 0.50,
+            output: 1.00,
+            cache_mult: 0.05 / 0.50,
+            openrouter_only: true,
+        },
+        Case {
+            id: "z-ai/glm-5.4",
+            roster_eligible: false,
+            input: 1.40,
+            output: 4.40,
+            cache_mult: 0.26 / 1.40,
+            openrouter_only: true,
+        },
+        Case {
+            id: "qwen/qwen3.8-flash-next",
+            roster_eligible: false,
+            input: 0.15,
+            output: 0.50,
+            cache_mult: 0.03 / 0.15,
+            openrouter_only: true,
+        },
+    ];
+
+    for case in cases {
+        let model = StaticCatalog
+            .by_id(case.id)
+            .unwrap_or_else(|| panic!("missing catalog model {}", case.id));
+        assert_eq!(
+            !model.capabilities.force_model_only,
+            case.roster_eligible,
+            "force_model_only mismatch for {}",
+            case.id
+        );
+        assert!(
+            model.capabilities.supports_tools,
+            "{} must support tools",
+            case.id
+        );
+        let primary = model
+            .primary_binding()
+            .unwrap_or_else(|| panic!("no primary binding for {}", case.id));
+        assert!(
+            (primary.price.input_usd_per_1m - case.input).abs() < 1e-9,
+            "input price for {}",
+            case.id
+        );
+        assert!(
+            (primary.price.output_usd_per_1m - case.output).abs() < 1e-9,
+            "output price for {}",
+            case.id
+        );
+        assert!(
+            (primary.price.cache_read_multiplier - case.cache_mult).abs() < 1e-12,
+            "cache read multiplier for {}",
+            case.id
+        );
+        if case.openrouter_only {
+            assert_eq!(
+                model.providers.len(),
+                1,
+                "{} must be openrouter-only",
+                case.id
+            );
+            assert_eq!(primary.provider, "openrouter");
+        }
+    }
 }

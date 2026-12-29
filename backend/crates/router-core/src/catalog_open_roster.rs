@@ -35,6 +35,19 @@ pub fn open_roster_models() -> Vec<Model> {
             ],
         },
         Model {
+            id: "deepseek/deepseek-v4.1-flash-1214".into(),
+            source: Source::OpenSource,
+            tier: Tier::Low,
+            context_window: 1_048_576,
+            max_output_tokens: Some(131_072),
+            capabilities: caps(true),
+            providers: vec![ProviderBinding::primary(
+                "fireworks",
+                Pricing::new(0.150, 0.600).with_cache_read(0.003 / 0.150),
+            )
+            .with_upstream("accounts/fireworks/models/deepseek-v4p1-flash-1214")],
+        },
+        Model {
             id: "inclusionai/ling-3.2-flash".into(),
             source: Source::OpenSource,
             tier: Tier::Low,
@@ -72,6 +85,18 @@ pub fn open_roster_models() -> Vec<Model> {
                     Pricing::new(0.435, 0.870).with_cache_read(0.10),
                 ),
             ],
+        },
+        Model {
+            id: "stepfun/step-5".into(),
+            source: Source::OpenSource,
+            tier: Tier::Mid,
+            context_window: 1_000_000,
+            max_output_tokens: Some(64_000),
+            capabilities: caps(false),
+            providers: vec![ProviderBinding::primary(
+                "together",
+                Pricing::new(1.000, 2.700).with_cache_read(0.10),
+            )],
         },
         Model {
             id: "moonshotai/kimi-k3.1".into(),
