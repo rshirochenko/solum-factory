@@ -9,15 +9,18 @@
 pub mod codex_recovery;
 pub mod cost_gate;
 pub mod count_tokens;
+pub mod cross_family_attempt;
 pub mod dispatch_error;
 pub mod empty_completion;
 pub mod error;
 pub mod failover;
 pub mod failover_machine;
 pub mod force;
+pub mod handover;
 pub mod invariants;
 pub mod model_quirks;
 pub mod ordinal_tail_shadow;
+pub mod same_binding_retry;
 pub mod session_escalation;
 pub mod session_pins;
 pub mod turn;
@@ -61,6 +64,17 @@ pub use model_quirks::{
 pub use ordinal_tail_shadow::{
     compute_ordinal_tail_shadow, normalize_ordinal_group, shadow_json_for_decision,
     shadow_json_for_stay, tier_to_ordinal_group, OrdinalTailShadow,
+};
+pub use cross_family_attempt::{
+    prepare_primary_attempt, ProviderAttemptCache, TranslationEligibilityError,
+};
+pub use handover::{
+    evaluate_summary_response, handover_run_outcome, summary_truncated_stop_reason,
+    HandoverSummaryError, HandoverSummaryOutcome, TRUNCATED_STOP_REASONS,
+};
+pub use same_binding_retry::{
+    accept_retry_delay, retry_deadline, retry_expired, wait_fits_before_deadline,
+    SAME_BINDING_RETRY_BUDGET,
 };
 pub use router_core::{InvalidationBus, NoopInvalidationBus};
 pub use session_pins::{
