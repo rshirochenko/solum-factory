@@ -19,8 +19,8 @@ members = [
     "backend/crates/router-worker",
     "backend/crates/router-tla-trace",
 ]
-# cargo-fuzz crate (nightly/libFuzzer) — keep out of stable workspace builds.
-exclude = ["factory/fuzz"]
+# Keep nightly/libFuzzer and external foreman-cf build scratch out of workspace builds.
+exclude = ["factory/fuzz", "factory/foreman-cf/.build/foreman-cf"]
 
 [workspace.package]
 version = "0.1.0"

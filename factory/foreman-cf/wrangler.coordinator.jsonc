@@ -1,0 +1,46 @@
+/**
+ * Cloudflare Worker + Workflow coordinator built from pinned rshirochenko/foreman-cf.
+ *
+ * Run `bash factory/scripts/foreman_cf_build.sh` before deploying so
+ * `.build/foreman-cf/bridge/index.js` and its compiled Wasm + manifest exist.
+ *
+ * No public fetch handler, workers.dev route, or preview URLs.
+ */
+{
+  "name": "solum-foreman",
+  "main": ".build/foreman-cf/bridge/index.js",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "vars": {
+    "EXECUTOR": "service"
+  },
+  "services": [
+    {
+      "binding": "RUNNER",
+      "service": "solum-foreman-dispatcher"
+    }
+  ],
+  "workflows": [
+    {
+      "binding": "FACTORY_RUN",
+      "class_name": "FactoryRun",
+      "name": "solum-foreman-run"
+    }
+  ],
+  "triggers": {
+    "crons": ["* * * * *"]
+  }
+}
