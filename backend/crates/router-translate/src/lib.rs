@@ -26,6 +26,7 @@ pub mod message_strip;
 pub mod native_responses;
 pub mod notice;
 pub mod openai;
+pub mod openai_stream_error;
 pub mod request;
 pub mod response;
 pub mod responses_badge_strip;
@@ -54,13 +55,14 @@ pub use custom_tool_input::{
     ToolCallTruncatedError, TruncationAwareError,
 };
 pub use empty_completion::{
-    chat_completion_has_usable_output, chat_message_has_usable_output,
-    classify_buffered_chat_completion, openai_chat_finish_is_length, openai_chat_has_usable_output,
-    openai_chat_settles_responses, responses_has_output_or_cap,
-    validate_buffered_translated_completion, BufferedChatCompletion, BufferedFinalizeError,
-    BufferedTranslatedCompletion, EmptyCompletionError, CHAT_FINISH_LENGTH,
-    UPSTREAM_EMPTY_COMPLETION_CAUSE, UPSTREAM_EMPTY_COMPLETION_MESSAGE,
-    UPSTREAM_EMPTY_COMPLETION_TYPE,
+    apply_responses_completion_status, chat_completion_has_usable_output,
+    chat_message_has_usable_output, classify_buffered_chat_completion,
+    openai_chat_finish_is_length, openai_chat_has_usable_output,
+    openai_chat_responses_incomplete_reason, openai_chat_settles_responses,
+    responses_has_output_or_cap, validate_buffered_translated_completion, BufferedChatCompletion,
+    BufferedFinalizeError, BufferedTranslatedCompletion, EmptyCompletionError,
+    CHAT_FINISH_FILTERED, CHAT_FINISH_LENGTH, UPSTREAM_EMPTY_COMPLETION_CAUSE,
+    UPSTREAM_EMPTY_COMPLETION_MESSAGE, UPSTREAM_EMPTY_COMPLETION_TYPE,
 };
 pub use error::TranslateError;
 pub use gemini::{
@@ -94,6 +96,10 @@ pub use openai::{
     OpenAiChatChunk, OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse, OpenAiChoice,
     OpenAiChunkChoice, OpenAiDelta, OpenAiMessageContent, OpenAiToolCall, OpenAiUsage,
 };
+pub use openai_stream_error::{
+    anthropic_error_type_for_status, anthropic_sse_error_data, openai_chat_stream_failure,
+    openai_stream_error_status, OpenAiStreamFailure, OPENAI_CHAT_STREAM_FAILURE_MESSAGE,
+};
 pub use request::{
     anthropic_to_openai_request, openai_to_anthropic_request, AnthropicToOpenAiOptions,
     OpenAiToAnthropicOptions,
@@ -119,7 +125,8 @@ pub use schema_inline::{
 };
 pub use stream::{
     anthropic_event_to_openai_chunks, openai_chunk_to_anthropic_events, AnthropicStreamDelta,
-    AnthropicStreamEvent, AnthropicToOpenAiStreamState, OpenAiToAnthropicStreamState,
+    AnthropicStreamEvent, AnthropicToOpenAiStreamState, OpenAiAnthropicChunkResult,
+    OpenAiToAnthropicStreamState,
 };
 pub use strictify::{close_openai_schema_objects, strictify_openai_schema};
 pub use tool_choice::{

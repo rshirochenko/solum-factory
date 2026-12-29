@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 use crate::json_object::NotJsonObjectError;
+use crate::openai_stream_error::OpenAiStreamFailure;
 use crate::schema_inline::{GeminiSchemaIncompatible, SchemaInlineBudgetExceeded};
 
 /// Translation failures.
@@ -18,9 +19,24 @@ pub enum TranslateError {
     SchemaInlineBudgetExceeded(#[from] SchemaInlineBudgetExceeded),
     #[error(transparent)]
     GeminiSchemaIncompatible(#[from] GeminiSchemaIncompatible),
+    #[error("openai chat stream upstream failure (HTTP {status})")]
+    OpenAiStreamFailure {
+        status: u16,
+        /// Anthropic-shaped error JSON for clients that already received stream output.
+        anthropic_error_json: String,
+    },
 }
 
 impl TranslateError {
+    /// Build from detected in-band OpenAI stream failure.
+    #[must_use]
+    pub fn open_ai_stream_failure(failure: OpenAiStreamFailure) -> Self {
+        Self::OpenAiStreamFailure {
+            status: failure.status,
+            anthropic_error_json: failure.anthropic_error_json,
+        }
+    }
+
     /// True when tool `$ref` expansion exceeded its budget (client 400).
     pub fn is_schema_inline_budget(&self) -> bool {
         matches!(self, Self::SchemaInlineBudgetExceeded(_))

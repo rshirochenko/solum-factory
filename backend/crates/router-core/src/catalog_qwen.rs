@@ -91,6 +91,19 @@ pub fn qwen_models() -> Vec<Model> {
             )
             .with_upstream("accounts/fireworks/models/qwen3p8-max")],
         },
+        Model {
+            id: "qwen/qwen4-35b-a3b".into(),
+            source: Source::OpenSource,
+            tier: Tier::Low,
+            context_window: 1_048_576,
+            max_output_tokens: Some(65_536),
+            capabilities: caps(false),
+            providers: vec![ProviderBinding::primary(
+                "deepinfra",
+                Pricing::new(0.060, 0.360).with_cache_read(0.003 / 0.060),
+            )
+            .with_upstream("Qwen/Qwen4-35B-A3B")],
+        },
         // Promoted from force-only → automatic roster (upstream eb256eef).
         Model {
             id: "qwen/qwen3.8-flash".into(),

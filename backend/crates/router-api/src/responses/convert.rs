@@ -1,8 +1,8 @@
 //! Responses ↔ Chat Completions conversion helpers.
 
 use router_translate::{
-    openai_chat_finish_is_length, OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse,
-    OpenAiMessageContent, OpenAiTool, OpenAiUsage,
+    openai_chat_responses_incomplete_reason, OpenAiChatMessage, OpenAiChatRequest,
+    OpenAiChatResponse, OpenAiMessageContent, OpenAiTool, OpenAiUsage,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -299,7 +299,7 @@ pub(super) fn extract_openai_reasoning(chat: &OpenAiChatResponse) -> Option<Stri
 }
 
 pub(super) fn completion_from_openai_chat(chat: OpenAiChatResponse) -> UpstreamCompletion {
-    let incomplete_reason = openai_chat_finish_is_length(&chat).then(|| "max_output_tokens".into());
+    let incomplete_reason = openai_chat_responses_incomplete_reason(&chat);
     let text = extract_openai_text(&chat);
     let reasoning = extract_openai_reasoning(&chat);
     UpstreamCompletion {

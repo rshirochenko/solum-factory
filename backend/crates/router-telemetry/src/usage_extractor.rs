@@ -4,6 +4,8 @@
 //! needed for OpenAI-compatible accounting across non-stream JSON, single-line
 //! SSE, and multiline SSE (`data:` joins) — Cloudflare/PostHog only (no OTEL).
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use router_sse::{parse_json_event, split_next_event, starts_json_body};
@@ -65,39 +67,34 @@ impl UsageExtractor {
     /// `(input, output)` tokens last observed (0 when none).
     #[must_use]
     pub fn tokens(&self) -> (u64, u64) {
-        (self.input_tokens, self.output_tokens)
+        let view = self.with_pending_sse();
+        (view.input_tokens, view.output_tokens)
     }
 
     /// `(cache_write, cache_read)` tokens. Write is always 0 for OpenAI
     /// `cached_tokens` (read-only); matches upstream `CacheTokens`.
     #[must_use]
     pub fn cache_tokens(&self) -> (u64, u64) {
-        (0, self.cached_tokens)
+        let view = self.with_pending_sse();
+        (0, view.cached_tokens)
     }
 
     /// Whether any usage object has been observed.
     #[must_use]
     pub fn present(&self) -> bool {
-        self.present
+        self.with_pending_sse().present
     }
 
     fn scan_buffer(&mut self) {
         let buf = std::mem::take(&mut self.leftover);
-        // Upstream #3313: a native JSON body (no SSE framing) must account
-        // before settlement — prefer JSON extraction when the leftover opens
-        // with `{` / `[` after ASCII whitespace.
-        if starts_json_body(&buf) {
-            self.leftover = buf;
-            self.try_extract_from_json();
-            return;
-        }
-        // Advance by re-slicing (not `offset += consumed`) so `+=`→`*=` cannot
-        // hang the scanner when cargo-mutants rewrites arithmetic.
+        // Scan complete SSE frames first; stop when leftover begins a native JSON
+        // body (upstream #3318 — keepalives / metadata must not skip SSE scan).
         let mut rest = buf.as_slice();
-        while let Some((event, consumed)) = split_next_event(rest) {
+        while !starts_json_body(rest) {
+            let Some((event, consumed)) = split_next_event(rest) else {
+                break;
+            };
             debug_assert!(consumed > 0, "split_next_event must make progress");
-            // Join multiline / bare `data` fields then TrimSpace (upstream
-            // ParseJSONEvent / #3296) so usage JSON spanning data: lines accounts.
             let parsed = parse_json_event(event);
             rest = &rest[consumed..];
             let Some(payload) = parsed.data else {
@@ -109,7 +106,32 @@ impl UsageExtractor {
             self.extract_openai_sse(payload.as_bytes());
         }
         self.leftover = rest.to_vec();
-        self.try_extract_from_json();
+        if starts_json_body(&self.leftover) {
+            self.try_extract_from_json();
+        }
+    }
+
+    /// Peek token usage from a complete `data:` payload still waiting for `\n\n`
+    /// (upstream `withPendingSSE`); does not mutate committed extractor state.
+    fn with_pending_sse(&self) -> Cow<'_, UsageExtractor> {
+        // Split early-returns (not `||`) so cargo-mutants cannot collapse the
+        // empty / JSON-body / empty-payload / invalid-JSON guards into one `&&`.
+        if self.leftover.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        if starts_json_body(&self.leftover) {
+            return Cow::Borrowed(self);
+        }
+        let parsed = parse_json_event(&self.leftover);
+        let Some(payload) = parsed.data.filter(|p| !p.is_empty()) else {
+            return Cow::Borrowed(self);
+        };
+        if serde_json::from_str::<Value>(&payload).is_err() {
+            return Cow::Borrowed(self);
+        }
+        let mut view = self.clone();
+        view.extract_openai_sse(payload.as_bytes());
+        Cow::Owned(view)
     }
 
     fn extract_openai_sse(&mut self, data: &[u8]) {
@@ -277,7 +299,11 @@ data: {"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details"
     fn chunked_sse_frames_still_account() {
         let mut extractor = UsageExtractor::new_openai();
         extractor.consume(b"data: {\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n");
-        assert!(!extractor.present(), "incomplete frame must wait");
+        assert!(
+            extractor.present(),
+            "complete data JSON in a pending frame is visible via peek (#3318)"
+        );
+        assert_eq!(extractor.tokens(), (3, 1));
         extractor.consume(b"\ndata: {\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n");
         assert!(extractor.present());
         assert_eq!(extractor.tokens(), (9, 2));
@@ -292,5 +318,98 @@ data: {"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details"
         );
         assert!(extractor.present());
         assert_eq!(extractor.tokens(), (12, 7));
+    }
+
+    #[test]
+    fn ignores_sse_metadata_across_writes() {
+        const RECORD: &str = "data: {\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":7}}\n\n";
+        const METADATA: &str = r#"{"usage":{"prompt_tokens":3,"completion_tokens":2}}"#;
+        for field in [": ", "id: ", "event: "] {
+            let frame = format!("{field}{METADATA}\r\ndata: [DONE]\r\n\r\n");
+            let frame = frame.as_bytes();
+            for split in 0..=frame.len() {
+                let mut extractor = UsageExtractor::new_openai();
+                extractor.consume(RECORD.as_bytes());
+                for chunk in [&frame[..split], &frame[split..]] {
+                    extractor.consume(chunk);
+                    assert_eq!(extractor.tokens(), (12, 7), "field {field:?} split {split}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reads_pending_sse_data() {
+        const TAIL: &str = "event: response.completed\ndata: {\"response\":{\"usage\":{\"input_tokens\":42,\ndata: \"output_tokens\":17}}}";
+        let mut extractor = UsageExtractor::new_openai();
+        for (i, byte) in TAIL.bytes().enumerate() {
+            extractor.consume(&[byte]);
+            let _ = i;
+        }
+        for suffix in ["", "\n", "\n"] {
+            extractor.consume(suffix.as_bytes());
+            assert_eq!(extractor.tokens(), (42, 17), "suffix {suffix:?}");
+        }
+    }
+
+    #[test]
+    fn json_after_keepalive_across_writes() {
+        let body = format!(
+            ": keepalive\n\n{}",
+            r#"{"usage":{"prompt_tokens":12,"completion_tokens":7}}"#
+        );
+        let body = body.as_bytes();
+        for split in 0..=body.len() {
+            let mut extractor = UsageExtractor::new_openai();
+            extractor.consume(&body[..split]);
+            extractor.consume(&body[split..]);
+            assert_eq!(extractor.tokens(), (12, 7), "split {split}");
+        }
+    }
+
+    #[test]
+    fn pending_sse_waits_for_complete_json() {
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(b"data: {\"usage\":{\"completion_tokens\":7}}\n\n");
+        extractor.consume(b"data: {\"usage\":{\"completion_tokens\":1");
+        assert_eq!(
+            extractor.tokens(),
+            (0, 7),
+            "incomplete count must not replace previous usage"
+        );
+        extractor.consume(b"7}}");
+        assert_eq!(
+            extractor.tokens(),
+            (0, 17),
+            "complete payload before delimiter"
+        );
+    }
+
+    #[test]
+    fn pending_json_body_leftover_is_not_sse_peeked() {
+        // Raw JSON leftover must not go through the SSE pending peek path
+        // (starts_json_body early-return is independent of is_empty).
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(b"data: {\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n\n");
+        assert_eq!(extractor.tokens(), (5, 1));
+        extractor.consume(br#"{"usage":{"prompt_tokens":99,"completion_tokens":99}"#);
+        assert_eq!(
+            extractor.tokens(),
+            (5, 1),
+            "incomplete JSON body leftover must not replace committed usage via peek"
+        );
+    }
+
+    #[test]
+    fn pending_sse_peek_does_not_commit_before_frame_delimiter() {
+        let mut extractor = UsageExtractor::new_openai();
+        extractor.consume(b"data: {\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\n");
+        extractor.consume(b"data: {\"usage\":{\"prompt_tokens\":99,\"completion_tokens\":88}}");
+        assert_eq!(extractor.tokens(), (99, 88));
+        for _ in 0..2 {
+            assert_eq!(extractor.tokens(), (99, 88));
+        }
+        extractor.consume(b"\n\n");
+        assert_eq!(extractor.tokens(), (99, 88));
     }
 }

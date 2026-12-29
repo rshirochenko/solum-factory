@@ -21,6 +21,17 @@ fn alias_table() -> &'static HashMap<&'static str, &'static str> {
             ("qwen-3.8", "qwen/qwen3.8-max"),
             ("kimi-k3.1", "moonshotai/kimi-k3.1"),
             ("kimi-k3.1-pro", "moonshotai/kimi-k3.1"),
+            // Upstream #3319 — tool-capable catalog expansion.
+            (
+                "deepseek-v4.1-flash-1214",
+                "deepseek/deepseek-v4.1-flash-1214",
+            ),
+            ("qwen4-35b-a3b", "qwen/qwen4-35b-a3b"),
+            ("qwen3.8-flash-next", "qwen/qwen3.8-flash-next"),
+            ("glm-5.4", "z-ai/glm-5.4"),
+            ("ling-3.2-air", "inclusionai/ling-3.2-air"),
+            ("step-5", "stepfun/step-5"),
+            ("muse-ember-1.1", "meta/muse-ember-1.1"),
         ])
     })
 }
@@ -68,6 +79,33 @@ mod tests {
     fn empty_alias_is_none() {
         assert_eq!(resolve_force_model_alias(""), None);
         assert_eq!(resolve_force_model_alias("   "), None);
+    }
+
+    #[test]
+    fn catalog_expansion_aliases_resolve() {
+        let pairs = [
+            (
+                "deepseek-v4.1-flash-1214",
+                "deepseek/deepseek-v4.1-flash-1214",
+            ),
+            ("qwen4-35b-a3b", "qwen/qwen4-35b-a3b"),
+            ("qwen3.8-flash-next", "qwen/qwen3.8-flash-next"),
+            ("glm-5.4", "z-ai/glm-5.4"),
+            ("ling-3.2-air", "inclusionai/ling-3.2-air"),
+            ("step-5", "stepfun/step-5"),
+            ("muse-ember-1.1", "meta/muse-ember-1.1"),
+        ];
+        for (alias, canonical) in pairs {
+            assert_eq!(
+                resolve_force_model_alias(alias).as_deref(),
+                Some(canonical),
+                "alias {alias}"
+            );
+            assert!(
+                StaticCatalog.by_id(canonical).is_some(),
+                "canonical {canonical} must exist"
+            );
+        }
     }
 
     #[test]

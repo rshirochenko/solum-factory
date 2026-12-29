@@ -2,6 +2,7 @@
 
 pub mod candidates;
 pub mod catalog;
+pub mod catalog_force_only;
 pub mod catalog_open_roster;
 pub mod catalog_qwen;
 pub mod concentrate_bindings;

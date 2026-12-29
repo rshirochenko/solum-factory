@@ -316,6 +316,7 @@ fn golden_stream_openai_to_anthropic_text() {
                 finish_reason: None,
             }],
             usage: None,
+            ..Default::default()
         },
         OpenAiChatChunk {
             id: "chatcmpl-1".into(),
@@ -331,6 +332,7 @@ fn golden_stream_openai_to_anthropic_text() {
                 finish_reason: None,
             }],
             usage: None,
+            ..Default::default()
         },
         OpenAiChatChunk {
             id: "chatcmpl-1".into(),
@@ -348,13 +350,18 @@ fn golden_stream_openai_to_anthropic_text() {
                 total_tokens: 6,
                 ..Default::default()
             }),
+            ..Default::default()
         },
     ];
 
     let mut state = OpenAiToAnthropicStreamState::default();
     let mut events = Vec::new();
     for chunk in &chunks {
-        events.extend(openai_chunk_to_anthropic_events(&mut state, chunk).unwrap());
+        events.extend(
+            openai_chunk_to_anthropic_events(&mut state, chunk)
+                .unwrap()
+                .events,
+        );
     }
 
     assert!(matches!(

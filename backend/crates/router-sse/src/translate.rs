@@ -2,8 +2,9 @@
 
 use bytes::Bytes;
 use router_translate::{
-    anthropic_event_to_openai_chunks, openai_chunk_to_anthropic_events, AnthropicStreamEvent,
-    AnthropicToOpenAiStreamState, OpenAiChatChunk, OpenAiToAnthropicStreamState,
+    anthropic_event_to_openai_chunks, anthropic_sse_error_data, openai_chunk_to_anthropic_events,
+    AnthropicStreamEvent, AnthropicToOpenAiStreamState, OpenAiChatChunk,
+    OpenAiToAnthropicStreamState,
 };
 use serde_json::Value;
 
@@ -16,6 +17,7 @@ pub struct OpenAiToAnthropicSse {
     parser: SseParser,
     state: OpenAiToAnthropicStreamState,
     finished: bool,
+    terminal_failure: Option<router_translate::OpenAiStreamFailure>,
 }
 
 impl OpenAiToAnthropicSse {
@@ -33,6 +35,9 @@ impl OpenAiToAnthropicSse {
 
     /// Push upstream OpenAI SSE bytes; returns Anthropic SSE frames to send.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Bytes>, SseError> {
+        if let Some(failure) = self.terminal_failure.take() {
+            return Err(stream_failure_sse_error(failure));
+        }
         let frames = self.parser.push(chunk)?;
         let mut out = Vec::new();
         for frame in frames {
@@ -43,6 +48,9 @@ impl OpenAiToAnthropicSse {
 
     /// Flush a trailing `[DONE]` / JSON frame at clean EOF.
     pub fn finish(&mut self) -> Result<Vec<Bytes>, SseError> {
+        if let Some(failure) = self.terminal_failure.take() {
+            return Err(stream_failure_sse_error(failure));
+        }
         let mut out = Vec::new();
         if let Some(frame) = self.parser.finish()? {
             out.extend(self.handle_frame(frame)?);
@@ -63,10 +71,20 @@ impl OpenAiToAnthropicSse {
         }
         let chunk: OpenAiChatChunk = serde_json::from_str(frame.data.trim())
             .map_err(|err| SseError::Parse(format!("openai chunk json: {err}")))?;
-        let events = openai_chunk_to_anthropic_events(&mut self.state, &chunk)
+        let result = openai_chunk_to_anthropic_events(&mut self.state, &chunk)
             .map_err(|err| SseError::Translate(err.to_string()))?;
-        Ok(events.iter().map(encode_anthropic_event).collect())
+        let mut out: Vec<Bytes> = result.events.iter().map(encode_anthropic_event).collect();
+        if let Some(failure) = result.stream_failure {
+            let data = anthropic_sse_error_data(&failure);
+            out.push(encode_frame(Some("error"), &data));
+            self.terminal_failure = Some(failure);
+        }
+        Ok(out)
     }
+}
+
+fn stream_failure_sse_error(failure: router_translate::OpenAiStreamFailure) -> SseError {
+    SseError::Failed(format!("upstream stream error (HTTP {})", failure.status))
 }
 
 /// Incremental Anthropic Messages SSE → OpenAI chat SSE translator.
@@ -188,6 +206,59 @@ mod tests {
             b"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
             b"data: [DONE]\n\n",
         ]
+    }
+
+    #[test]
+    fn openai_stream_error_before_output_is_upstream_failure() {
+        let mut t = OpenAiToAnthropicSse::new().with_hints("msg_err", "gpt-4.1-mini");
+        let err = t
+            .push(
+                concat!(
+                    r#"data: {"error":{"message":"upstream failed","code":"rate_limit_exceeded"}}"#,
+                    "\n\n"
+                )
+                .as_bytes(),
+            )
+            .expect_err("error before message_start must fail");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("429")
+                || msg.contains("rate_limit")
+                || msg.contains("Translate")
+                || msg.contains("upstream"),
+            "sse translate error: {msg}"
+        );
+    }
+
+    #[test]
+    fn openai_stream_error_after_text_emits_error_event() {
+        let mut t = OpenAiToAnthropicSse::new().with_hints("msg_err2", "gpt-4.1-mini");
+        let mut frames = t
+            .push(
+                b"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n",
+            )
+            .unwrap();
+        frames.extend(
+            t.push(
+                concat!(
+                    r#"data: {"error":{"message":"upstream failed","type":"authentication_error"}}"#,
+                    "\n\n"
+                )
+                .as_bytes(),
+            )
+            .unwrap(),
+        );
+        let joined = frames
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect::<String>();
+        assert!(joined.contains("partial"));
+        assert!(joined.contains("event: error"));
+        assert!(!joined.contains("event: message_stop"));
+        assert!(
+            t.push(b"data: [DONE]\n\n").is_err(),
+            "stream must stay failed after terminal upstream error"
+        );
     }
 
     #[test]

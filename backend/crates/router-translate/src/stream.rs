@@ -4,6 +4,7 @@ use crate::openai::{
     OpenAiChatChunk, OpenAiChunkChoice, OpenAiDelta, OpenAiToolCallDelta,
     OpenAiToolCallFunctionDelta, OpenAiUsage,
 };
+use crate::openai_stream_error::{openai_chat_stream_failure, OpenAiStreamFailure};
 use crate::response::{
     map_anthropic_stop_reason, openai_finish_to_anthropic_stop_reason, reconciled_chat_tool_finish,
 };
@@ -102,6 +103,8 @@ pub struct OpenAiToAnthropicStreamState {
     pub tool_use_emitted: bool,
     pub finish_reason: Option<String>,
     estimated_input_tokens: u64,
+    /// True after assistant content (text/thinking/tool) was forwarded.
+    pub output_started: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -261,11 +264,18 @@ pub fn anthropic_event_to_openai_chunks(
     }
 }
 
+/// Result of translating one OpenAI stream chunk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenAiAnthropicChunkResult {
+    pub events: Vec<AnthropicStreamEvent>,
+    pub stream_failure: Option<OpenAiStreamFailure>,
+}
+
 /// Convert one OpenAI chat.completion.chunk into Anthropic SSE events.
 pub fn openai_chunk_to_anthropic_events(
     state: &mut OpenAiToAnthropicStreamState,
     chunk_in: &OpenAiChatChunk,
-) -> Result<Vec<AnthropicStreamEvent>, TranslateError> {
+) -> Result<OpenAiAnthropicChunkResult, TranslateError> {
     if !chunk_in.id.is_empty() {
         state.message_id = chunk_in.id.clone();
     }
@@ -276,6 +286,17 @@ pub fn openai_chunk_to_anthropic_events(
         if usage.prompt_tokens > 0 {
             state.estimated_input_tokens = usage.prompt_tokens;
         }
+    }
+
+    let chunk_value = serde_json::to_value(chunk_in).unwrap_or(Value::Null);
+    if let Some(failure) = openai_chat_stream_failure(&chunk_value) {
+        if !state.started && !state.output_started {
+            return Err(TranslateError::open_ai_stream_failure(failure));
+        }
+        return Ok(OpenAiAnthropicChunkResult {
+            events: Vec::new(),
+            stream_failure: Some(failure),
+        });
     }
 
     let mut events = Vec::new();
@@ -304,7 +325,10 @@ pub fn openai_chunk_to_anthropic_events(
     }
 
     let Some(choice) = chunk_in.choices.first() else {
-        return Ok(events);
+        return Ok(OpenAiAnthropicChunkResult {
+            events,
+            stream_failure: None,
+        });
     };
     let delta = &choice.delta;
 
@@ -325,6 +349,7 @@ pub fn openai_chunk_to_anthropic_events(
                     thinking: reasoning.clone(),
                 },
             });
+            mark_output_started(state);
         }
     }
 
@@ -345,6 +370,7 @@ pub fn openai_chunk_to_anthropic_events(
                     text: content.clone(),
                 },
             });
+            mark_output_started(state);
         }
     }
 
@@ -383,7 +409,14 @@ pub fn openai_chunk_to_anthropic_events(
         events.push(AnthropicStreamEvent::MessageStop);
     }
 
-    Ok(events)
+    Ok(OpenAiAnthropicChunkResult {
+        events,
+        stream_failure: None,
+    })
+}
+
+fn mark_output_started(state: &mut OpenAiToAnthropicStreamState) {
+    state.output_started = true;
 }
 
 fn emit_tool_call_delta(
@@ -434,6 +467,7 @@ fn emit_tool_call_delta(
         });
         state.tool_blocks[slot].started = true;
         state.tool_use_emitted = true;
+        mark_output_started(state);
     }
 
     if let Some(function) = &tc.function {
@@ -504,6 +538,7 @@ fn chunk(
             finish_reason,
         }],
         usage,
+        error: None,
     }
 }
 

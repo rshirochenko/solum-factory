@@ -24,11 +24,41 @@ pub const UPSTREAM_EMPTY_COMPLETION_CAUSE: &str = "upstream returned an empty co
 /// Chat Completions `finish_reason` for a max-tokens / length cap.
 pub const CHAT_FINISH_LENGTH: &str = "length";
 
-/// True when the turn has usable output **or** hit a length cap (settle without
-/// visible output). Mirrors upstream `responsesHasOutputOrCap` (#3311).
+/// Chat Completions `finish_reason` for provider content moderation.
+pub const CHAT_FINISH_FILTERED: &str = "content_filter";
+
+/// Responses terminal event type for a settled completion.
+pub const RESPONSES_EVENT_COMPLETED: &str = "response.completed";
+
+/// Responses terminal event type for incomplete output (cap / filter).
+pub const RESPONSES_EVENT_INCOMPLETE: &str = "response.incomplete";
+
+/// Map Chat `finish_reason` to Responses status, incomplete reason, and SSE event type.
+///
+/// Mirrors upstream `applyResponsesCompletionStatus` (#3249).
+#[must_use]
+pub fn apply_responses_completion_status(
+    finish_reason: &str,
+    has_tool_calls: bool,
+) -> (&'static str, Option<&'static str>, &'static str) {
+    let incomplete_reason = match finish_reason {
+        CHAT_FINISH_FILTERED => Some(CHAT_FINISH_FILTERED),
+        CHAT_FINISH_LENGTH if !has_tool_calls => Some("max_output_tokens"),
+        _ => None,
+    };
+    match incomplete_reason {
+        Some(reason) => ("incomplete", Some(reason), RESPONSES_EVENT_INCOMPLETE),
+        None => ("completed", None, RESPONSES_EVENT_COMPLETED),
+    }
+}
+
+/// True when the turn has usable output **or** hit a length / filter cap (settle without
+/// visible output). Mirrors upstream `responsesHasOutputOrCap` (#3311, #3249).
 #[must_use]
 pub fn responses_has_output_or_cap(has_output: bool, finish_reason: Option<&str>) -> bool {
-    has_output || finish_reason == Some(CHAT_FINISH_LENGTH)
+    has_output
+        || finish_reason == Some(CHAT_FINISH_LENGTH)
+        || finish_reason == Some(CHAT_FINISH_FILTERED)
 }
 
 /// Empty buffered / terminal completion rejected before Responses settlement.
@@ -364,6 +394,20 @@ pub fn openai_chat_finish_is_length(resp: &OpenAiChatResponse) -> bool {
         == Some(CHAT_FINISH_LENGTH)
 }
 
+/// Incomplete reason for Responses when translating a Chat completion.
+#[must_use]
+pub fn openai_chat_responses_incomplete_reason(resp: &OpenAiChatResponse) -> Option<String> {
+    let choice = resp.choices.first()?;
+    let finish = choice.finish_reason.as_deref()?;
+    let has_tool_calls = choice
+        .message
+        .tool_calls
+        .as_ref()
+        .is_some_and(|calls| calls.iter().any(|c| !c.function.name.is_empty()));
+    let (_, reason, _) = apply_responses_completion_status(finish, has_tool_calls);
+    reason.map(str::to_string)
+}
+
 fn message_has_usable_output(message: &OpenAiChatMessage) -> bool {
     if chat_message_content_has_text(message.content.as_ref()) {
         return true;
@@ -460,6 +504,42 @@ mod tests {
     fn reasoning_only_is_not_usable() {
         let body = br#"{"choices":[{"message":{"role":"assistant","reasoning_content":"internal"},"finish_reason":"stop"}]}"#;
         assert!(!chat_completion_has_usable_output(body));
+    }
+
+    #[test]
+    fn apply_responses_completion_status_matrix() {
+        assert_eq!(
+            apply_responses_completion_status("content_filter", false),
+            (
+                "incomplete",
+                Some("content_filter"),
+                RESPONSES_EVENT_INCOMPLETE
+            )
+        );
+        assert_eq!(
+            apply_responses_completion_status("length", false),
+            (
+                "incomplete",
+                Some("max_output_tokens"),
+                RESPONSES_EVENT_INCOMPLETE
+            )
+        );
+        assert_eq!(
+            apply_responses_completion_status("length", true),
+            ("completed", None, RESPONSES_EVENT_COMPLETED)
+        );
+        assert_eq!(
+            apply_responses_completion_status("stop", false),
+            ("completed", None, RESPONSES_EVENT_COMPLETED)
+        );
+    }
+
+    #[test]
+    fn content_filter_without_visible_output_settles() {
+        let body =
+            br#"{"choices":[{"message":{"content":null},"finish_reason":"content_filter"}]}"#;
+        let classified = classify_buffered_chat_completion(body);
+        assert!(classified.empty_error().is_none());
     }
 
     #[test]
