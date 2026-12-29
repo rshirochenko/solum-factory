@@ -97,13 +97,13 @@ impl<A> ProviderAttemptCache<A> {
     where
         E: From<TranslationEligibilityError>,
     {
-        if self.entries.contains_key(provider) {
-            let entry = self.entries.get(provider).expect("contains_key");
+        if let Some(entry) = self.entries.get(provider) {
             if self.active_provider.as_deref() != Some(provider) {
                 *cross_format = entry.cross_format;
                 self.active_provider = Some(provider.to_string());
             }
-            return Ok(&self.entries.get(provider).expect("contains_key").attempt);
+            // Re-borrow after updating active_provider (entry borrow ended).
+            return Ok(&self.entries[provider].attempt);
         }
 
         if !self.accepts(provider) {
@@ -128,7 +128,7 @@ impl<A> ProviderAttemptCache<A> {
             },
         );
         self.active_provider = Some(provider.to_string());
-        Ok(&self.entries.get(provider).expect("just inserted").attempt)
+        Ok(&self.entries[provider].attempt)
     }
 }
 
