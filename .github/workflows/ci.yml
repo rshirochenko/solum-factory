@@ -14,7 +14,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Hermetic pins (Issue #68) — bump with factory/docs/HERMETIC_BUILDS.md.
-  RUST_TOOLCHAIN: "1.100.1"
+  RUST_TOOLCHAIN: "1.101.0"
   CARGO_NEXTEST_VERSION: "0.9.152"
   SCCACHE_VERSION: "0.21.0"
   NEXTEST_SHARDS: "2"
@@ -408,7 +408,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ~/.cache/solum-tla
-          key: tla-1.8.0-cm-202612012002-23fd7a13-8271a0f6
+          key: tla-1.8.0-cm-202612012002-660e7b33-8271a0f6
 
       - name: Install Rust toolchain (trace scenarios, pinned)
         if: github.event_name == 'push' || steps.filter.outputs.run == 'true'
