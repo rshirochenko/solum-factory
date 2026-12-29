@@ -1,10 +1,10 @@
 use crate::anthropic::AnthropicUsage;
 use crate::error::TranslateError;
-use crate::openai_stream_error::{openai_chat_stream_failure, OpenAiStreamFailure};
 use crate::openai::{
     OpenAiChatChunk, OpenAiChunkChoice, OpenAiDelta, OpenAiToolCallDelta,
     OpenAiToolCallFunctionDelta, OpenAiUsage,
 };
+use crate::openai_stream_error::{openai_chat_stream_failure, OpenAiStreamFailure};
 use crate::response::{
     map_anthropic_stop_reason, openai_finish_to_anthropic_stop_reason, reconciled_chat_tool_finish,
 };

@@ -510,11 +510,19 @@ mod tests {
     fn apply_responses_completion_status_matrix() {
         assert_eq!(
             apply_responses_completion_status("content_filter", false),
-            ("incomplete", Some("content_filter"), RESPONSES_EVENT_INCOMPLETE)
+            (
+                "incomplete",
+                Some("content_filter"),
+                RESPONSES_EVENT_INCOMPLETE
+            )
         );
         assert_eq!(
             apply_responses_completion_status("length", false),
-            ("incomplete", Some("max_output_tokens"), RESPONSES_EVENT_INCOMPLETE)
+            (
+                "incomplete",
+                Some("max_output_tokens"),
+                RESPONSES_EVENT_INCOMPLETE
+            )
         );
         assert_eq!(
             apply_responses_completion_status("length", true),
@@ -528,7 +536,8 @@ mod tests {
 
     #[test]
     fn content_filter_without_visible_output_settles() {
-        let body = br#"{"choices":[{"message":{"content":null},"finish_reason":"content_filter"}]}"#;
+        let body =
+            br#"{"choices":[{"message":{"content":null},"finish_reason":"content_filter"}]}"#;
         let classified = classify_buffered_chat_completion(body);
         assert!(classified.empty_error().is_none());
     }

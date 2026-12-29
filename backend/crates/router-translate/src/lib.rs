@@ -55,14 +55,14 @@ pub use custom_tool_input::{
     ToolCallTruncatedError, TruncationAwareError,
 };
 pub use empty_completion::{
-    chat_completion_has_usable_output, chat_message_has_usable_output,
-    classify_buffered_chat_completion, openai_chat_finish_is_length, openai_chat_has_usable_output,
-    openai_chat_settles_responses, responses_has_output_or_cap,
-    validate_buffered_translated_completion, apply_responses_completion_status,
-    openai_chat_responses_incomplete_reason, BufferedChatCompletion, BufferedFinalizeError,
-    BufferedTranslatedCompletion, EmptyCompletionError, CHAT_FINISH_FILTERED, CHAT_FINISH_LENGTH,
-    UPSTREAM_EMPTY_COMPLETION_CAUSE, UPSTREAM_EMPTY_COMPLETION_MESSAGE,
-    UPSTREAM_EMPTY_COMPLETION_TYPE,
+    apply_responses_completion_status, chat_completion_has_usable_output,
+    chat_message_has_usable_output, classify_buffered_chat_completion,
+    openai_chat_finish_is_length, openai_chat_has_usable_output,
+    openai_chat_responses_incomplete_reason, openai_chat_settles_responses,
+    responses_has_output_or_cap, validate_buffered_translated_completion, BufferedChatCompletion,
+    BufferedFinalizeError, BufferedTranslatedCompletion, EmptyCompletionError,
+    CHAT_FINISH_FILTERED, CHAT_FINISH_LENGTH, UPSTREAM_EMPTY_COMPLETION_CAUSE,
+    UPSTREAM_EMPTY_COMPLETION_MESSAGE, UPSTREAM_EMPTY_COMPLETION_TYPE,
 };
 pub use error::TranslateError;
 pub use gemini::{
@@ -124,9 +124,9 @@ pub use schema_inline::{
     GeminiSchemaIncompatible, SchemaInlineBudget, SchemaInlineBudgetExceeded,
 };
 pub use stream::{
-    anthropic_event_to_openai_chunks, openai_chunk_to_anthropic_events, OpenAiAnthropicChunkResult,
-    AnthropicStreamDelta,
-    AnthropicStreamEvent, AnthropicToOpenAiStreamState, OpenAiToAnthropicStreamState,
+    anthropic_event_to_openai_chunks, openai_chunk_to_anthropic_events, AnthropicStreamDelta,
+    AnthropicStreamEvent, AnthropicToOpenAiStreamState, OpenAiAnthropicChunkResult,
+    OpenAiToAnthropicStreamState,
 };
 pub use strictify::{close_openai_schema_objects, strictify_openai_schema};
 pub use tool_choice::{

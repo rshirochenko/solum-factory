@@ -36,7 +36,8 @@ pub fn openai_chat_stream_failure(value: &Value) -> Option<OpenAiStreamFailure> 
         return None;
     }
     let status = openai_stream_error_status(upstream.unwrap_or(&Value::Null));
-    let anthropic_error_json = openai_chat_stream_failure_body(upstream.unwrap_or(&Value::Null), status);
+    let anthropic_error_json =
+        openai_chat_stream_failure_body(upstream.unwrap_or(&Value::Null), status);
     Some(OpenAiStreamFailure {
         status,
         anthropic_error_json,
@@ -126,9 +127,18 @@ mod tests {
     fn anthropic_error_type_for_status_mapping() {
         assert_eq!(anthropic_error_type_for_status(429), "rate_limit_error");
         assert_eq!(anthropic_error_type_for_status(503), "overloaded_error");
-        assert_eq!(anthropic_error_type_for_status(401), "invalid_request_error");
-        assert_eq!(anthropic_error_type_for_status(404), "invalid_request_error");
-        assert_eq!(anthropic_error_type_for_status(422), "invalid_request_error");
+        assert_eq!(
+            anthropic_error_type_for_status(401),
+            "invalid_request_error"
+        );
+        assert_eq!(
+            anthropic_error_type_for_status(404),
+            "invalid_request_error"
+        );
+        assert_eq!(
+            anthropic_error_type_for_status(422),
+            "invalid_request_error"
+        );
         assert_eq!(anthropic_error_type_for_status(500), "api_error");
     }
 

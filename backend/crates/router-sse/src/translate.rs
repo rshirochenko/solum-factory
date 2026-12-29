@@ -73,11 +73,7 @@ impl OpenAiToAnthropicSse {
             .map_err(|err| SseError::Parse(format!("openai chunk json: {err}")))?;
         let result = openai_chunk_to_anthropic_events(&mut self.state, &chunk)
             .map_err(|err| SseError::Translate(err.to_string()))?;
-        let mut out: Vec<Bytes> = result
-            .events
-            .iter()
-            .map(encode_anthropic_event)
-            .collect();
+        let mut out: Vec<Bytes> = result.events.iter().map(encode_anthropic_event).collect();
         if let Some(failure) = result.stream_failure {
             let data = anthropic_sse_error_data(&failure);
             out.push(encode_frame(Some("error"), &data));
@@ -88,10 +84,7 @@ impl OpenAiToAnthropicSse {
 }
 
 fn stream_failure_sse_error(failure: router_translate::OpenAiStreamFailure) -> SseError {
-    SseError::Failed(format!(
-        "upstream stream error (HTTP {})",
-        failure.status
-    ))
+    SseError::Failed(format!("upstream stream error (HTTP {})", failure.status))
 }
 
 /// Incremental Anthropic Messages SSE → OpenAI chat SSE translator.
@@ -219,10 +212,13 @@ mod tests {
     fn openai_stream_error_before_output_is_upstream_failure() {
         let mut t = OpenAiToAnthropicSse::new().with_hints("msg_err", "gpt-4.1-mini");
         let err = t
-            .push(concat!(
-                r#"data: {"error":{"message":"upstream failed","code":"rate_limit_exceeded"}}"#,
-                "\n\n"
-            ).as_bytes())
+            .push(
+                concat!(
+                    r#"data: {"error":{"message":"upstream failed","code":"rate_limit_exceeded"}}"#,
+                    "\n\n"
+                )
+                .as_bytes(),
+            )
             .expect_err("error before message_start must fail");
         let msg = err.to_string();
         assert!(

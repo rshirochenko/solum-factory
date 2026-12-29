@@ -472,7 +472,9 @@ fn completion_from_openai_chat_content_filter_incomplete() {
             index: 0,
             message: OpenAiChatMessage {
                 role: "assistant".into(),
-                content: Some(router_translate::OpenAiMessageContent::Text("answer".into())),
+                content: Some(router_translate::OpenAiMessageContent::Text(
+                    "answer".into(),
+                )),
                 tool_calls: None,
                 tool_call_id: None,
                 name: None,

@@ -87,7 +87,9 @@ mod tests {
     #[test]
     fn truncated_stop_reasons_are_detected() {
         assert!(summary_truncated_stop_reason("max_tokens"));
-        assert!(summary_truncated_stop_reason("model_context_window_exceeded"));
+        assert!(summary_truncated_stop_reason(
+            "model_context_window_exceeded"
+        ));
         assert!(!summary_truncated_stop_reason("end_turn"));
         assert!(!summary_truncated_stop_reason("stop_sequence"));
     }

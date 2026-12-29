@@ -1,8 +1,8 @@
 //! Responses ↔ Chat Completions conversion helpers.
 
 use router_translate::{
-    openai_chat_responses_incomplete_reason, OpenAiChatMessage, OpenAiChatRequest, OpenAiChatResponse,
-    OpenAiMessageContent, OpenAiTool, OpenAiUsage,
+    openai_chat_responses_incomplete_reason, OpenAiChatMessage, OpenAiChatRequest,
+    OpenAiChatResponse, OpenAiMessageContent, OpenAiTool, OpenAiUsage,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;

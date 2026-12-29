@@ -327,11 +327,7 @@ data: {"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details"
                 extractor.consume(RECORD.as_bytes());
                 for chunk in [&frame[..split], &frame[split..]] {
                     extractor.consume(chunk);
-                    assert_eq!(
-                        extractor.tokens(),
-                        (12, 7),
-                        "field {field:?} split {split}"
-                    );
+                    assert_eq!(extractor.tokens(), (12, 7), "field {field:?} split {split}");
                 }
             }
         }

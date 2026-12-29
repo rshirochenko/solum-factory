@@ -183,13 +183,9 @@ mod tests {
     #[test]
     fn primary_build_error_propagates() {
         let mut cf = false;
-        let err = prepare_primary_attempt::<(), _>(
-            "anthropic",
-            &mut cf,
-            None,
-            false,
-            |_p, _cf| Err(BuildErr::Other("primary build failed")),
-        )
+        let err = prepare_primary_attempt::<(), _>("anthropic", &mut cf, None, false, |_p, _cf| {
+            Err(BuildErr::Other("primary build failed"))
+        })
         .expect_err("build");
         assert!(matches!(err, BuildErr::Other("primary build failed")));
     }
@@ -197,19 +193,13 @@ mod tests {
     #[test]
     fn lazy_fallback_build_error_restores_cross_format() {
         let mut cf = false;
-        let mut cache = prepare_primary_attempt(
-            "anthropic",
-            &mut cf,
-            None,
-            false,
-            |p, cf| {
-                if p == "concentrate" {
-                    return Err(BuildErr::Other("fallback build failed"));
-                }
-                *cf = true;
-                Ok(p.to_string())
-            },
-        )
+        let mut cache = prepare_primary_attempt("anthropic", &mut cf, None, false, |p, cf| {
+            if p == "concentrate" {
+                return Err(BuildErr::Other("fallback build failed"));
+            }
+            *cf = true;
+            Ok(p.to_string())
+        })
         .expect("primary");
         assert!(cf);
 
@@ -223,7 +213,10 @@ mod tests {
             })
             .expect_err("fallback");
         assert!(matches!(err, BuildErr::Other("fallback build failed")));
-        assert!(cf, "failed fallback build must restore previous crossFormat");
+        assert!(
+            cf,
+            "failed fallback build must restore previous crossFormat"
+        );
     }
 
     #[test]
@@ -243,10 +236,14 @@ mod tests {
         )
         .expect("primary");
         let err = cache
-            .resolve("concentrate", &mut cf, |p, _cf| -> Result<String, BuildErr> {
-                built.push(p.to_string());
-                Ok(p.to_string())
-            })
+            .resolve(
+                "concentrate",
+                &mut cf,
+                |p, _cf| -> Result<String, BuildErr> {
+                    built.push(p.to_string());
+                    Ok(p.to_string())
+                },
+            )
             .expect_err("ineligible");
         assert!(matches!(err, BuildErr::Eligibility(_)));
         assert!(err.to_string().contains("not translation-eligible"));
@@ -280,13 +277,17 @@ mod tests {
 
         // Switching to OpenAI-compat resets crossFormat=false during build.
         cache
-            .resolve("concentrate", &mut cf, |p, cf| -> Result<String, BuildErr> {
-                built.push(p.to_string());
-                if p.contains("anthropic") {
-                    *cf = true;
-                }
-                Ok(p.to_string())
-            })
+            .resolve(
+                "concentrate",
+                &mut cf,
+                |p, cf| -> Result<String, BuildErr> {
+                    built.push(p.to_string());
+                    if p.contains("anthropic") {
+                        *cf = true;
+                    }
+                    Ok(p.to_string())
+                },
+            )
             .expect("concentrate");
         assert!(!cf);
         assert_eq!(
@@ -358,19 +359,13 @@ mod tests {
     fn rescue_starts_with_fresh_format() {
         for fail in [false, true] {
             let mut cf = true; // previous attempt translated an Anthropic response
-            let result = prepare_primary_attempt(
-                "concentrate",
-                &mut cf,
-                None,
-                false,
-                |_p, cf| {
-                    assert!(!*cf, "rescue prepare must start with fresh cross_format");
-                    if fail {
-                        return Err(BuildErr::Other("rescue preparation failed"));
-                    }
-                    Ok("ok".to_string())
-                },
-            );
+            let result = prepare_primary_attempt("concentrate", &mut cf, None, false, |_p, cf| {
+                assert!(!*cf, "rescue prepare must start with fresh cross_format");
+                if fail {
+                    return Err(BuildErr::Other("rescue preparation failed"));
+                }
+                Ok("ok".to_string())
+            });
             if fail {
                 assert!(matches!(
                     result.expect_err("fail"),

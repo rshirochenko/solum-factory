@@ -65,7 +65,11 @@ mod tests {
         let after_budget = start + SAME_BINDING_RETRY_BUDGET;
         assert!(!retry_expired(0, after_budget, deadline));
         assert!(retry_expired(1, after_budget, deadline));
-        assert!(retry_expired(1, after_budget + Duration::from_nanos(1), deadline));
+        assert!(retry_expired(
+            1,
+            after_budget + Duration::from_nanos(1),
+            deadline
+        ));
     }
 
     #[test]
@@ -73,8 +77,16 @@ mod tests {
         let start = Instant::now();
         let deadline = retry_deadline(start);
         let now = start + Duration::from_millis(9900);
-        assert!(!accept_retry_delay(Duration::from_millis(250), now, deadline));
-        assert!(!wait_fits_before_deadline(Duration::from_millis(250), now, deadline));
+        assert!(!accept_retry_delay(
+            Duration::from_millis(250),
+            now,
+            deadline
+        ));
+        assert!(!wait_fits_before_deadline(
+            Duration::from_millis(250),
+            now,
+            deadline
+        ));
         assert!(!accept_retry_delay(
             Duration::from_millis(250),
             start + Duration::from_millis(9750),
@@ -87,8 +99,16 @@ mod tests {
         let start = Instant::now();
         let deadline = retry_deadline(start);
         let now = start + Duration::from_millis(9749);
-        assert!(accept_retry_delay(Duration::from_millis(250), now, deadline));
-        assert!(wait_fits_before_deadline(Duration::from_millis(250), now, deadline));
+        assert!(accept_retry_delay(
+            Duration::from_millis(250),
+            now,
+            deadline
+        ));
+        assert!(wait_fits_before_deadline(
+            Duration::from_millis(250),
+            now,
+            deadline
+        ));
         let early = start + Duration::from_secs(3);
         assert!(accept_retry_delay(Duration::from_secs(4), early, deadline));
     }

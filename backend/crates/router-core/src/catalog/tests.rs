@@ -478,8 +478,7 @@ fn roster_model_prices_match_catalog_spec() {
             .by_id(case.id)
             .unwrap_or_else(|| panic!("missing catalog model {}", case.id));
         assert_eq!(
-            !model.capabilities.force_model_only,
-            case.roster_eligible,
+            !model.capabilities.force_model_only, case.roster_eligible,
             "force_model_only mismatch for {}",
             case.id
         );

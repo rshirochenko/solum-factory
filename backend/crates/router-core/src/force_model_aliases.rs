@@ -22,7 +22,10 @@ fn alias_table() -> &'static HashMap<&'static str, &'static str> {
             ("kimi-k3.1", "moonshotai/kimi-k3.1"),
             ("kimi-k3.1-pro", "moonshotai/kimi-k3.1"),
             // Upstream #3319 — tool-capable catalog expansion.
-            ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"),
+            (
+                "deepseek-v4.1-flash-1214",
+                "deepseek/deepseek-v4.1-flash-1214",
+            ),
             ("qwen4-35b-a3b", "qwen/qwen4-35b-a3b"),
             ("qwen3.8-flash-next", "qwen/qwen3.8-flash-next"),
             ("glm-5.4", "z-ai/glm-5.4"),
@@ -81,7 +84,10 @@ mod tests {
     #[test]
     fn catalog_expansion_aliases_resolve() {
         let pairs = [
-            ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"),
+            (
+                "deepseek-v4.1-flash-1214",
+                "deepseek/deepseek-v4.1-flash-1214",
+            ),
             ("qwen4-35b-a3b", "qwen/qwen4-35b-a3b"),
             ("qwen3.8-flash-next", "qwen/qwen3.8-flash-next"),
             ("glm-5.4", "z-ai/glm-5.4"),
