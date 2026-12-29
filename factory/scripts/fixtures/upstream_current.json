@@ -1,5 +1,5 @@
 {
-  "head_sha": "eae5583bad4223e46105d4256f29fce365bd7974",
+  "head_sha": "c97563ee638e12d6f3611822f8e6d8040b9ae952",
   "releases": [
     {
       "tag_name": "hmm-model-v1",
@@ -13,7 +13,9 @@
   "tags": [
     {
       "name": "router-v0.2.46",
-      "commit": { "sha": "b14d2f72ac1e45c7d0ac4068609148e0a1a353ce" }
+      "commit": {
+        "sha": "b14d2f72ac1e45c7d0ac4068609148e0a1a353ce"
+      }
     }
   ],
   "commits": [
@@ -22,12 +24,20 @@
       "html_url": "https://github.com/weave-os/router/commit/eae5583bad4223e46105d4256f29fce365bd7974",
       "commit": {
         "message": "fix(billing): recover failed inference debits exactly once across retries and restarts (#3312)",
-        "author": { "date": "2026-12-16T02:39:07Z" }
+        "author": {
+          "date": "2026-12-16T02:39:07Z"
+        }
       },
       "files": [
-        { "filename": "internal/billing/debit_recovery.go" },
-        { "filename": "internal/proxy/billing_debit.go" },
-        { "filename": "db/migrations/0182_billing-debit-idempotency.up.sql" }
+        {
+          "filename": "internal/billing/debit_recovery.go"
+        },
+        {
+          "filename": "internal/proxy/billing_debit.go"
+        },
+        {
+          "filename": "db/migrations/0182_billing-debit-idempotency.up.sql"
+        }
       ]
     }
   ]

@@ -3,9 +3,9 @@
   "upstream_repo": "weave-os/router",
   "default_branch": "main",
   "last_synced_tag": "router-v0.2.46",
-  "last_synced_sha": "eae5583bad4223e46105d4256f29fce365bd7974",
-  "last_synced_date": "2026-12-16T02:39:07Z",
-  "notes": "Advanced watermark to main@eae5583bad42 (issue #220): mirrored previous_response_id native-only (#3117), native EOF/JSON StartsJSONBody + usage early path (#3313 subset), parallel tool_result call-order (#3310), length-cap Chat→Responses settle (#3311). Skipped managed billing debit-recovery (#3312 SaaS). Nearest formal tag router-v0.2.46.",
+  "last_synced_sha": "c97563ee638e12d6f3611822f8e6d8040b9ae952",
+  "last_synced_date": "2026-12-17T06:23:28Z",
+  "notes": "Advanced watermark to main@c97563ee638e (issue #230): mirrored filtered Responses terminals (#3249), same-binding retry deadline (#3209), SSE metadata out of usage (#3318), handover truncated summary full history (#3317), per-provider failover prep (#3140), Anthropic in-band stream error (#3119), seven tool-capable catalog models (#3319). Nearest formal tag router-v0.2.46.",
   "mirror_rules": {
     "include": [
       "self-hosted router core (internal/router, strategies, candidates)",
